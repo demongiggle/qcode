@@ -228,6 +228,7 @@ func TestFormatQuestionWrapsOptionTextWithinNumberedIndent(t *testing.T) {
 }
 
 func TestFormatQuestionWithOptionDescription(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	item := question.Question{Text: "What fails?", Options: []string{"Colored lines are missed", "Cursor codes appear"}, OptionDescriptions: []string{"The gag count stays zero", ""}, AllowCustom: true}
 	got := formatQuestion(item, 0, 1, 80)
 	if !strings.Contains(got, "Colored lines are missed — The gag count stays zero") {

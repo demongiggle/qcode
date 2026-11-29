@@ -367,6 +367,7 @@ func TestRemoteCommandStartsSelectedMode(t *testing.T) {
 }
 
 func TestRemoteNetworkMenuShowsInterfacesAndSubnets(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	var output bytes.Buffer
 	renderRemoteNetworkMenu(&output, []RemoteNetwork{
 		{Name: "wifi", Address: "192.168.1.10", Subnet: "192.168.1.0/24"},

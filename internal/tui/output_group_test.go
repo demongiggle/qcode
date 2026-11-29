@@ -411,6 +411,7 @@ func TestGroupSpacingSurvivesRestoreTabsPagingAndExports(t *testing.T) {
 }
 
 func TestRestoredActiveRendererDerivesSpacingFromHistory(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	u, _ := persistenceUI(t)
 	w := u.views["main"].response
 	w.BeginResponse()
@@ -432,6 +433,7 @@ func TestRestoredActiveRendererDerivesSpacingFromHistory(t *testing.T) {
 }
 
 func TestCheckpointDoesNotSplitStreamingGroup(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	u, _ := persistenceUI(t)
 	w := u.views["main"].response
 	w.BeginResponse()

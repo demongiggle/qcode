@@ -127,6 +127,7 @@ func TestThemePickerPreviewAnchoredAcrossPages(t *testing.T) {
 }
 
 func TestThemePickerPlacesPreviewBelowOptionsAndUsesStandardOptionColors(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	var output bytes.Buffer
 	options := qtheme.All()
 	rows := renderThemePicker(&output, options, 0, 0, len(options), 90, 40, true)

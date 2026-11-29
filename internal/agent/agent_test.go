@@ -148,8 +148,10 @@ func (p *dynamicMaxStepsProvider) Complete(ctx context.Context, _ llm.Request, _
 
 func (p *responseProvider) Name() string { return "response" }
 func (p *responseProvider) Complete(_ context.Context, _ llm.Request, onText llm.StreamCallback) (llm.Response, error) {
-	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "finished"})
-	return llm.Response{Message: llm.Message{Role: "assistant", Content: "finished"}}, nil
+	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "first"})
+	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: " "})
+	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "answer"})
+	return llm.Response{Message: llm.Message{Role: "assistant", Content: "first answer"}}, nil
 }
 
 func (p *thinkingProvider) Name() string { return "thinking" }
@@ -291,6 +293,9 @@ func TestAgentDropsWhitespaceOnlyProviderPaddingBeforeToolActivity(t *testing.T)
 	if err := runner.Run(context.Background(), "review this"); err != nil {
 		t.Fatal(err)
 	}
+	if got := output.String(); got != "" {
+		t.Fatalf("visible response = %q; want no visible provider padding", got)
+	}
 	if strings.Contains(events.String(), "\n\n") {
 		t.Fatalf("provider padding created a blank activity row: %q", events.String())
 	}
@@ -311,7 +316,7 @@ func TestAgentMarksResponseBoundaries(t *testing.T) {
 	if output.begins != 1 || output.ends != 1 {
 		t.Fatalf("boundaries = %d/%d", output.begins, output.ends)
 	}
-	if output.String() != "finished\n" {
+	if output.String() != "first answer\n" {
 		t.Fatalf("output = %q", output.String())
 	}
 }

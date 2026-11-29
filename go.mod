@@ -3,6 +3,7 @@ module qcode
 go 1.23.0
 
 require (
+	github.com/creack/pty v1.1.24
 	github.com/mattn/go-runewidth v0.0.16
 	github.com/pelletier/go-toml/v2 v2.3.1
 	golang.org/x/net v0.35.0

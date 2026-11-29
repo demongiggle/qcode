@@ -3,12 +3,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"qcode/internal/llm"
 	"qcode/internal/session"
+	"qcode/internal/trace"
 )
 
 func waitDelegationCallback(t *testing.T, manager *AgentManager, timeout time.Duration) session.WorkRecord {
@@ -33,7 +36,7 @@ func TestDelegationCallbackDeliveredOnSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	main, _ := manager.Agent("main")
-	result, err := main.tools.ExecuteDetailed(context.Background(), llm.ToolCall{Name: "delegate_task", Arguments: json.RawMessage(`{"agent_id":"`+worker.ID+`","prompt":"success task"}`)})
+	result, err := main.tools.ExecuteDetailed(context.Background(), llm.ToolCall{Name: "delegate_task", Arguments: json.RawMessage(`{"agent_id":"` + worker.ID + `","prompt":"success task"}`)})
 	if err != nil || !result.EndTurn {
 		t.Fatalf("delegate = %+v, %v", result, err)
 	}
@@ -87,38 +90,31 @@ func TestDelegationCallbackQueuedWhileMainBusyAndCoalesced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker1, err := manager.Create("worker-model")
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker2, err := manager.Create("worker-model")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.SubmitPrompt(session.PromptSubmission{AgentID: worker1.ID, Prompt: "first", Intent: session.IntentQueue, Source: delegationSource, Actor: "main"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.SubmitPrompt(session.PromptSubmission{AgentID: worker2.ID, Prompt: "second", Intent: session.IntentQueue, Source: delegationSource, Actor: "main"}); err != nil {
-		t.Fatal(err)
-	}
-	// Wait for both workers to finish; main is still blocked so callbacks must queue.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		events := manager.DelegationEvents(0)
-		if len(events) >= 2 {
-			break
+	// Hold each worker inside Complete until its changes have been recorded.
+	provider := &steeringProvider{requests: make(chan llm.Request, 1), replies: make(chan llm.Response, 1)}
+	manager.SetFactory(func(id, name, model string, main bool) (*Agent, error) {
+		return New(provider, model, &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4), nil
+	})
+	var workerIDs []string
+	for _, path := range []string{"first.go", "second.go"} {
+		worker, err := manager.Create("worker-model")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("expected 2 delegation events, got %+v", events)
+		workerIDs = append(workerIDs, worker.ID)
+		sub, err := manager.SubmitPrompt(session.PromptSubmission{AgentID: worker.ID, Prompt: "edit " + path, Intent: session.IntentQueue, Source: delegationSource, Actor: "main"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		nextSteeringRequest(t, provider)
+		manager.AddChangedFiles(worker.ID, path, "shared.go")
+		provider.replies <- finalSteeringResponse("edited")
+		if _, err := waitOrchestrationResult(t, manager, sub.RequestID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	queued := manager.QueuedPrompts("main")
 	callbacks := 0
-	for _, item := range queued {
-		// QueuedPrompts does not expose Source; inspect the journal instead.
-		_ = item
-	}
 	records := manager.WorkRecords()
 	for _, record := range records {
 		if record.Source == delegationCallbackSource {
@@ -142,8 +138,15 @@ func TestDelegationCallbackQueuedWhileMainBusyAndCoalesced(t *testing.T) {
 		t.Fatal("expected blocking task to cancel")
 	}
 	callback := waitDelegationCallback(t, manager, 3*time.Second)
-	if !strings.Contains(callback.Prompt, worker1.ID) || !strings.Contains(callback.Prompt, worker2.ID) {
+	if !strings.Contains(callback.Prompt, workerIDs[0]) || !strings.Contains(callback.Prompt, workerIDs[1]) {
 		t.Fatalf("coalesced callback should mention both sub-agents: %q", callback.Prompt)
+	}
+	if _, err := waitOrchestrationResult(t, manager, callback.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	callback = waitDelegationCallback(t, manager, 3*time.Second)
+	if !slices.Equal(callback.ChangedFiles, []string{"first.go", "second.go", "shared.go"}) {
+		t.Fatalf("completed callback changed files = %v", callback.ChangedFiles)
 	}
 }
 
@@ -173,4 +176,3 @@ func TestDelegationCallbackBoundedAndPersisted(t *testing.T) {
 		t.Fatalf("delegation event lost on resume: %+v", got)
 	}
 }
-
