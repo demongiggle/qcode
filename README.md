@@ -94,7 +94,7 @@ Prefer `qcode setup` over hand-editing files. When you do edit, see [Configurati
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome! Use the [maintainer code map](docs/code-map.md) to find the implementation and tests for a specific behavior.
 
 ## 📄 License
 
