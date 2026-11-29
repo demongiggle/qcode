@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -398,4 +399,48 @@ func TestPersistSelectedSkillsRejectsInvalid(t *testing.T) {
 
 func loadAndDecodeForTest(data []byte, cfg *Config) error {
 	return toml.Unmarshal(data, cfg)
+}
+
+func TestSequentialPreferencesPreserveOtherTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	const keep = "# existing setup\r\n[web_search]\r\nbackend = \"duckduckgo\" # keep this\r\n"
+	if err := os.WriteFile(path, []byte(keep), 0640); err != nil {
+		t.Fatal(err)
+	}
+	w := newRuntimePreferenceWriter(path)
+	roster := []AllowedAgentModel{{Provider: "openai", Model: "worker", Role: "smart"}}
+	for pass := 0; pass < 2; pass++ {
+		if err := w.PersistModel("openai", "main-model", "low"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.PersistSelectedSkills([]string{"review"}, []string{"review"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.PersistAllowedAgentModels(roster); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		cfg, err := decodeConfig(data, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, thinking, ok := cfg.ProviderModel("openai")
+		if !ok || model != "main-model" || thinking != "low" {
+			t.Fatalf("saved provider = %q/%q", model, thinking)
+		}
+		if !slices.Equal(cfg.Skills.Selected, []string{"review"}) || !slices.Equal(cfg.Skills.SelectedAlways, []string{"review"}) {
+			t.Fatalf("saved skills = %+v", cfg.Skills)
+		}
+		if got := cfg.NormalizedAllowedAgentModels(); !slices.Equal(got, roster) {
+			t.Fatalf("saved roster = %+v", got)
+		}
+		if !strings.Contains(text, keep) || strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
+			t.Fatalf("unrelated bytes or CRLF changed: %q", data)
+		}
+		assertMode(t, path, 0640)
+	}
 }

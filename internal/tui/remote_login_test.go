@@ -16,6 +16,7 @@ import (
 )
 
 func TestRemoteLoginIsTerminalOnly(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	out, err := os.CreateTemp(t.TempDir(), "terminal")
 	if err != nil {
 		t.Fatal(err)

@@ -60,6 +60,9 @@ func TestEditExactMatchStaysByteExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(result.ChangedFiles) != 1 || result.ChangedFiles[0] != "a.txt" {
+		t.Fatalf("edit reported changed files %v, want [a.txt]", result.ChangedFiles)
+	}
 	if result.Output != "edited a.txt" {
 		t.Fatalf("output = %q, want no tolerated-difference note", result.Output)
 	}
