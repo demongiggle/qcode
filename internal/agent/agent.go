@@ -97,6 +97,7 @@ type Agent struct {
 	autoreviewEnabled        atomic.Bool
 	nonInteractiveNotice     atomic.Bool
 	questionsAsked           int
+	planningQuestionRounds   int
 	askedQuestions           map[string]bool
 	questioner               Questioner
 	artifactVersion          uint64
@@ -470,6 +471,7 @@ func (a *Agent) resetSession() {
 	a.planMode.Store(false)
 	a.skillPlanMode.Store(false)
 	a.questionsAsked = 0
+	a.planningQuestionRounds = 0
 	a.askedQuestions = nil
 	a.stateMu.Lock()
 	a.latestPlan = nil
@@ -611,6 +613,7 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 	defer func() { a.taskContext = "" }()
 	a.currentStep.Store(0)
 	a.questionsAsked = 0
+	a.planningQuestionRounds = 0
 	a.askedQuestions = make(map[string]bool)
 	a.repairInterruptedCalls()
 	// Per-prompt todo lifecycle: a finished checklist from the previous
@@ -686,6 +689,7 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 		a.skillPlanDecisionPending = false
 		a.stateMu.Unlock()
 		a.questionsAsked = 0
+		a.planningQuestionRounds = 0
 		a.askedQuestions = make(map[string]bool)
 		identicalToolCalls = map[string]int{}
 		recoveryInstruction = ""

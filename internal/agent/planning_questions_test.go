@@ -263,3 +263,86 @@ func TestPlanningQuestionCombinedTextAndAskDefersQuestionnaire(t *testing.T) {
 		})
 	}
 }
+
+func planningQuestionWithText(id, text string) llm.Message {
+	args, _ := json.Marshal(map[string]any{
+		"questions": []map[string]any{{"question": text, "options": []string{"A", "B"}}},
+	})
+	return llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: id, Name: "ask_questions", Arguments: args}}}
+}
+
+func TestPlanningQuestionRoundLimitAndBudgetNotices(t *testing.T) {
+	for _, mode := range []ExecutionMode{ModePlan, ModeSkillPlan} {
+		t.Run(string(mode), func(t *testing.T) {
+			submitTool := "propose_plan"
+			if mode == ModeSkillPlan {
+				submitTool = "propose_skill"
+			}
+			provider := &planningDialogueProvider{messages: []llm.Message{
+				planningQuestionWithText("ask-1", "Round 1?"),
+				planningQuestionWithText("ask-2", "Round 2?"),
+				planningQuestionWithText("ask-3", "Round 3?"),
+				planningQuestionWithText("ask-4", "Round 4 should be rejected?"),
+				planningSubmissionMessage(mode),
+			}}
+			a := New(provider, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 8)
+			setPlanningMode(a, mode)
+			asked := 0
+			a.SetQuestioner(func(context.Context, []Question) ([]string, error) {
+				asked++
+				return []string{"A"}, nil
+			})
+			if err := a.Run(context.Background(), "Plan with many rounds"); err != nil {
+				t.Fatal(err)
+			}
+			if asked != maxPlanningQuestionRounds {
+				t.Fatalf("asked = %d, want %d", asked, maxPlanningQuestionRounds)
+			}
+			if len(provider.requests) != 5 {
+				t.Fatalf("requests = %d, want 5", len(provider.requests))
+			}
+			// Request 0: before any questions, no budget notice is injected.
+			if strings.Contains(provider.requests[0].Messages[0].Content, "Planning question round") {
+				t.Fatalf("unexpected budget notice before first round: %s", provider.requests[0].Messages[0].Content)
+			}
+			// Request 1 (after round 1): 2 rounds remaining.
+			if !strings.Contains(provider.requests[1].Messages[0].Content, "Planning question rounds remaining for this request: 2.") {
+				t.Fatalf("missing 2-remaining notice: %s", provider.requests[1].Messages[0].Content)
+			}
+			// Request 2 (after round 2): soft convergence notice with 1 remaining.
+			if !strings.Contains(provider.requests[2].Messages[0].Content, "Planning question rounds remaining for this request: 1. Prefer calling "+submitTool+" now") {
+				t.Fatalf("missing soft convergence notice: %s", provider.requests[2].Messages[0].Content)
+			}
+			// Request 3 (after round 3): limit reached notice.
+			if !strings.Contains(provider.requests[3].Messages[0].Content, "Planning question round limit reached for this request.") {
+				t.Fatalf("missing limit-reached notice: %s", provider.requests[3].Messages[0].Content)
+			}
+			// Request 4 (after rejected 4th ask_questions): tool error explains the limit, and ask_questions stays in tool schema.
+			foundLimitErr := false
+			for _, message := range provider.requests[4].Messages {
+				if message.Role == "tool" && message.Name == "ask_questions" && strings.Contains(message.Content, "planning question round limit (3) reached") && strings.Contains(message.Content, submitTool) {
+					foundLimitErr = true
+				}
+			}
+			if !foundLimitErr {
+				t.Fatalf("4th ask_questions did not return round limit error: %+v", provider.requests[4].Messages)
+			}
+			if !hasTool(a.enabledSchemas(), "ask_questions") {
+				t.Fatal("ask_questions schema was dropped after hitting round limit")
+			}
+
+			// A new Run resets the planning round budget cleanly.
+			provider2 := &planningDialogueProvider{messages: []llm.Message{
+				planningQuestionWithText("ask-next", "Fresh request question?"),
+				planningSubmissionMessage(mode),
+			}}
+			a.provider = provider2
+			if err := a.Run(context.Background(), "Second planning request"); err != nil {
+				t.Fatal(err)
+			}
+			if asked != maxPlanningQuestionRounds+1 {
+				t.Fatalf("planning round budget did not reset on new Run: asked=%d", asked)
+			}
+		})
+	}
+}

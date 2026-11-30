@@ -22,15 +22,12 @@ Commands:
 
 - `/plan` enters Plan mode and shows `PLAN` in the status bar.
 - During planning, the agent opens blocking questionnaires for unresolved
-  design decisions: goals and scope, what is out of scope, affected files or
-  systems, user-visible behavior or API changes, data model and compatibility,
-  edge cases, validation, and rollout. Questions are presented with concrete
-  choices where alternatives exist, or accept a custom answer; each round lets
-  the same planning request continue. Expect follow-up rounds when an answer
-  leaves an important ambiguity. The agent keeps asking across turns until
-  scope, behavior, edge cases, and validation are clear, so answer each round
-  and request revisions if the plan still feels vague. Ctrl+C cancels the
-  questionnaire.
+  spec-defining decisions (goals and scope, key user-visible behavior or API
+  changes, architecture, or compatibility) and uses sensible defaults for minor
+  details. Questions are bundled into 1-2 focused rounds (capped at 3 rounds
+  per request) with concrete choices where alternatives exist, or accept a
+  custom answer; each round lets the same planning request continue. Ctrl+C
+  cancels the questionnaire.
 - A round with several questions has a sticky status area above the transcript:
   it keeps the current question number, the answered count, and per-question
   markers visible while you page through earlier output. Answers are not sent to

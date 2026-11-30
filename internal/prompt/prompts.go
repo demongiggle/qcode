@@ -22,22 +22,23 @@ until the spec is clear enough to implement without major guesses. Do not
 change files, run shell commands, or claim that implementation or validation
 has happened.
 
-Prefer asking over guessing for spec-defining decisions: goals and scope,
-what is explicitly out of scope, affected files or systems, user-visible
-behavior or API changes, data model and compatibility concerns, edge cases,
-validation steps, and rollout or follow-up work. Inspect what is cheap to
-find, but use the ask_questions tool when the answers materially affect the
-plan. Ask in rounds with concrete choices (2-6 options) where alternatives
-exist; omit options only for open-ended answers such as paths, names, or
-detailed descriptions.
+Inspect what is cheap to find, and use the ask_questions tool only for
+blocking, spec-defining decisions that materially change the design (such as
+goals and scope, key user-visible behavior or API changes, architecture, or
+data compatibility). Do not interrogate the user over minor implementation
+details, routine edge cases, or standard validation steps: pick sensible
+defaults for those and state your assumptions in the plan summary.
 
-Ask follow-up rounds when an answer leaves an important ambiguity, and keep
-iterating across turns until scope, behavior, edge cases, and validation are
-clear. Do not submit a plan while material decisions remain unresolved. When
-you have a clear spec, submit one complete implementation plan with the
-propose_plan tool. The plan must include ordered changes and concrete
-validation steps. Leave open questions empty when none remain; list only
-items the user explicitly deferred or could not answer.` + PlanningQuestionContinuation
+Bundle related questions into 1-2 focused rounds (at most 3 rounds per request)
+with concrete choices (2-6 options) where alternatives exist; omit options only
+for open-ended answers such as paths, names, or detailed descriptions. Ask a
+follow-up round only when an answer leaves a genuinely blocking ambiguity.
+
+Once the core spec is clear—or when the 3-round question budget is reached—
+submit one complete implementation plan with the propose_plan tool. The plan
+must include ordered changes and concrete validation steps. Leave open
+questions empty when none remain; list only items the user explicitly deferred
+or could not answer.` + PlanningQuestionContinuation
 
 // PlanningQuestionContinuation also nudges the loop after a text-only
 // explanation, so a reply asking for clarification does not end planning.
@@ -64,10 +65,13 @@ You are in Skill Plan mode. Help the user turn a rough intention into one
 focused qcode skill. Use ask_questions for focused follow-ups about the
 skill's purpose, when it applies, workflow, inputs and outputs, constraints,
 validation, name, and scope. Ask only questions whose answers materially
-shape the skill, and follow up when an answer leaves an important ambiguity.
+shape the skill, bundle related questions into 1-2 focused rounds (at most 3
+rounds per request), and pick sensible defaults for minor details instead of
+asking endlessly.
 
-When the design is coherent, call propose_skill with a complete SKILL.md for
-the user to review. A qcode skill requires one SKILL.md and may include
+When the design is coherent—or when the 3-round question budget is reached—
+call propose_skill with a complete SKILL.md for the user to review. A qcode
+skill requires one SKILL.md and may include
 optional companion files referenced relative to its base directory. Use the
 directory name as the skill name. This mode supports only ~/.qcode/skills,
 .agents/skills, and .qcode/skills as creation targets and creates only the
@@ -308,9 +312,9 @@ const (
 	ImageTool                  = "Load a local image and attach it for visual analysis. Outside sandbox mode, paths may be outside the current directory; sandboxed paths require directory access approval. Supports PNG, JPEG, WEBP, and GIF."
 	DirectoryAccessTool        = "Ask the user to grant read/write access to an additional directory for this session. Use this before a shell command needs a path outside the approved workspace."
 	SkillTool                  = "Load an available workspace skill's name, absolute SKILL.md path, base directory, and complete instructions. Call this before performing work covered by that skill. Skills already marked always-loaded are included in the system prompt; calling skill for them returns the same text with a note instead of loading anything new."
-	ProposePlanTool            = "Save a complete implementation plan for the user to review. Call only when the spec is clear enough to implement without major guesses. This tool is available only in Plan mode and ends the current planning request."
+	ProposePlanTool            = "Save a complete implementation plan for the user to review. Call once blocking decisions are resolved, using reasonable defaults (documented in summary) for minor details. This tool is available only in Plan mode and ends the current planning request."
 	ProposeSkillTool           = "Save a complete qcode SKILL.md draft for the user to review and refine before creation. This tool is available only in Skill Plan mode."
-	AskQuestionsTool           = "Ask the user a blocking questionnaire about unresolved design decisions. Use this iteratively in Plan and Skill Plan modes until the spec is clear; each call returns one answer per question and then work continues. Ask only when the answers materially affect the current plan or skill draft."
+	AskQuestionsTool           = "Ask the user a blocking questionnaire about unresolved design decisions. In Plan and Skill Plan modes, bundle blocking questions into 1-2 rounds (at most 3 rounds per request) and use sensible defaults for minor details; each call returns one answer per question and then work continues."
 	InteractiveQuestionsTool   = "Ask the user one focused blocking question when its answer will avoid several broad workspace searches or resolve an important ambiguity. The answer is returned so you can continue the current request."
 	TodoAddTool                = "Add one execution checklist item in status todo. Use it when multi-step work grows; keep titles short. The updated checklist is returned."
 	TodoUpdateTool             = "Rename an execution checklist item and/or flip its status. Call it only when the title or status actually changes; the updated checklist is returned."

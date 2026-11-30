@@ -143,13 +143,34 @@ func hashRequestPrefix(systemContent, toolsHash, backend, model, thinking, mode,
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// questionBudgetNotice returns the ephemeral interactive notice for the
+// questionBudgetNotice returns the ephemeral question-budget notice for the
 // current turn, or "" when inapplicable. Before any question is asked, the
-// durable system prompt already states the 3-question budget, so omitting the
-// redundant notice avoids sending uncached request-only instructions or a
-// moving trailing developer message on ordinary tool turns.
+// durable system prompt already states the budget, so omitting the redundant
+// notice avoids sending uncached request-only instructions or a moving
+// trailing developer message on ordinary tool turns.
 func (a *Agent) questionBudgetNotice() string {
-	if a.questionsAsked > 0 && a.InteractiveMode() && a.interactiveAvailable.Load() && !a.PlanMode() && !a.SkillPlanMode() {
+	if a.PlanMode() || a.SkillPlanMode() {
+		if a.planningQuestionRounds <= 0 {
+			return ""
+		}
+		submitTool := "propose_plan"
+		if a.SkillPlanMode() {
+			submitTool = "propose_skill"
+		}
+		remaining := max(0, maxPlanningQuestionRounds-a.planningQuestionRounds)
+		switch remaining {
+		case 0:
+			if a.PlanMode() {
+				return "\n\nPlanning question round limit reached for this request. Do not call ask_questions again; call propose_plan now using reasonable defaults for any remaining minor details, and list only genuinely deferred items in open_questions."
+			}
+			return "\n\nPlanning question round limit reached for this request. Do not call ask_questions again; call propose_skill now using reasonable defaults for any remaining minor details."
+		case 1:
+			return fmt.Sprintf("\n\nPlanning question rounds remaining for this request: 1. Prefer calling %s now using reasonable defaults for minor details; ask one final round only if a blocking decision remains.", submitTool)
+		default:
+			return fmt.Sprintf("\n\nPlanning question rounds remaining for this request: %d. Bundle any remaining blocking decisions and call %s once the core spec is clear.", remaining, submitTool)
+		}
+	}
+	if a.questionsAsked > 0 && a.InteractiveMode() && a.interactiveAvailable.Load() {
 		return fmt.Sprintf("\n\nInteractive questions remaining for this request: %d.", max(0, 3-a.questionsAsked))
 	}
 	return ""

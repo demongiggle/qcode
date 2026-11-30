@@ -99,7 +99,7 @@ var tipTexts = []string{
 
 	// Planning and skills.
 	"Enter `/plan` while idle to investigate safely: Plan mode blocks file changes, shell commands, and delegation.",
-	"Plan mode asks in rounds until scope, edge cases, and validation are clear; vague answers earn focused follow-ups.",
+	"Plan mode bundles blocking design questions into up to 3 focused rounds per request, then proposes a complete plan with sensible defaults.",
 	"Plan and skill-design questions accept a listed choice or a custom answer; Ctrl+C cancels the request.",
 	"Run `/interactive on` for up to three questions per prompt; it saves the startup default from any tab. `/interactive` shows it.",
 	"Use `/plan show` to scroll through the latest submitted plan, then `/plan act` to start implementation.",

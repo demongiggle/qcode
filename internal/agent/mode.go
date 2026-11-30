@@ -382,6 +382,8 @@ func askQuestionsSchema(limit ...int) llm.Tool {
 	}}
 }
 
+const maxPlanningQuestionRounds = 3
+
 func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (llm.ToolResult, error) {
 	var request struct {
 		Questions []struct {
@@ -407,6 +409,14 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 		if a.askedQuestions[key] {
 			return llm.ToolResult{}, fmt.Errorf("this question was already asked in this request")
 		}
+	} else if a.planningQuestionRounds >= maxPlanningQuestionRounds {
+		submitTool := "propose_plan"
+		artifact := "plan"
+		if a.SkillPlanMode() {
+			submitTool = "propose_skill"
+			artifact = "skill draft"
+		}
+		return llm.ToolResult{}, fmt.Errorf("planning question round limit (%d) reached for this request; submit the %s now with %s using reasonable defaults for any minor remaining details", maxPlanningQuestionRounds, artifact, submitTool)
 	}
 	questions := make([]Question, len(request.Questions))
 	for i, item := range request.Questions {
@@ -449,6 +459,8 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 			a.askedQuestions = make(map[string]bool)
 		}
 		a.askedQuestions[strings.ToLower(strings.Join(strings.Fields(questions[0].Text), " "))] = true
+	} else {
+		a.planningQuestionRounds++
 	}
 	answerText := formatQuestionAnswers(questions, answers)
 	userAnswer := answerText
