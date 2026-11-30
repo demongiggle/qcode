@@ -409,6 +409,7 @@ func TestSequentialPreferencesPreserveOtherTables(t *testing.T) {
 	}
 	w := newRuntimePreferenceWriter(path)
 	roster := []AllowedAgentModel{{Provider: "openai", Model: "worker", Role: "smart"}}
+	var firstSave string
 	for pass := 0; pass < 2; pass++ {
 		if err := w.PersistModel("openai", "main-model", "low"); err != nil {
 			t.Fatal(err)
@@ -424,6 +425,11 @@ func TestSequentialPreferencesPreserveOtherTables(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(data)
+		if pass == 0 {
+			firstSave = text
+		} else if text != firstSave {
+			t.Fatalf("repeating the same preferences changed the file:\nfirst:  %q\nsecond: %q", firstSave, text)
+		}
 		cfg, err := decodeConfig(data, true)
 		if err != nil {
 			t.Fatal(err)
