@@ -142,12 +142,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	var configuredAlwaysAutoloadPaths []string
 	var configuredSelectedSkills []string
 	var configuredSelectedAlwaysSkills []string
-	var configuredStatuslineHidden []string
-	var configuredTheme string
-	var configuredAutoreview bool
-	var configuredAutoreviewProvider string
-	var configuredAutoreviewModel string
-	configuredAutoreviewRuns := config.DefaultAutoReviewRuns
 	var loadedConfig config.Config
 	var sandboxCommandPathFlags sandboxCommandPathsFlag
 	flags := flag.NewFlagSet("qcode", flag.ContinueOnError)
@@ -224,16 +218,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		configuredAutoloadPaths = append(append([]string(nil), lazyAutoload...), alwaysAutoload...)
 		configuredAlwaysAutoloadPaths = append([]string(nil), alwaysAutoload...)
 		configuredSelectedSkills, configuredSelectedAlwaysSkills = cfg.Skills.NormalizedSelection()
-		configuredStatuslineHidden = append([]string(nil), cfg.StatuslineHidden...)
-		configuredTheme = cfg.Theme
-		if cfg.AutoReview != nil {
-			configuredAutoreview = *cfg.AutoReview
-		}
-		configuredAutoreviewProvider = cfg.AutoReviewProvider
-		configuredAutoreviewModel = cfg.AutoReviewModel
-		if cfg.AutoReviewRuns != nil {
-			configuredAutoreviewRuns = *cfg.AutoReviewRuns
-		}
 		redactionConfig = cfg.Redaction
 		setFlags := make(map[string]bool)
 		flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
@@ -343,13 +327,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		}
 	}
 	allSkillPaths := append(append([]string(nil), configuredSkillPaths...), configuredAutoloadPaths...)
-	skillLocations := skills.Locations(root, allSkillPaths...)
-	loadSkills := func() ([]prompt.SkillSummary, error) {
-		return skillCatalogData(root, allSkillPaths, configuredAutoloadPaths, configuredAlwaysAutoloadPaths)
-	}
-	loadSkillBodies := func(names []string) (map[string]string, error) {
-		return skillBodiesData(root, allSkillPaths, names)
-	}
 	var autoloadSkills []prompt.SkillSummary
 	var autoloadAlwaysBodies map[string]string
 	if len(configuredAutoloadPaths) > 0 || len(configuredSelectedSkills) > 0 {
@@ -418,24 +395,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			opts.thinking = ""
 		}
 	}
-	installProviderFactory := func(ui *tui.UI) {
-		kinds := map[string]string{}
-		for name := range loadedConfig.Providers {
-			if kind, err := loadedConfig.ProviderKind(name); err == nil {
-				kinds[name] = kind
-			}
-		}
-		ui.SetProviderInstances(kinds)
-		if !opts.demo && !opts.jsonEvents {
-			ui.SetProviderFactory(func(ctx context.Context, name string) (llm.Provider, string, error) {
-				prepared, err := providers.prepare(ctx, name, nil)
-				return prepared.Provider, prepared.Endpoint, err
-			})
-			ui.SetProviderAvailabilityChecker(func(name string) (bool, string) {
-				return providers.availability(name)
-			})
-		}
-	}
 	var learningStore learning.Store
 	var memoStore *memo.FileStore
 	if !opts.demo {
@@ -467,35 +426,29 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	} else {
 		ui = tui.New(stdin, stdout, nil, opts.provider, opts.model, root)
 	}
-	ui.SetRedaction(policy)
-	installProviderFactory(ui)
-	seededModels, seededThinking := loadedConfig.SeededProviderModels()
-	ui.SetRememberedProviderModels(seededModels, seededThinking)
-	ui.RememberProviderModel(opts.provider, opts.model, opts.thinking)
-	ui.SetStatuslineHidden(configuredStatuslineHidden)
-	ui.SetAutoreview(configuredAutoreview, configuredAutoreviewProvider, configuredAutoreviewModel, configuredAutoreviewRuns)
-	if configuredTheme != "" {
-		if err := ui.SetTheme(configuredTheme); err != nil {
-			return err
-		}
+	if err := applyStartupPreferences(ui, opts, providers); err != nil {
+		return err
 	}
-	var runtimePreferences *config.RuntimePreferenceWriter
+	services := startupUIServices{
+		loadSkills: func() ([]prompt.SkillSummary, error) {
+			return skillCatalogData(root, allSkillPaths, configuredAutoloadPaths, configuredAlwaysAutoloadPaths)
+		},
+		loadSkillBodies: func(names []string) (map[string]string, error) {
+			return skillBodiesData(root, allSkillPaths, names)
+		},
+		skillLocations: skills.Locations(root, allSkillPaths...),
+		memoStore:      memoStore,
+	}
 	if !opts.demo {
-		var preferenceErr error
-		runtimePreferences, preferenceErr = config.NewRuntimePreferenceWriter()
-		if preferenceErr != nil {
-			fmt.Fprintln(diagnosticsOut, "WARNING: runtime preferences unavailable:", preferenceErr)
+		writer, err := config.NewRuntimePreferenceWriter()
+		if err != nil {
+			fmt.Fprintln(diagnosticsOut, "WARNING: runtime preferences unavailable:", err)
 		} else {
-			runtimePreferences.SetLegacyConfig(loadedConfig)
-			ui.SetRuntimePreferenceWriter(runtimePreferences)
+			writer.SetLegacyConfig(loadedConfig)
+			services.preferences = writer
 		}
 	}
-	ui.SetSkillCatalogLoader(loadSkills)
-	ui.SetSkillBodyLoader(loadSkillBodies)
-	ui.SetSkillLocations(skillLocations)
-	if memoStore != nil {
-		ui.SetMemoStore(memoStore)
-	}
+	services.attach(ui)
 	if opts.demo {
 		ui.SetDemoPromptScript(demo.InteractivePrompts(), demo.InteractivePromptDelay, demo.InteractiveQueueDelay)
 	}
@@ -656,25 +609,10 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		store.SetSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return filterSessionSnapshot(policy, snap) })
 		newDetachedUI := func() (*tui.UI, error) {
 			staged := tui.New(stdin, stdout, nil, opts.provider, opts.model, root)
-			staged.SetRedaction(policy)
-			installProviderFactory(staged)
-			seededModels, seededThinking := loadedConfig.SeededProviderModels()
-			staged.SetRememberedProviderModels(seededModels, seededThinking)
-			staged.RememberProviderModel(opts.provider, opts.model, opts.thinking)
-			staged.SetStatuslineHidden(configuredStatuslineHidden)
-			staged.SetAutoreview(configuredAutoreview, configuredAutoreviewProvider, configuredAutoreviewModel, configuredAutoreviewRuns)
-			if configuredTheme != "" {
-				if err := staged.SetTheme(configuredTheme); err != nil {
-					return nil, err
-				}
+			if err := applyStartupPreferences(staged, opts, providers); err != nil {
+				return nil, err
 			}
-			staged.SetRuntimePreferenceWriter(runtimePreferences)
-			staged.SetSkillCatalogLoader(loadSkills)
-			staged.SetSkillBodyLoader(loadSkillBodies)
-			staged.SetSkillLocations(skillLocations)
-			if memoStore != nil {
-				staged.SetMemoStore(memoStore)
-			}
+			services.attach(staged)
 			return staged, nil
 		}
 		if err := ui.EnableSessions(store, func(snap session.Snapshot) (*tui.UI, error) {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"qcode/internal/config"
 	"qcode/internal/llm"
 	"qcode/internal/session"
 )
@@ -24,7 +26,7 @@ func TestInteractiveCLIChild(t *testing.T) {
 		t.Skip("PTY child process")
 	}
 	llm.Register("ollama", func(llm.Config) (llm.Provider, error) { return terminalProvider{}, nil })
-	if err := run(nil, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := run(flag.Args(), os.Stdin, os.Stdout, os.Stderr); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -54,11 +56,11 @@ type cliTerminal struct {
 	pending string
 }
 
-func startTerminal(t *testing.T, home, root string) *cliTerminal {
+func startTerminal(t *testing.T, home, root, ready string, args ...string) *cliTerminal {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInteractiveCLIChild$")
+	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestInteractiveCLIChild$", "--"}, args...)...)
 	cmd.Dir = root
 	cmd.Env = []string{
 		"HOME=" + home, "XDG_STATE_HOME=" + filepath.Join(home, "state"), "PATH=" + os.Getenv("PATH"),
@@ -95,7 +97,7 @@ func startTerminal(t *testing.T, home, root string) *cliTerminal {
 			cmd.Wait()
 		}
 	})
-	term.expect("> ")
+	term.expect(ready)
 	return term
 }
 
@@ -152,10 +154,11 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("provider = \"ollama\"\nautoreview_runs = 4\ntheme = \"dracula\"\n[providers.ollama]\nmodel = \"first\"\n"), 0600); err != nil {
+	configPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(configPath, []byte("provider = \"ollama\"\nautoreview_runs = 4\ntheme = \"dracula\"\n[providers.ollama]\nmodel = \"first\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := startTerminal(t, home, root)
+	first := startTerminal(t, home, root, "> ")
 	first.checkPreferences(4)
 	first.send("/bash printf '[%s]' 'left  right'\r")
 	first.expect("[left  right]")
@@ -214,7 +217,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if !strings.Contains(history, "Memo saved (1 total).") {
 		t.Fatal("saved transcript missing memo confirmation")
 	}
-	resumed := startTerminal(t, home, root)
+	resumed := startTerminal(t, home, root, "> ")
 	resumed.send("/resume " + entries[0].ID + "\r")
 	resumed.expect(`accepted "/quit extra"`)
 	resumed.checkPreferences(7)
@@ -231,4 +234,16 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].ID == snap.ID {
 		t.Fatalf("expected a replacement session after confirmed deletion, got %v, %v", entries, err)
 	}
+
+	// Launch the global picker outside the saved workspace to exercise its
+	// separate UI constructor and terminal reader handoff. Use a limit that
+	// the picker preview and restored transcript cannot have echoed.
+	if err := config.NewRuntimePreferenceWriterForPath(configPath).PersistAutoreviewRuns(5); err != nil {
+		t.Fatal(err)
+	}
+	selected := startTerminal(t, home, t.TempDir(), "Enter resume", "sessions")
+	selected.send("\r")
+	selected.expect(`accepted "fresh conversation"`)
+	selected.checkPreferences(5)
+	selected.quit("/quit")
 }
