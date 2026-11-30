@@ -1228,7 +1228,7 @@ changes that could trigger `tools_changed` cache misses:
 - **Deterministic and static across turns:**
   - Core registry (`internal/tools/tools.go`): fixed registration slice
     (`r.schemas`), filtered only by `r.disabled`.
-  - Manager tools (`internal/agent/manager.go`): static `managerSchemas()`
+  - Manager tools (`internal/agent/manager_tools.go`): static `managerSchemas()`
     appended in fixed order for `main`.
   - Todo and mode tools (`internal/agent/mode.go`, `internal/agent/todo.go`):
     static per execution mode (`act` / `plan` / `skillplan`).
