@@ -29,6 +29,10 @@ type lifecycleWriter struct {
 	thinkingEnds   int
 }
 
+type groupedLifecycleWriter struct{ lifecycleWriter }
+
+func (*groupedLifecycleWriter) OutputGroupsEnabled() bool { return true }
+
 type diffLifecycleWriter struct {
 	lifecycleWriter
 	diffs []string
@@ -218,6 +222,7 @@ func (p *cancelBeforeToolProvider) Complete(_ context.Context, _ llm.Request, _ 
 
 func (p *cancelWithFinalResponseProvider) Name() string { return "cancel-with-final-response" }
 func (p *cancelWithFinalResponseProvider) Complete(_ context.Context, _ llm.Request, onText llm.StreamCallback) (llm.Response, error) {
+	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "partial answer"})
 	p.cancel()
 	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "stale output"})
 	return llm.Response{Message: llm.Message{Role: "assistant", Content: "stale output"}}, nil
@@ -573,14 +578,17 @@ func TestAgentTreatsCancelledProviderResponseAsCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	provider := &cancelWithFinalResponseProvider{cancel: cancel}
-	var output, events bytes.Buffer
+	var output groupedLifecycleWriter
+	var events bytes.Buffer
 	runner := New(provider, "test", registry, trace.New(&events, false), &output, 1)
 	err = runner.Run(ctx, "cancel it")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("run error = %v, want context cancellation", err)
 	}
-	if output.Len() != 0 {
-		t.Fatalf("output after cancellation = %q", output.String())
+	// Flush the partial line and suppress the stale chunk. The grouped writer
+	// owns transcript spacing, including at the end of a cancelled response.
+	if got := output.String(); got != "partial answer" || output.ends != 1 {
+		t.Fatalf("output = %q, EndResponse calls = %d", got, output.ends)
 	}
 }
 
