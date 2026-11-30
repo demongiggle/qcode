@@ -60,12 +60,58 @@ func TestFormatQuestionWithAnswerAddsCurrentAnswer(t *testing.T) {
 	}
 }
 
+func TestParseReviewAction(t *testing.T) {
+	for _, test := range []struct {
+		answer string
+		want   reviewAction
+	}{
+		{"", reviewActionSubmit},
+		{"  ", reviewActionSubmit},
+		{"y", reviewActionSubmit},
+		{"Y", reviewActionSubmit},
+		{"yes", reviewActionSubmit},
+		{"YES", reviewActionSubmit},
+		{"n", reviewActionRevise},
+		{"N", reviewActionRevise},
+		{"no", reviewActionRevise},
+		{"No", reviewActionRevise},
+		{"maybe", reviewActionInvalid},
+		{"1", reviewActionInvalid},
+	} {
+		if got := parseReviewAction(test.answer); got != test.want {
+			t.Errorf("parseReviewAction(%q) = %v, want %v", test.answer, got, test.want)
+		}
+	}
+}
+
 func TestFormatQuestionReviewShowsUnansweredQuestions(t *testing.T) {
 	items := navigationQuestions()
-	review := formatQuestionReview(items, []string{"Postgres", "", "Redis"}, 60, "Ctrl+C cancels.")
-	for _, want := range []string{"Review your answers (3/3)", "Which database?", "Postgres", "(unanswered)", "Redis", "/back or /1-3"} {
+	review := formatQuestionReview(items, []string{"Postgres", "", "Redis"}, 60, "Ctrl+C cancels this request.")
+	for _, want := range []string{
+		"Review your answers (3/3):",
+		"Which database?",
+		"Postgres",
+		"(unanswered)",
+		"Redis",
+		"Final confirmation:",
+		"[Y/n]",
+		"/1../3",
+		"/back",
+		"Ctrl+C",
+		"cancels this request.",
+	} {
 		if !strings.Contains(review, want) {
 			t.Errorf("review missing %q:\n%s", want, review)
+		}
+	}
+	if strings.Contains(review, "\x1b[") {
+		t.Errorf("uncolored review contained ANSI escapes:\n%q", review)
+	}
+
+	colored := formatQuestionReviewStyled(items, []string{"Postgres", "", "Redis"}, 60, "Ctrl+C cancels this request.", true)
+	for _, want := range []string{bold + green, bold + yellow, bold + red, cyan} {
+		if !strings.Contains(colored, want) {
+			t.Errorf("colored review missing ANSI style %q:\n%q", want, colored)
 		}
 	}
 }
@@ -92,8 +138,16 @@ func TestQuestionPanelRowsFitNarrowScreen(t *testing.T) {
 	reviewRows := u.questionPanelRowsLocked(0)
 	u.questionPanel.index = 3
 	oneRow := u.questionPanelRowsLocked(1)
+	u.width = 80
+	fullReviewRows := u.questionPanelRowsLocked(3)
 	u.screenMu.Unlock()
 	if len(reviewRows) != 0 || len(oneRow) != 1 {
 		t.Fatalf("sticky limit ignored: limit0=%d limit1=%d", len(reviewRows), len(oneRow))
+	}
+	if !strings.Contains(fullReviewRows[0], "Review 3/3 | Submit [Y/n] | Revise /1../3 or /back") {
+		t.Fatalf("review sticky header = %q", fullReviewRows[0])
+	}
+	if !strings.Contains(fullReviewRows[1], "Final step: confirm [Y/n]") {
+		t.Fatalf("review sticky subtitle = %q", fullReviewRows[1])
 	}
 }

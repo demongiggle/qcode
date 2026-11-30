@@ -347,7 +347,8 @@ func startQuestionnaire(t *testing.T, u *UI, questions []question.Question) (<-c
 	frames := make(chan string, 16)
 	u.terminal.RenderInput = func(prompt, line string, pos int) {
 		u.renderInput(prompt, line, pos)
-		if strings.HasPrefix(prompt, "Answer ") || strings.HasPrefix(prompt, "Submit ") {
+		plainPrompt := plainHistoryText(prompt)
+		if strings.HasPrefix(plainPrompt, "Answer ") || strings.HasPrefix(plainPrompt, "Submit ") {
 			select {
 			case frames <- questionnaireFrame(u):
 			default:
@@ -588,7 +589,7 @@ func TestQuestionnaireRevisitsAndReanswersPreviousQuestion(t *testing.T) {
 	u.input.route([]byte("small footprint\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
 	u.input.route([]byte("2\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 
 	// Jump back to the first question, see the old answer, and replace it.
 	u.input.route([]byte("/1\r"))
@@ -597,7 +598,7 @@ func TestQuestionnaireRevisitsAndReanswersPreviousQuestion(t *testing.T) {
 		t.Fatalf("previous answer not shown when revisiting:\n%s", frame)
 	}
 	u.input.route([]byte("2\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("\r"))
 	select {
 	case got := <-result:
@@ -631,7 +632,7 @@ func TestQuestionnaireStickyPanelStaysVisibleWhilePaging(t *testing.T) {
 	u.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
 	u.input.route([]byte("1\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("\r"))
 	select {
 	case got := <-result:
@@ -654,7 +655,7 @@ func TestQuestionnaireDoneRequiresEveryAnswer(t *testing.T) {
 	u.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
 	u.input.route([]byte("1\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("\r"))
 	select {
 	case got := <-result:
@@ -681,7 +682,7 @@ func TestQuestionnaireAltArrowsMoveBetweenQuestions(t *testing.T) {
 	u.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
 	u.input.route([]byte("reliable\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("\r"))
 	select {
 	case got := <-result:
@@ -723,11 +724,11 @@ func TestQuestionnaireDeferralKeepsRevisitableAnswers(t *testing.T) {
 	}()
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
 	u.input.route([]byte("1\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("/1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
 	u.input.route([]byte("2\r"))
-	waitQuestionnaireFrame(t, frames, "Submit 3/3>")
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	u.input.route([]byte("\r"))
 	select {
 	case got := <-resumed:
@@ -775,5 +776,44 @@ func TestQuestionnaireNavigationRedactsDisplayedAnswers(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("questionnaire did not submit")
+	}
+}
+
+func TestQuestionnaireReviewConfirmAndReviseInputs(t *testing.T) {
+	u, _ := layoutFixture(t)
+	result, frames := startQuestionnaire(t, u, navigationQuestions())
+	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
+	u.input.route([]byte("1\r"))
+	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
+	u.input.route([]byte("small\r"))
+	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
+	u.input.route([]byte("1\r"))
+	frame := waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
+	for _, want := range []string{"Final confirmation:", "[Y/n]", "/1../3"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("review frame missing %q:\n%s", want, frame)
+		}
+	}
+
+	// Unrecognized text stays on the review step with guidance.
+	u.input.route([]byte("maybe\r"))
+	waitQuestionnaireFrame(t, frames, "Press Enter or type y to submit")
+
+	// Typing n returns to the last question so it can be revised.
+	u.input.route([]byte("n\r"))
+	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
+	u.input.route([]byte("2\r"))
+	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
+
+	// Typing y submits the revised answers.
+	u.input.route([]byte("y\r"))
+	select {
+	case got := <-result:
+		want := []string{"SQLite", "small", "Redis"}
+		if got.err != nil || !reflect.DeepEqual(got.answers, want) {
+			t.Fatalf("answers = %+v, want %+v", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("questionnaire did not submit after y confirmation")
 	}
 }

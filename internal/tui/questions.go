@@ -289,7 +289,9 @@ func (u *UI) runQuestionnaireWithFooter(ctx context.Context, questions []questio
 	return answers, err
 }
 
-const questionNavHint = "Use /back, /next (Alt+Left/Right), or /1-N to revisit; /done submits."
+func formatQuestionNavHint(total int) string {
+	return fmt.Sprintf("Use /back, /next (Alt+Left/Right), or /1../%d to revisit; /done submits.", total)
+}
 
 type questionCommand int
 
@@ -300,6 +302,27 @@ const (
 	questionCmdDone
 	questionCmdJump
 )
+
+type reviewAction int
+
+const (
+	reviewActionInvalid reviewAction = iota
+	reviewActionSubmit
+	reviewActionRevise
+)
+
+// parseReviewAction interprets confirmation input on the final review step
+// using the [Y/n] convention: empty Enter or y/yes submits, n/no revises.
+func parseReviewAction(answer string) reviewAction {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "", "y", "yes":
+		return reviewActionSubmit
+	case "n", "no":
+		return reviewActionRevise
+	default:
+		return reviewActionInvalid
+	}
+}
 
 // parseQuestionCommand recognizes navigation typed at an answer prompt. These
 // words are reserved only while a multi-question questionnaire is open; typed
@@ -409,7 +432,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 	}
 	questionFooter := footer
 	if navigable {
-		questionFooter += " " + questionNavHint
+		questionFooter += " " + formatQuestionNavHint(total)
 	}
 	width := u.width
 	// Retain logical lines in history so resizing does not wrap old breaks again.
@@ -429,7 +452,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 		}
 		if index != printedIndex {
 			if index == total {
-				u.printSystemMessage(formatQuestionReview(displayed, u.displayQuestionAnswers(answers), width, footer))
+				u.printSystemMessage(formatQuestionReviewStyled(displayed, u.displayQuestionAnswers(answers), width, footer, ColorEnabled(u.out)))
 			} else {
 				u.printSystemMessage(formatQuestionWithAnswer(displayed[index], index, total, width, questionFooter, u.displayQuestionAnswer(answers[index])))
 			}
@@ -437,7 +460,10 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 		}
 		prompt := fmt.Sprintf("Answer %d/%d> ", index+1, total)
 		if index == total {
-			prompt = fmt.Sprintf("Submit %d/%d> ", total, total)
+			prompt = fmt.Sprintf("Submit %d/%d? [Y/n] ", total, total)
+			if ColorEnabled(u.out) {
+				prompt = green + bold + prompt + reset
+			}
 		}
 		u.terminal.SetPrompt(prompt)
 		u.renderInput(prompt, "", 0)
@@ -469,7 +495,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			case direction < 0:
 				u.printSystemMessage(yellow + "Already at the first question." + reset)
 			default:
-				u.printSystemMessage(yellow + "Already at the last question; press Enter to submit." + reset)
+				u.printSystemMessage(yellow + "Already at the review step; press Enter or type y to submit." + reset)
 			}
 			continue
 		}
@@ -488,7 +514,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 				if index < total {
 					index++
 				} else {
-					u.printSystemMessage(yellow + "Already at the last question; press Enter to submit." + reset)
+					u.printSystemMessage(yellow + "Already at the review step; press Enter or type y to submit." + reset)
 				}
 				continue
 			case questionCmdJump:
@@ -505,16 +531,21 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			}
 		}
 		if index == total {
-			if answer != "" {
-				u.printSystemMessage(yellow + "Press Enter to submit, or /back (or /1-" + strconv.Itoa(total) + ") to revise an answer." + reset)
+			switch parseReviewAction(answer) {
+			case reviewActionSubmit:
+				if missing := firstUnanswered(answers); missing >= 0 {
+					u.printSystemMessage(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
+					index = missing
+					continue
+				}
+				return answers, total, nil
+			case reviewActionRevise:
+				index = total - 1
+				continue
+			default:
+				u.printSystemMessage(yellow + fmt.Sprintf("Press Enter or type y to submit, n or /back (or /1../%d) to revise, or Ctrl+C to cancel.", total) + reset)
 				continue
 			}
-			if missing := firstUnanswered(answers); missing >= 0 {
-				u.printSystemMessage(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
-				index = missing
-				continue
-			}
-			return answers, total, nil
 		}
 		if answer == "" {
 			if answers[index] != "" {
@@ -599,19 +630,58 @@ func formatQuestionWithAnswer(item question.Question, index, total, width int, f
 // formatQuestionReview lists every question with its collected answer before
 // the questionnaire is submitted, making a revisiting round easy to verify.
 func formatQuestionReview(items []question.Question, answers []string, width int, footer string) string {
+	return formatQuestionReviewStyled(items, answers, width, footer, false)
+}
+
+func formatReviewCancelDetail(footer string) string {
+	detail := strings.TrimSpace(footer)
+	if trimmed, ok := strings.CutPrefix(detail, "Ctrl+C "); ok {
+		detail = strings.TrimSpace(trimmed)
+	}
+	if detail == "" {
+		return "Cancel this request."
+	}
+	return detail
+}
+
+// formatQuestionReviewStyled renders the final review summary and structured
+// confirmation actions, applying theme-compatible ANSI styles when color is true.
+func formatQuestionReviewStyled(items []question.Question, answers []string, width int, footer string, color bool) string {
+	style := func(code, text string) string {
+		if !color {
+			return text
+		}
+		return code + text + reset
+	}
+
 	var output strings.Builder
-	fmt.Fprintf(&output, "Review your answers (%d/%d):\n", len(items), len(items))
+	heading := fmt.Sprintf("Review your answers (%d/%d):", len(items), len(items))
+	fmt.Fprintln(&output, style(bold+green, heading))
 	for i, item := range items {
 		questionText := strings.Join(strings.Fields(strings.TrimSpace(item.Text)), " ")
+		answered := i < len(answers) && answers[i] != ""
 		answer := "(unanswered)"
-		if i < len(answers) && answers[i] != "" {
+		if answered {
 			answer = answers[i]
 		}
 		fmt.Fprintln(&output, wrapANSIWithPrefix(fmt.Sprintf("  %d) ", i+1), sanitizeDiffLine(questionText, "<ESC>"), width))
-		fmt.Fprintln(&output, wrapANSIWithPrefix("     ", "Answer: "+sanitizeDiffLine(answer, "<ESC>"), width))
+		answerText := sanitizeDiffLine(answer, "<ESC>")
+		if answered {
+			answerText = style(cyan, answerText)
+		} else {
+			answerText = style(yellow, answerText)
+		}
+		fmt.Fprintln(&output, wrapANSIWithPrefix("     ", "Answer: "+answerText, width))
 	}
 	output.WriteByte('\n')
-	output.WriteString(wrapANSI("Enter submits, /back or /1-"+strconv.Itoa(len(items))+" revises a question. "+footer, width, ""))
+	fmt.Fprintln(&output, style(bold+green, "Final confirmation:"))
+	reviseCmd := fmt.Sprintf("/1../%d", len(items))
+	submitPrefix := "  " + style(bold+green, fmt.Sprintf("%-8s", "[Y/n]")) + "  "
+	revisePrefix := "  " + style(bold+yellow, fmt.Sprintf("%-8s", reviseCmd)) + "  "
+	cancelPrefix := "  " + style(bold+red, fmt.Sprintf("%-8s", "Ctrl+C")) + "  "
+	fmt.Fprintln(&output, wrapANSIWithPrefix(submitPrefix, "Submit all answers (Enter or y submits; n revises)", width))
+	fmt.Fprintln(&output, wrapANSIWithPrefix(revisePrefix, "Revise a specific question (or "+style(bold+yellow, "/back")+" for previous)", width))
+	output.WriteString(wrapANSIWithPrefix(cancelPrefix, style(dim, formatReviewCancelDetail(footer)), width))
 	return output.String()
 }
 

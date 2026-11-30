@@ -663,7 +663,11 @@ func (u *UI) paintFixedLocked(direction int) {
 			screenRows[queueStart+i] = truncateDiffLine(text, u.width, u.unicode)
 		}
 	}
+	promptStyle := u.questionPromptStyleLocked()
 	for i, row := range rows {
+		if i == 0 && start == 0 && promptStyle != "" && strings.HasPrefix(row, label) {
+			row = promptStyle + label + reset + row[len(label):]
+		}
 		screenRows[promptRow+i] = row
 	}
 	taskRow := u.height - statusN

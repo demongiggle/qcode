@@ -36,8 +36,9 @@ Commands:
   markers visible while you page through earlier output. Answers are not sent to
   the agent until you submit the whole round, so you can revisit an earlier
   question and change its answer. Use `/back` and `/next` (or Alt+Left and
-  Alt+Right) to move between questions, `/1`-`/8` to jump to one, and `/done`
-  or Enter on the review step to submit. A revisited question shows its current
+  Alt+Right) to move between questions, `/1`..`/8` to jump to one, and `/done`
+  or `[Y/n]` (`Enter` or `y`) on the review step to submit (`n` returns to
+  revise). A revisited question shows its current
   answer; type a replacement or press Enter to keep it. `/done` with unanswered
   questions takes you to the first one instead of submitting. Esc/tab deferral
   keeps every collected answer and the current question.

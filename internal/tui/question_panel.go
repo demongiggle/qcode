@@ -20,6 +20,19 @@ type questionPanel struct {
 	index     int
 }
 
+func (p *questionPanel) reviewing() bool {
+	return p != nil && p.index >= len(p.questions)
+}
+
+// questionPromptStyleLocked returns the ANSI style prefix for the composer
+// prompt during questionnaire confirmation stages. The caller holds screenMu.
+func (u *UI) questionPromptStyleLocked() string {
+	if !u.questionnaireActive || !u.questionPanel.reviewing() || !ColorEnabled(u.out) {
+		return ""
+	}
+	return green + bold
+}
+
 // questionPanelRowsLocked renders up to limit rows of the sticky area. The
 // caller holds screenMu. One-question questionnaires have no panel: their
 // inline question and prompt keep the compact original layout.
@@ -36,16 +49,21 @@ func (u *UI) questionPanelRowsLocked(limit int) []string {
 			answered++
 		}
 	}
+	reviewing := panel.reviewing()
 	header := ""
-	if panel.index >= total {
-		header = fmt.Sprintf("Review %d/%d | Enter submit | /back or /1-%d revise | Ctrl+C cancel", total, total, total)
+	if reviewing {
+		header = fmt.Sprintf("Review %d/%d | Submit [Y/n] | Revise /1../%d or /back | Ctrl+C cancel", total, total, total)
 	} else {
-		header = fmt.Sprintf("Question %d/%d | %d/%d answered | /back /next /1-%d | /done submit | Ctrl+C cancel",
+		header = fmt.Sprintf("Question %d/%d | %d/%d answered | /back /next /1../%d | /done submit | Ctrl+C cancel",
 			panel.index+1, total, answered, total, total)
 	}
 	header = truncateDiffLine(header, width, u.unicode)
+	accent := cyan
+	if reviewing {
+		accent = green
+	}
 	if ColorEnabled(u.out) {
-		header = cyan + bold + header + reset
+		header = accent + bold + header + reset
 	}
 	rows := []string{header}
 	if limit < 2 {
@@ -53,8 +71,8 @@ func (u *UI) questionPanelRowsLocked(limit int) []string {
 	}
 	// Keep the question itself pinned as well: paging through older output must
 	// not hide what is being answered.
-	questionRow := "All answers are listed in the transcript below."
-	if panel.index < total {
+	questionRow := "Final step: confirm [Y/n] to submit all answers, or revise a question."
+	if !reviewing {
 		text := strings.Join(strings.Fields(panel.questions[panel.index].Text), " ")
 		questionRow = fmt.Sprintf("Q%d: %s", panel.index+1, sanitizeDiffLine(text, "<ESC>"))
 		if limit < 3 && panel.index < len(panel.answers) && panel.answers[panel.index] != "" {
@@ -63,7 +81,7 @@ func (u *UI) questionPanelRowsLocked(limit int) []string {
 	}
 	questionRow = truncateDiffLine(questionRow, width, u.unicode)
 	if ColorEnabled(u.out) {
-		questionRow = cyan + questionRow + reset
+		questionRow = accent + questionRow + reset
 	}
 	rows = append(rows, questionRow)
 	if limit < 3 {
@@ -86,7 +104,7 @@ func (u *UI) questionPanelRowsLocked(limit int) []string {
 	}
 	detail := ""
 	switch {
-	case panel.index >= total:
+	case reviewing:
 		detail = " | " + interfaceGlyph(u.unicode, "●", "*") + " current, " +
 			interfaceGlyph(u.unicode, "✓", "+") + " answered, " +
 			interfaceGlyph(u.unicode, "○", "o") + " unanswered"
