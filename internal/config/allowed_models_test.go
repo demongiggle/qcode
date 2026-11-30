@@ -161,3 +161,40 @@ func TestClearAllowedModelsOverridesLowerLayer(t *testing.T) {
 		t.Fatalf("lost unrelated content: %s", data)
 	}
 }
+
+func TestPersistAllowedAgentModelsKeepsExistingSpacingOnResave(t *testing.T) {
+	const header = "# user comment\n[web_search]\nbackend = \"duckduckgo\" # keep this"
+	const roster = "[[agents.allow_models]]\nprovider = \"openai\"\nmodel = \"worker\"\nrole = \"smart\"\n"
+	entries := []AllowedAgentModel{{Provider: "openai", Model: "worker", Role: "smart"}}
+	tests := []struct {
+		name, original, want, newline string
+	}{
+		{"CRLF", header + "\n", header + "\n\n" + roster, "\r\n"},
+		{"LF without final newline", header, header + "\n\n" + roster, "\n"},
+		{"blank lines with spaces and tabs", header + "\n\n \t\n", header + "\n\n \t\n" + roster, "\r\n"},
+		{"CRLF roster only", roster, roster, "\r\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(strings.ReplaceAll(tt.original, "\n", tt.newline)), 0640); err != nil {
+				t.Fatal(err)
+			}
+			writer := newRuntimePreferenceWriter(path)
+			want := strings.ReplaceAll(tt.want, "\n", tt.newline)
+			for pass := 1; pass <= 2; pass++ {
+				if err := writer.PersistAllowedAgentModels(entries); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(data) != want {
+					t.Fatalf("save %d = %q, want %q", pass, data, want)
+				}
+			}
+			assertMode(t, path, 0640)
+		})
+	}
+}

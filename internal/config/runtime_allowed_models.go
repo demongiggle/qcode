@@ -62,12 +62,15 @@ func patchAllowedAgentModels(data []byte, entries []AllowedAgentModel) ([]byte, 
 	var buf bytes.Buffer
 	buf.Write(stripped)
 	newline := detectedNewline(stripped)
-	if len(stripped) > 0 && !endsInNewline(stripped) {
-		buf.WriteString(newline)
-	}
-	if len(bytes.TrimSpace(stripped)) > 0 {
+	if len(stripped) == 0 {
+		// The old roster may have been the only content in a CRLF file.
+		newline = detectedNewline(data)
+	} else {
+		if !endsInNewline(stripped) {
+			buf.WriteString(newline)
+		}
 		// Separate from previous content for readability.
-		if !endsWithBlankLine(stripped) {
+		if !endsWithBlankLine(buf.Bytes()) {
 			buf.WriteString(newline)
 		}
 	}
@@ -84,7 +87,8 @@ func patchAllowedAgentModels(data []byte, entries []AllowedAgentModel) ([]byte, 
 		buf.WriteString(tomlString(entry.Role))
 		buf.WriteString(newline)
 	}
-	return buf.Bytes(), true, nil
+	updated := buf.Bytes()
+	return updated, !bytes.Equal(updated, data), nil
 }
 
 func stripAllowedAgentModels(data []byte) []byte {
@@ -144,8 +148,8 @@ func stripAllowedAgentModels(data []byte) []byte {
 		}
 		out.Write(lineBytes)
 	}
-	// Trim trailing blank lines to a single newline for clean appends, but
-	// preserve empty file as nil.
+	// Keep existing separators around unrelated content. A whitespace-only
+	// remainder has no content to separate from the roster.
 	result := out.Bytes()
 	if len(bytes.TrimSpace(result)) == 0 {
 		return nil
@@ -154,16 +158,10 @@ func stripAllowedAgentModels(data []byte) []byte {
 }
 
 func endsWithBlankLine(data []byte) bool {
-	trimmed := bytes.TrimRight(data, "\r\n")
-	if len(trimmed) == len(data) {
+	line, terminated := bytes.CutSuffix(data, []byte("\n"))
+	if !terminated {
 		return false
 	}
-	// ends with newline; check if line before is blank.
-	rest := bytes.TrimRight(trimmed, "\r\n")
-	if len(rest) == len(trimmed) {
-		return false
-	}
-	lastLine := trimmed[len(rest):]
-	// lastLine includes newline chars; blank line means only whitespace.
-	return len(bytes.TrimSpace(lastLine)) == 0 || bytes.HasSuffix(data, []byte("\n\n"))
+	lastLine := line[bytes.LastIndexByte(line, '\n')+1:]
+	return len(bytes.TrimSpace(lastLine)) == 0
 }
