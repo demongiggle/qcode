@@ -149,20 +149,6 @@ func (a *Agent) releaseContext() {
 type Question = question.Question
 type Questioner = question.Questioner
 
-type responseLifecycle interface {
-	BeginResponse()
-	EndResponse()
-}
-
-type thinkingLifecycle interface {
-	BeginThinking()
-	EndThinking()
-}
-
-type lineStreamingWriter interface {
-	StreamChunkCompletesLine(string) bool
-}
-
 type diffWriter interface {
 	DiffEnabled() bool
 	WriteDiff(string)
@@ -750,95 +736,18 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 		recoveryInstruction = ""
 		a.publishContext()
 		span := a.trace.Start("llm", a.provider.Name(), map[string]any{"model": a.model, "step": step + 1})
-		wroteText := false
-		visibleText := false
-		separatedActivity := false
-		thinking := false
-		lifecycle, rendersResponses := a.out.(responseLifecycle)
-		thinkingOutput, stylesThinking := a.out.(thinkingLifecycle)
-		lineStreamer, keepsWaiting := a.out.(lineStreamingWriter)
-		if rendersResponses {
+		if lifecycle, ok := a.out.(responseLifecycle); ok {
 			lifecycle.BeginResponse()
 		}
 		for _, item := range replanning {
 			input.delivered(item.ID)
 		}
 		replanning = nil
-		localStream := a.redaction.Stream(redaction.Terminal)
+		output := a.newStreamOutput(ctx, task, span)
 		a.reportProgress("Waiting for model response")
 		task.Resume()
-		streamPhase := ""
-		response, err := a.completeWithRunUsage(ctx, prep.Request, func(event llm.StreamEvent) {
-			if ctx.Err() != nil {
-				return
-			}
-			if event.Text == "" {
-				return
-			}
-			// Providers sometimes emit whitespace-only content while preparing a
-			// tool call. Do not turn that protocol padding into blank transcript
-			// rows before the next activity event.
-			if !visibleText && strings.TrimSpace(event.Text) == "" {
-				return
-			}
-			visibleText = true
-			phase := "Receiving model response"
-			if event.Kind == llm.StreamThinking {
-				phase = "Receiving model thinking"
-			}
-			if streamPhase != phase {
-				a.reportProgress(phase)
-				streamPhase = phase
-			}
-			willRenderLine := keepsWaiting && (lineStreamer.StreamChunkCompletesLine(event.Text) || (event.Kind == llm.StreamOutput && thinking))
-			if willRenderLine || !keepsWaiting && !wroteText {
-				task.Suspend()
-				span.Suspend()
-			}
-			if !separatedActivity && (willRenderLine || !keepsWaiting) {
-				a.trace.SeparateActivity()
-				separatedActivity = true
-			}
-			if event.Kind == llm.StreamThinking && !thinking {
-				fmt.Fprint(a.out, localStream.Flush())
-				if stylesThinking {
-					thinkingOutput.BeginThinking()
-				}
-				thinking = true
-			} else if event.Kind == llm.StreamOutput && thinking {
-				fmt.Fprint(a.out, localStream.Flush())
-				if stylesThinking {
-					thinkingOutput.EndThinking()
-				} else {
-					fmt.Fprintln(a.out)
-				}
-				thinking = false
-			}
-			wroteText = true
-			fmt.Fprint(a.out, localStream.Feed(event.Text))
-			if willRenderLine {
-				task.Resume()
-			}
-		})
-		a.reportProgress("")
-		if keepsWaiting && wroteText {
-			task.Suspend()
-			span.Suspend()
-		}
-		if wroteText && !separatedActivity {
-			a.trace.SeparateActivity()
-			separatedActivity = true
-		}
-		fmt.Fprint(a.out, localStream.Flush())
-		if thinking && stylesThinking {
-			thinkingOutput.EndThinking()
-		}
-		if wroteText && !transcript.Grouped(a.out) {
-			fmt.Fprintln(a.out)
-		}
-		if rendersResponses {
-			lifecycle.EndResponse()
-		}
+		response, err := a.completeWithRunUsage(ctx, prep.Request, output.handleEvent)
+		output.finish()
 		if err == nil {
 			a.recordResponsesResult(response)
 		} else {
