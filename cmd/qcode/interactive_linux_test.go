@@ -157,6 +157,8 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	}
 	first := startTerminal(t, home, root)
 	first.checkPreferences(4)
+	first.send("/bash printf '[%s]' 'left  right'\r")
+	first.expect("[left  right]")
 	first.send("/model\r")
 	first.expect("Select model")
 	first.send("\r")
