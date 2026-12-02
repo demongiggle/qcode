@@ -181,6 +181,13 @@ func (p *streamingTestProvider) Complete(ctx context.Context, request llm.Reques
 	return p.autoloadProvider.Complete(ctx, request, onText)
 }
 
+type failingTestProvider struct{}
+
+func (p *failingTestProvider) Name() string { return "failing-test" }
+func (p *failingTestProvider) Complete(_ context.Context, _ llm.Request, _ llm.StreamCallback) (llm.Response, error) {
+	return llm.Response{}, errors.New("provider exploded")
+}
+
 func TestOneShotQuietSuppressesTraceOutput(t *testing.T) {
 	root := t.TempDir()
 	registry, err := tools.New(root)
@@ -220,6 +227,38 @@ func TestOneShotQuietSuppressesTraceOutput(t *testing.T) {
 	}
 	if len(errOut) != 0 {
 		t.Fatalf("stderr = %q, want no trace events in quiet mode", errOut)
+	}
+}
+
+func TestOneShotQuietSurfacesProviderErrors(t *testing.T) {
+	root := t.TempDir()
+	registry, err := tools.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	err = runOneShot(context.Background(), "hello", &failingTestProvider{}, "test-model", "", registry, stderr, stdout, false, true, 1, prompt.System, nil, 0, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "provider exploded") {
+		t.Fatalf("expected provider error to surface, got %v", err)
+	}
+	if err := stderr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	errOut, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(errOut) != 0 {
+		t.Fatalf("stderr = %q, want quiet mode to suppress trace events even on failure", errOut)
 	}
 }
 

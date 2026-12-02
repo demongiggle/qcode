@@ -423,6 +423,10 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.quiet, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
 	}
 
+	if opts.quiet {
+		fmt.Fprintln(diagnosticsOut, "note: --quiet only affects one-shot mode; the interactive UI ignores it")
+	}
+
 	// Terminal output must go through term.Terminal so asynchronous-looking stream
 	// updates do not corrupt the editable input line.
 	var ui *tui.UI
@@ -681,6 +685,8 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	return ui.Run(context.Background())
 }
 
+// runOneShot parameter order mirrors the flag definitions: jsonEvents then
+// quiet. The two are mutually exclusive and rejected during flag validation.
 func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, quiet bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
 	var policy *redaction.Policy
 	if len(policies) > 0 {
