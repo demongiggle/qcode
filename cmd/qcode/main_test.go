@@ -199,13 +199,18 @@ func runOneShotForTest(t *testing.T, provider llm.Provider, verbose bool) (strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stdout.Close()
 	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stderr.Close()
 	runErr := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, verbose, 3, prompt.System, nil, 0, nil, nil)
+	// Close before reading back so all buffered writes are flushed to the file.
+	if err := stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stderr.Close(); err != nil {
+		t.Fatal(err)
+	}
 	out, err := os.ReadFile(stdout.Name())
 	if err != nil {
 		t.Fatal(err)
