@@ -53,7 +53,7 @@ type options struct {
 	maxSteps             int
 	agentTimeout         time.Duration
 	jsonEvents           bool
-	quiet                bool
+	verbose              bool
 	listProviders        bool
 	updateModelMeta      bool
 	showVersion          bool
@@ -158,7 +158,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	flags.IntVar(&opts.maxSteps, "max-steps", 32, "maximum model turns per request")
 	flags.DurationVar(&opts.agentTimeout, "agent-timeout", agent.DefaultConsultationTimeout, "time allowed for agent consultations, including queue time")
 	flags.BoolVar(&opts.jsonEvents, "json-events", false, "emit action events as JSON Lines")
-	flags.BoolVar(&opts.quiet, "quiet", false, "one-shot mode: suppress trace and activity events on stderr (warnings and errors still print)")
+	flags.BoolVar(&opts.verbose, "verbose", false, "one-shot mode: print trace and activity events on stderr (hidden by default)")
 	flags.BoolVar(&opts.listProviders, "list-providers", false, "list built-in providers and configured instances")
 	flags.BoolVar(&opts.updateModelMeta, "update-model-meta", false, "refresh provider thinking choices from Models.dev and exit")
 	flags.BoolVar(&opts.showVersion, "version", false, "print version")
@@ -189,8 +189,8 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	if opts.contextWindow < 0 {
 		return fmt.Errorf("context-window must be non-negative")
 	}
-	if opts.quiet && opts.jsonEvents {
-		return errors.New("--quiet and --json-events cannot be combined")
+	if opts.verbose && opts.jsonEvents {
+		return errors.New("--verbose and --json-events cannot be combined")
 	}
 	if opts.showVersion {
 		fmt.Fprintln(stdout, version)
@@ -420,11 +420,11 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	if !interactive {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.quiet, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
+		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
 	}
 
-	if opts.quiet {
-		fmt.Fprintln(diagnosticsOut, "note: --quiet only affects one-shot mode; the interactive UI ignores it")
+	if opts.verbose {
+		fmt.Fprintln(diagnosticsOut, "note: --verbose only affects one-shot mode; the interactive UI ignores it")
 	}
 
 	// Terminal output must go through term.Terminal so asynchronous-looking stream
@@ -686,8 +686,9 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 }
 
 // runOneShot parameter order mirrors the flag definitions: jsonEvents then
-// quiet. The two are mutually exclusive and rejected during flag validation.
-func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, quiet bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
+// verbose. The two are mutually exclusive and rejected during flag validation.
+// Trace and activity events are hidden unless verbose is set.
+func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, verbose bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
 	var policy *redaction.Policy
 	if len(policies) > 0 {
 		policy = policies[0]
@@ -695,7 +696,7 @@ func runOneShot(ctx context.Context, promptText string, provider llm.Provider, m
 	host := control.NewHost(ctx, 1)
 	defer host.Shutdown()
 	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
-		logger := newTraceLogger(stderr, jsonEvents, quiet)
+		logger := newTraceLogger(stderr, jsonEvents, verbose)
 		responseWriter := newResponseWriter(stdout)
 		responseWriter.SetRedaction(policy)
 		runner := agent.NewWithSystem(provider, model, toolset, logger, responseWriter, maxSteps, system)
@@ -953,8 +954,11 @@ func applyConfig(opts *options, cfg config.Config, setFlags map[string]bool) {
 	}
 }
 
-func newTraceLogger(out io.Writer, jsonOutput bool, quiet bool) *trace.Logger {
-	if quiet {
+// newTraceLogger silences the human-readable trace stream unless verbose is
+// set. Explicitly requested JSON events are always emitted; only the default
+// human-readable chatter is suppressed.
+func newTraceLogger(out io.Writer, jsonOutput bool, verbose bool) *trace.Logger {
+	if !verbose && !jsonOutput {
 		out = io.Discard
 	}
 	var logger *trace.Logger

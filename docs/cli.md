@@ -9,7 +9,7 @@ qcode --cwd /path/to/project
 qcode --provider ollama --model qwen2.5-coder:7b prompt "explain this repository"
 printf '%s\n' 'Review the current changes without editing files.' | qcode prompt
 qcode --json-events prompt "run the tests" >answer.txt 2>events.jsonl
-qcode --quiet prompt "summarize this diff" | other-harness
+qcode --verbose prompt "summarize this diff" # prints trace and activity events to stderr
 qcode --demo
 qcode --demo prompt 'show me how qcode works'
 ```
@@ -17,10 +17,10 @@ qcode --demo prompt 'show me how qcode works'
 Put startup flags before `prompt`. Use double or single quotes to pass the
 message as one argument. Multiple arguments and empty messages are errors.
 When you supply no message argument to `qcode prompt`, pipe or redirect nonempty text
-to its stdin. Assistant text goes to stdout and activity or diagnostics go to stderr.
-Use `--quiet` for a response-only stream: trace and activity events are suppressed,
-so `qcode --quiet prompt "..."` is safe to pipe into another tool even if it merges
-stderr; warnings and fatal errors still print to stderr.
+to its stdin. Assistant text goes to stdout; trace and activity events are suppressed
+by default, so the output is safe to pipe into another tool even if it merges stderr.
+Pass `--verbose` to print those events to stderr (warnings and fatal errors always
+print), or `--json-events` for machine-readable events instead.
 One-shot and piped runs do not save sessions or wait for interactive questions
 or directory approvals. Both web tools start enabled outside the sandbox and
 disabled when sandbox isolation is active. Configured skill autoloading
@@ -85,7 +85,7 @@ below are the built-in values before configuration and environment overrides.
 | `--sandbox-command-path DIRECTORY` | none | Repeatable trusted executable mounts; supplied flags replace the configured list. |
 | `--danger-skip-tls-verify` | `false` | Disable certificate verification for qcode HTTP clients and supply insecure-TLS settings to supported shell clients. |
 | `--json-events` | `false` | JSON Lines for trace, activity, and token-usage events; disables blocking questions. |
-| `--quiet` | `false` | One-shot only: suppress trace and activity events on stderr so the output is just the assistant text; warnings and errors still print. Conflicts with `--json-events`. |
+| `--verbose` | `false` | One-shot only: print trace and activity events on stderr (suppressed by default); warnings and errors always print. Conflicts with `--json-events`. |
 | `--demo` | `false` | Offline scripted provider and mocked tools; skips configuration and saved sessions. |
 | `--list-providers` | `false` | Print built-in providers and configured named instances (with kind and setup status) and exit. |
 | `--update-model-meta` | `false` | Refresh thinking metadata for `openai`, `gemini`, or `opencode-go` (named instances refresh their kind) and exit. |

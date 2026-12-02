@@ -188,7 +188,8 @@ func (p *failingTestProvider) Complete(_ context.Context, _ llm.Request, _ llm.S
 	return llm.Response{}, errors.New("provider exploded")
 }
 
-func TestOneShotQuietSuppressesTraceOutput(t *testing.T) {
+func runOneShotForTest(t *testing.T, provider llm.Provider, verbose bool) (string, string, error) {
+	t.Helper()
 	root := t.TempDir()
 	registry, err := tools.New(root)
 	if err != nil {
@@ -204,65 +205,55 @@ func TestOneShotQuietSuppressesTraceOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stderr.Close()
-	provider := &streamingTestProvider{}
-	if err := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, true, 3, prompt.System, nil, 0, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := stdout.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := stderr.Close(); err != nil {
-		t.Fatal(err)
-	}
+	runErr := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, verbose, 3, prompt.System, nil, 0, nil, nil)
 	out, err := os.ReadFile(stdout.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(out), "streamed answer") {
-		t.Fatalf("stdout = %q, want the assistant response", out)
-	}
 	errOut, err := os.ReadFile(stderr.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(errOut) != 0 {
-		t.Fatalf("stderr = %q, want no trace events in quiet mode", errOut)
+	return string(out), string(errOut), runErr
+}
+
+func TestOneShotSuppressesTraceOutputByDefault(t *testing.T) {
+	out, errOut, err := runOneShotForTest(t, &streamingTestProvider{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "streamed answer") {
+		t.Fatalf("stdout = %q, want the assistant response", out)
+	}
+	if errOut != "" {
+		t.Fatalf("stderr = %q, want no trace events by default", errOut)
 	}
 }
 
-func TestOneShotQuietSurfacesProviderErrors(t *testing.T) {
-	root := t.TempDir()
-	registry, err := tools.New(root)
+func TestOneShotVerbosePrintsTraceEvents(t *testing.T) {
+	out, errOut, err := runOneShotForTest(t, &streamingTestProvider{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(out, "streamed answer") {
+		t.Fatalf("stdout = %q, want the assistant response", out)
 	}
-	defer stdout.Close()
-	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(errOut, "start llm") {
+		t.Fatalf("stderr = %q, want trace events with --verbose", errOut)
 	}
-	defer stderr.Close()
-	err = runOneShot(context.Background(), "hello", &failingTestProvider{}, "test-model", "", registry, stderr, stdout, false, true, 1, prompt.System, nil, 0, nil, nil)
+}
+
+func TestOneShotSurfacesProviderErrors(t *testing.T) {
+	_, errOut, err := runOneShotForTest(t, &failingTestProvider{}, false)
 	if err == nil || !strings.Contains(err.Error(), "provider exploded") {
 		t.Fatalf("expected provider error to surface, got %v", err)
 	}
-	if err := stderr.Close(); err != nil {
-		t.Fatal(err)
-	}
-	errOut, err := os.ReadFile(stderr.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(errOut) != 0 {
-		t.Fatalf("stderr = %q, want quiet mode to suppress trace events even on failure", errOut)
+	if errOut != "" {
+		t.Fatalf("stderr = %q, want trace events suppressed by default even on failure", errOut)
 	}
 }
 
-func TestQuietConflictsWithJSONEvents(t *testing.T) {
+func TestVerboseConflictsWithJSONEvents(t *testing.T) {
 	stdin, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -281,9 +272,9 @@ func TestQuietConflictsWithJSONEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stderr.Close()
-	err = run([]string{"--demo", "--quiet", "--json-events", "prompt", "hi"}, stdin, stdout, stderr)
-	if err == nil || !strings.Contains(err.Error(), "--quiet") {
-		t.Fatalf("expected --quiet/--json-events conflict, got %v", err)
+	err = run([]string{"--demo", "--verbose", "--json-events", "prompt", "hi"}, stdin, stdout, stderr)
+	if err == nil || !strings.Contains(err.Error(), "--verbose") {
+		t.Fatalf("expected --verbose/--json-events conflict, got %v", err)
 	}
 }
 
