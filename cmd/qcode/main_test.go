@@ -149,7 +149,7 @@ func TestAutoloadSkillDataAndOneShotPrompt(t *testing.T) {
 	}
 	defer stderr.Close()
 	provider := &autoloadProvider{}
-	if err := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, 3, prompt.System, nil, 0, summaries, nil); err != nil {
+	if err := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, false, 3, prompt.System, nil, 0, summaries, nil); err != nil {
 		t.Fatal(err)
 	}
 	system := provider.request.Messages[0].Content
@@ -169,6 +169,82 @@ func TestAutoloadSkillDataAndOneShotPrompt(t *testing.T) {
 		if !found {
 			t.Fatalf("one-shot request did not advertise enabled web tool %q", name)
 		}
+	}
+}
+
+type streamingTestProvider struct {
+	autoloadProvider
+}
+
+func (p *streamingTestProvider) Complete(ctx context.Context, request llm.Request, onText llm.StreamCallback) (llm.Response, error) {
+	onText(llm.StreamEvent{Kind: llm.StreamOutput, Text: "streamed answer\n"})
+	return p.autoloadProvider.Complete(ctx, request, onText)
+}
+
+func TestOneShotQuietSuppressesTraceOutput(t *testing.T) {
+	root := t.TempDir()
+	registry, err := tools.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	provider := &streamingTestProvider{}
+	if err := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, true, 3, prompt.System, nil, 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stderr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.ReadFile(stdout.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "streamed answer") {
+		t.Fatalf("stdout = %q, want the assistant response", out)
+	}
+	errOut, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(errOut) != 0 {
+		t.Fatalf("stderr = %q, want no trace events in quiet mode", errOut)
+	}
+}
+
+func TestQuietConflictsWithJSONEvents(t *testing.T) {
+	stdin, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	err = run([]string{"--demo", "--quiet", "--json-events", "prompt", "hi"}, stdin, stdout, stderr)
+	if err == nil || !strings.Contains(err.Error(), "--quiet") {
+		t.Fatalf("expected --quiet/--json-events conflict, got %v", err)
 	}
 }
 

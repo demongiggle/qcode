@@ -367,10 +367,11 @@ support image input.
 
 ## One-shot mode
 
-Use the `prompt` subcommand for non-interactive use. Assistant text goes to stdout and concise action events go to stderr. `--json-events` serializes machine-readable trace and activity records as JSON Lines instead of human-readable events:
+Use the `prompt` subcommand for non-interactive use. Assistant text goes to stdout and concise action events go to stderr. `--quiet` suppresses those events entirely, which keeps the stream clean for piping into other tools; `--json-events` serializes machine-readable trace and activity records as JSON Lines instead of human-readable events:
 
 ```sh
 qcode prompt "explain this repository"
+qcode --quiet prompt "explain this repository" | other-harness
 qcode --json-events prompt "run the tests" 2>events.jsonl
 printf '%s\n' 'explain this repository' | qcode prompt
 ```

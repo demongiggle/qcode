@@ -53,6 +53,7 @@ type options struct {
 	maxSteps             int
 	agentTimeout         time.Duration
 	jsonEvents           bool
+	quiet                bool
 	listProviders        bool
 	updateModelMeta      bool
 	showVersion          bool
@@ -157,6 +158,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	flags.IntVar(&opts.maxSteps, "max-steps", 32, "maximum model turns per request")
 	flags.DurationVar(&opts.agentTimeout, "agent-timeout", agent.DefaultConsultationTimeout, "time allowed for agent consultations, including queue time")
 	flags.BoolVar(&opts.jsonEvents, "json-events", false, "emit action events as JSON Lines")
+	flags.BoolVar(&opts.quiet, "quiet", false, "one-shot mode: suppress trace and activity events on stderr (warnings and errors still print)")
 	flags.BoolVar(&opts.listProviders, "list-providers", false, "list built-in providers and configured instances")
 	flags.BoolVar(&opts.updateModelMeta, "update-model-meta", false, "refresh provider thinking choices from Models.dev and exit")
 	flags.BoolVar(&opts.showVersion, "version", false, "print version")
@@ -186,6 +188,9 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	}
 	if opts.contextWindow < 0 {
 		return fmt.Errorf("context-window must be non-negative")
+	}
+	if opts.quiet && opts.jsonEvents {
+		return errors.New("--quiet and --json-events cannot be combined")
 	}
 	if opts.showVersion {
 		fmt.Fprintln(stdout, version)
@@ -415,7 +420,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	if !interactive {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
+		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.quiet, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
 	}
 
 	// Terminal output must go through term.Terminal so asynchronous-looking stream
@@ -676,7 +681,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	return ui.Run(context.Background())
 }
 
-func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
+func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, quiet bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
 	var policy *redaction.Policy
 	if len(policies) > 0 {
 		policy = policies[0]
@@ -684,7 +689,7 @@ func runOneShot(ctx context.Context, promptText string, provider llm.Provider, m
 	host := control.NewHost(ctx, 1)
 	defer host.Shutdown()
 	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
-		logger := newTraceLogger(stderr, jsonEvents)
+		logger := newTraceLogger(stderr, jsonEvents, quiet)
 		responseWriter := newResponseWriter(stdout)
 		responseWriter.SetRedaction(policy)
 		runner := agent.NewWithSystem(provider, model, toolset, logger, responseWriter, maxSteps, system)
@@ -942,16 +947,21 @@ func applyConfig(opts *options, cfg config.Config, setFlags map[string]bool) {
 	}
 }
 
-func newTraceLogger(out *os.File, jsonOutput bool) *trace.Logger {
+func newTraceLogger(out io.Writer, jsonOutput bool, quiet bool) *trace.Logger {
+	if quiet {
+		out = io.Discard
+	}
 	var logger *trace.Logger
-	if term.IsTerminal(int(out.Fd())) {
+	if file, ok := out.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
 		logger = trace.NewAnimated(out, jsonOutput)
 	} else {
 		logger = trace.New(out, jsonOutput)
 	}
-	logger.SetColor(tui.ColorEnabled(out))
+	if file, ok := out.(*os.File); ok {
+		logger.SetColor(tui.ColorEnabled(file))
+		logger.SetWidth(tui.OutputWidth(file))
+	}
 	logger.SetUnicode(tui.UnicodeEnabled())
-	logger.SetWidth(tui.OutputWidth(out))
 	return logger
 }
 
