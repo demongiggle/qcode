@@ -309,5 +309,14 @@ func (u *UI) archiveTodoLocked(view *agentView, text string) {
 	}
 	u.todoArchiving = true
 	defer func() { u.todoArchiving = false }()
-	view.display.writeNoticeLocked(text)
+	heading, items, _ := strings.Cut(text, "\n")
+	message := strings.TrimPrefix(heading, "# ")
+	if items = strings.TrimPrefix(items, "\n"); items != "" {
+		rows := strings.Split(items, "\n")
+		for i, row := range rows {
+			rows[i] = strings.TrimPrefix(row, "- ")
+		}
+		message += "\n" + strings.Join(rows, "\n")
+	}
+	view.display.writeEventLocked(message, nil)
 }

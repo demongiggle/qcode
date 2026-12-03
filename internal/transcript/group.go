@@ -1,7 +1,10 @@
 // Package transcript describes optional grouping for interactive output.
 package transcript
 
-import "io"
+import (
+	"fmt"
+	"io"
+)
 
 // GroupWriter creates a writer for one independent transcript group. Creating
 // a group does not emit output; its first visible write establishes the boundary.
@@ -25,6 +28,16 @@ func NewGroup(out io.Writer) io.Writer {
 		return writer.NewOutputGroup()
 	}
 	return out
+}
+
+// PrintNotice lets interactive displays present a notice as a distinct group.
+// Ordinary writers retain their plain line of output.
+func PrintNotice(out io.Writer, message string) {
+	if writer, ok := out.(interface{ WriteNotice(string) }); ok && Grouped(out) {
+		writer.WriteNotice(message)
+		return
+	}
+	fmt.Fprintln(NewGroup(out), message)
 }
 
 // ActionWriter lets an interactive viewer animate an operation independently

@@ -195,7 +195,7 @@ func (a *Agent) resolveLearningOnce(ctx context.Context) string {
 		if budget > 0 && query != "" {
 			items, err := a.learningStore.Search(ctx, query, budget)
 			if err != nil {
-				fmt.Fprintln(transcript.NewGroup(a.out), "Learning warning:", a.redaction.Error(redaction.Terminal, err))
+				transcript.PrintNotice(a.out, "Learning warning: "+a.redaction.Error(redaction.Terminal, err).Error())
 			} else if len(items) > 0 {
 				extra = prompt.LearningReference + trust.Wrap("user_approved_learning", learning.Context(items))
 			}
@@ -498,12 +498,9 @@ func (a *Agent) maybeAutoCompactForPrepared(ctx context.Context, estimate int) b
 	if !a.shouldAutoCompactForEstimate(estimate) {
 		return false
 	}
-	fmt.Fprintln(transcript.NewGroup(a.out), "Compacting conversation to make room for the next request...")
-	if _, err := a.Compact(ctx); err != nil {
-		fmt.Fprintln(transcript.NewGroup(a.out), "Conversation compaction failed:", a.redaction.Error(redaction.Terminal, err))
+	if !a.compactWithNotice(ctx) {
 		return false
 	}
-	fmt.Fprintln(transcript.NewGroup(a.out), "Conversation compacted.")
 	// Compact invalidates this snapshot whenever it replaces the history,
 	// including when the summary and retained tail have the original length.
 	return !a.prepared.valid

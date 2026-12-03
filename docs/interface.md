@@ -141,7 +141,7 @@ In the expanded view, `write` and `edit` tool calls display numbered, 10-line Co
 
 ## Run completion notice
 
-Successful interactive runs end with a distinct colored notice, for example `Completed in 12s (09/27 10:15) · 82 tokens/s`. The rate is the output tokens reported for that run (including reasoning tokens) divided by the cumulative time spent in model calls, excluding tool execution and approval waits. Rates below 10 show one decimal place when fractional, and rates at or above a thousand are compacted with `K`/`M` suffixes. It is omitted if any model call in the run did not report its output count.
+Runtime notices use the theme’s muted gray. Compaction messages read `Conversation compacted.`, and successful runs end with a notice such as `Completed in 12s (09/27 10:15) · 82 tokens/s`. Archived Todo lists use the same gray and show each item on an indented row. The rate is the output tokens reported for that run (including reasoning tokens) divided by the cumulative time spent in model calls, excluding tool execution and approval waits. Rates below 10 show one decimal place when fractional, and rates at or above a thousand are compacted with `K`/`M` suffixes. It is omitted if any model call in the run did not report its output count.
 
 ## HTML exports
 

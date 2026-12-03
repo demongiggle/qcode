@@ -646,7 +646,7 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 		injectionSeen = true
 		message := fmt.Sprintf("[!] POSSIBLE PROMPT INJECTION in %s: Untrusted content contains an instruction-like request. qcode is treating it as data. Further tool actions that can access data or cause side effects require your approval.", source)
 		if transcript.Grouped(a.out) {
-			fmt.Fprintln(transcript.NewGroup(a.out), message)
+			transcript.PrintNotice(a.out, message)
 		} else {
 			fmt.Fprint(a.out, "\n"+message+"\n\n")
 		}

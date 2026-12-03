@@ -12,7 +12,6 @@ import (
 
 	"qcode/internal/redaction"
 	"qcode/internal/session"
-	"qcode/internal/transcript"
 )
 
 const (
@@ -517,7 +516,7 @@ func (u *UI) replayConsultationEvents() {
 			mark = &actionMark{Operation: "consultation", Label: view.display.actionLabel("Consultation " + event.AgentID + " completed")}
 		}
 		u.screenMu.Lock()
-		view.display.writeEventLocked(dim+sanitizeDiffLine(message, "<ESC>")+reset, mark)
+		view.display.writeEventLocked(message, mark)
 		u.consultationCursor = event.Sequence
 		u.screenMu.Unlock()
 	}
@@ -556,7 +555,7 @@ func (u *UI) replayDelegationEvents() {
 			mark = &actionMark{Operation: "delegation", Label: view.display.actionLabel("Delegation " + event.AgentID + " completed")}
 		}
 		u.screenMu.Lock()
-		view.display.writeEventLocked(dim+sanitizeDiffLine(message, "<ESC>")+reset, mark)
+		view.display.writeEventLocked(message, mark)
 		u.delegationCursor = event.Sequence
 		u.screenMu.Unlock()
 	}
@@ -598,30 +597,22 @@ func (u *UI) handleAgentEvent(event session.Event) {
 		return
 	}
 	if event.Agent.Status != session.StatusRunning && event.Agent.Status != session.StatusWaitingForApproval {
-		if view != nil {
-			message := string(event.Agent.Status)
-			compactHint := false
-			if event.Agent.CurrentTask == "/compact" && event.Agent.Status == session.StatusCompleted {
-				message = event.Agent.LastOutcome
-				compactHint = true
-			} else if event.Agent.Status == session.StatusCompleted {
-				message = formatCompletedMessage(event.Duration, time.Now(), event.OutputTokens, event.ModelDuration)
-			} else if event.Agent.Status == session.StatusCancelled {
-				message = "Cancelled"
+		message := string(event.Agent.Status)
+		switch {
+		case event.Agent.Error != "":
+			if event.Agent.CurrentTask == "/compact" {
+				message = "Conversation compaction failed: " + event.Agent.Error
+			} else {
+				message = formatAgentError(event.Agent.Error)
 			}
-			if event.Agent.Error != "" {
-				compactHint = false
-				if event.Agent.CurrentTask == "/compact" {
-					message = "Conversation compaction failed: " + sanitizeDiffLine(event.Agent.Error, "<ESC>")
-				} else {
-					message = formatAgentError(sanitizeDiffLine(event.Agent.Error, "<ESC>"))
-				}
-			}
-			fmt.Fprintf(transcript.NewGroup(view.display), "%s%s%s\n", dim, message, reset)
-			if compactHint {
-				fmt.Fprintf(transcript.NewGroup(view.display), "%s\n", dim+"Type "+reset+bold+yellow+"/compact show"+reset+dim+" to inspect the compacted context."+reset)
-			}
+		case event.Agent.Status == session.StatusCompleted && event.Agent.CurrentTask == "/compact":
+			message = event.Agent.LastOutcome + compactHint
+		case event.Agent.Status == session.StatusCompleted:
+			message = formatCompletedMessage(event.Duration, time.Now(), event.OutputTokens, event.ModelDuration)
+		case event.Agent.Status == session.StatusCancelled:
+			message = "Cancelled"
 		}
+		view.display.WriteNotice(message)
 	}
 	if event.Agent.ID != "main" && event.Agent.Status != session.StatusRunning {
 		u.notifyMain(event.Agent)
@@ -631,8 +622,8 @@ func (u *UI) handleAgentEvent(event session.Event) {
 
 func (u *UI) notifyMain(summary session.Summary) {
 	u.screenMu.Lock()
+	defer u.screenMu.Unlock()
 	view := u.views["main"]
-	u.screenMu.Unlock()
 	if view == nil {
 		return
 	}
@@ -649,7 +640,7 @@ func (u *UI) notifyMain(summary session.Summary) {
 	if summary.Error == "" && summary.Status == session.StatusCompleted {
 		mark = &actionMark{Operation: "agent", Label: view.display.actionLabel("Agent " + summary.Name + " completed")}
 	}
-	view.display.writeEventLocked(fmt.Sprintf("%s%s%s", dim, message, reset), mark)
+	view.display.writeEventLocked(message, mark)
 }
 
 func (u *UI) updateActiveCancellation() {
@@ -1331,7 +1322,7 @@ func (u *UI) replaySteeringEvents() {
 		}
 		u.screenMu.Lock()
 		if view := u.views[event.AgentID]; u.verbose && view != nil {
-			view.display.writeEventLocked(sanitizeDiffLine(message, "<ESC>"), &actionMark{})
+			view.display.writeEventLocked(message, &actionMark{})
 		}
 		u.steeringCursor = event.Sequence
 		u.screenMu.Unlock()

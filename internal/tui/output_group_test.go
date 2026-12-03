@@ -11,9 +11,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"qcode/internal/agent"
 	"qcode/internal/llm"
+	"qcode/internal/session"
 	"qcode/internal/trace"
 	"qcode/internal/transcript"
 )
@@ -34,6 +36,40 @@ func plainGroupLines(d *agentDisplay) []string {
 		lines[i] = plainHistoryText(lines[i])
 	}
 	return lines
+}
+
+func TestRuntimeNoticesBesideAssistantText(t *testing.T) {
+	u, d, _ := groupedTestUI()
+	const message = "Conversation compacted."
+	w := u.responseWriter
+	w.BeginResponse()
+	fmt.Fprintln(w, message)
+	w.EndResponse()
+	transcript.PrintNotice(w, message)
+	u.handleAgentEvent(session.Event{
+		Agent:    session.Summary{ID: "main", Status: session.StatusCompleted},
+		Duration: 5 * time.Second,
+	})
+	lines := plainGroupLines(d)
+	if len(lines) != 5 || lines[0] != "• "+message || lines[1] != "" ||
+		lines[2] != message || lines[3] != "" || !strings.HasPrefix(lines[4], "Completed in 5s (") {
+		t.Fatalf("transcript rows = %q", lines)
+	}
+
+	var plain bytes.Buffer
+	transcript.PrintNotice(NewMarkdownWriter(&plain, false), message)
+	if got := plain.String(); got != message+"\n" {
+		t.Fatalf("redirected output = %q", got)
+	}
+}
+
+func TestMutedNoticeRowsAndContinuation(t *testing.T) {
+	if got := formatNotice("first\nsecond", true, true); got != gray+"first"+reset+"\n"+gray+"  │ second"+reset {
+		t.Errorf("colored notice = %q", got)
+	}
+	if got := formatNotice("first\nsecond", false, false); got != "first\n  | second" {
+		t.Errorf("plain notice = %q", got)
+	}
 }
 
 func TestOutputGroupTransitions(t *testing.T) {

@@ -273,7 +273,7 @@ func TestTodoPanelCompletionArchivesOnceAndHides(t *testing.T) {
 		t.Fatal(err)
 	}
 	history := strings.Join(u.display.Lines(), "\n")
-	if !strings.Contains(history, "# Todo (2/2 done)") || !strings.Contains(history, "Second task (two)") {
+	if !strings.Contains(history, "Todo (2/2 done)") || !strings.Contains(history, "\n  | [x] First task (one)\n  | [x] Second task (two)") {
 		t.Fatalf("completed list not archived to transcript: %q", history)
 	}
 	if got := frame(); strings.Contains(got, "Todo 2/2") {
@@ -282,7 +282,7 @@ func TestTodoPanelCompletionArchivesOnceAndHides(t *testing.T) {
 	if _, err := u.display.Write([]byte("another line\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "# Todo (2/2 done)") != 1 {
+	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "Todo (2/2 done)") != 1 {
 		t.Fatalf("completed list archived more than once: %q", got)
 	}
 }
@@ -304,13 +304,13 @@ func TestTodoPanelClearedArchivesCachedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	history := strings.Join(u.display.Lines(), "\n")
-	if !strings.Contains(history, "# Todo (1/5 done)") {
+	if !strings.Contains(history, "Todo (1/5 done)") {
 		t.Fatalf("cleared list not archived to transcript: %q", history)
 	}
 	if _, err := u.display.Write([]byte("more output\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "# Todo (1/5 done)") != 1 {
+	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "Todo (1/5 done)") != 1 {
 		t.Fatalf("cleared list archived more than once: %q", got)
 	}
 }
@@ -355,7 +355,7 @@ func TestDiscardActiveTodoRemovesWithoutArchiving(t *testing.T) {
 	if _, err := u.display.Write([]byte("fresh start\n")); err != nil {
 		t.Fatal(err)
 	}
-	if history := strings.Join(u.display.Lines(), "\n"); strings.Contains(history, "# Todo (1/5 done)") {
+	if history := strings.Join(u.display.Lines(), "\n"); strings.Contains(history, "Todo (1/5 done)") {
 		t.Fatalf("discarded list leaked into transcript: %q", history)
 	}
 	u.renderInput(inputPrompt, "", 0)
@@ -401,7 +401,7 @@ func TestStartNewSessionDiscardsTodoPanel(t *testing.T) {
 		t.Fatalf("/new kept todo panel state: %+v", panel)
 	}
 	gotHistory := strings.Join(u.display.Lines(), "\n")
-	if strings.Contains(gotHistory, "# Todo (1/5 done)") {
+	if strings.Contains(gotHistory, "Todo (1/5 done)") {
 		t.Fatalf("/new archived todo instead of removing it: %q", gotHistory)
 	}
 	if !strings.Contains(gotHistory, "New session started") {

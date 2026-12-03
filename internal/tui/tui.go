@@ -939,7 +939,7 @@ func (u *UI) Run(ctx context.Context) error {
 		if u.manager != nil {
 			err = u.runActiveTask(ctx, fullLine)
 			if err != nil {
-				u.printSystemMessage(yellow + formatAgentError(err.Error()) + reset)
+				transcript.PrintNotice(u.display, formatAgentError(err.Error()))
 			}
 			continue
 		}
@@ -958,12 +958,12 @@ func (u *UI) Run(ctx context.Context) error {
 		cancel()
 		u.drawStatusBar()
 		if errors.Is(err, context.Canceled) {
-			u.printSystemMessage(yellow + "Cancelled" + reset)
+			transcript.PrintNotice(u.display, "Cancelled")
 		} else if err != nil {
-			u.printSystemMessage(yellow + formatAgentError(err.Error()) + reset)
+			transcript.PrintNotice(u.display, formatAgentError(err.Error()))
 		} else {
 			completedAt := time.Now()
-			u.printSystemMessage(fmt.Sprintf("%s%s%s%s", magenta, bold, formatCompletedMessage(completedAt.Sub(started), completedAt, outputTokens, modelDuration), reset))
+			transcript.PrintNotice(u.display, formatCompletedMessage(completedAt.Sub(started), completedAt, outputTokens, modelDuration))
 		}
 	}
 }
@@ -1136,15 +1136,17 @@ func (u *UI) startNewSession() {
 	u.printSystemMessage(green + "New session started; previous context cleared." + reset)
 }
 
+const compactHint = "\nType /compact show to inspect the compacted context."
+
 func (u *UI) compactConversation(ctx context.Context) {
 	if u.manager != nil {
 		submission, err := u.manager.SubmitCompact(u.activeAgent)
 		if err != nil {
-			u.printSystemMessage(yellow + "Conversation compaction failed: " + err.Error() + reset)
+			transcript.PrintNotice(u.display, "Conversation compaction failed: "+err.Error())
 			return
 		}
 		if submission.QueuePosition == 0 {
-			u.printSystemMessage(dim + "Compacting conversation..." + reset)
+			transcript.PrintNotice(u.display, "Compacting conversation...")
 		}
 		u.updateActiveCancellation()
 		u.drawTaskIndicator()
@@ -1152,18 +1154,17 @@ func (u *UI) compactConversation(ctx context.Context) {
 	}
 	runner, ok := u.runner.(compactionRunner)
 	if !ok {
-		u.printSystemMessage(yellow + "Conversation compaction is unavailable." + reset)
+		transcript.PrintNotice(u.display, "Conversation compaction is unavailable.")
 		return
 	}
-	u.printSystemMessage(dim + "Compacting conversation..." + reset)
+	transcript.PrintNotice(u.display, "Compacting conversation...")
 	result, err := runner.Compact(ctx)
 	u.drawStatusBar()
 	if err != nil {
-		u.printSystemMessage(yellow + "Conversation compaction failed: " + err.Error() + reset)
+		transcript.PrintNotice(u.display, "Conversation compaction failed: "+err.Error())
 		return
 	}
-	u.printSystemMessage(green + result + reset)
-	u.printSystemMessage(dim + "Type " + reset + bold + yellow + "/compact show" + reset + dim + " to inspect the compacted context." + reset)
+	transcript.PrintNotice(u.display, result+compactHint)
 }
 
 // openCodeGoBackendChanged reports whether switching models crosses an

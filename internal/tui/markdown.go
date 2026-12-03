@@ -59,6 +59,10 @@ func (w *MarkdownWriter) OutputGroupsEnabled() bool { return transcript.Grouped(
 
 func (w *MarkdownWriter) NewOutputGroup() io.Writer { return transcript.NewGroup(w.out) }
 
+func (w *MarkdownWriter) WriteNotice(message string) {
+	transcript.PrintNotice(w.out, message)
+}
+
 func (w *MarkdownWriter) output() io.Writer {
 	if w.renderOut != nil {
 		return w.renderOut

@@ -234,12 +234,18 @@ func (a *Agent) autoCompactIfNeeded(ctx context.Context) {
 	if !a.shouldAutoCompact() {
 		return
 	}
-	fmt.Fprintln(transcript.NewGroup(a.out), "Compacting conversation to make room for the next request...")
-	if _, err := a.Compact(ctx); err != nil {
-		fmt.Fprintln(transcript.NewGroup(a.out), "Conversation compaction failed:", a.redaction.Error(redaction.Terminal, err))
-	} else {
-		fmt.Fprintln(transcript.NewGroup(a.out), "Conversation compacted.")
+	a.compactWithNotice(ctx)
+}
+
+func (a *Agent) compactWithNotice(ctx context.Context) bool {
+	transcript.PrintNotice(a.out, "Compacting conversation to make room for the next request...")
+	result, err := a.Compact(ctx)
+	if err != nil {
+		transcript.PrintNotice(a.out, "Conversation compaction failed: "+a.redaction.Error(redaction.Terminal, err).Error())
+		return false
 	}
+	transcript.PrintNotice(a.out, result)
+	return true
 }
 
 type contextStatus struct {

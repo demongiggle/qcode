@@ -153,16 +153,32 @@ func (w *historyWriter) groupPadding(clearCurrent bool) int {
 	return 0
 }
 
-// writeNoticeLocked emits one standalone notice while screenMu is held.
-func (d *agentDisplay) writeNoticeLocked(message string) {
+func (d *agentDisplay) WriteNotice(message string) {
+	d.ui.screenMu.Lock()
+	defer d.ui.screenMu.Unlock()
 	d.writeEventLocked(message, nil)
 }
 
-// writeEventLocked writes one notice line. A nil mark keeps the line visible,
-// an empty mark hides it from the clean view, and a labelled mark collapses it
-// into a single compact row there.
+// A nil mark keeps the notice visible, an empty mark hides it from the clean
+// view, and a labelled mark collapses it into a single compact row there.
 func (d *agentDisplay) writeEventLocked(message string, mark *actionMark) {
-	g := &outputGroup{display: d}
-	g.mark = mark
-	_, _ = g.writeLocked([]byte(message + "\n"))
+	g := &outputGroup{display: d, mark: mark}
+	message = d.ui.redaction.Text(redaction.Terminal, message)
+	formatted := formatNotice(message, d.ui.unicode, d.ui.out != nil && ColorEnabled(d.ui.out))
+	_, _ = g.writeLocked([]byte(formatted + "\n"))
+}
+
+func formatNotice(message string, unicodeEnabled, color bool) string {
+	lines := strings.Split(strings.TrimSuffix(message, "\n"), "\n")
+	for i, line := range lines {
+		line = sanitizeDiffLine(line, "<ESC>")
+		if i > 0 {
+			line = interfaceGlyph(unicodeEnabled, "  │ ", "  | ") + line
+		}
+		if color && line != "" {
+			line = gray + line + reset
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
 }

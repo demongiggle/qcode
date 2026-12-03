@@ -11,6 +11,7 @@ import (
 
 	"qcode/internal/config"
 	"qcode/internal/session"
+	"qcode/internal/transcript"
 )
 
 // Autoreview state machine rounds.
@@ -522,7 +523,7 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 			u.screenMu.Lock()
 			u.autoreviewRound = autoreviewRoundIdle
 			u.screenMu.Unlock()
-			u.printSystemMessage(dim + fmt.Sprintf("Autoreview finished after %d review(s).", round) + reset)
+			transcript.PrintNotice(u.display, fmt.Sprintf("Autoreview finished after %d review(s).", round))
 			u.drawStatusBar()
 		default:
 			// Unexpected reviewer callback while idle; ignore.
@@ -544,7 +545,7 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 			u.screenMu.Unlock()
 		}
 		if reason == autoreviewSkipAgent {
-			u.printSystemMessage(dim + "Autoreview skipped (agent requested no review)." + reset)
+			transcript.PrintNotice(u.display, "Autoreview skipped (agent requested no review).")
 			u.drawStatusBar()
 		}
 		return
@@ -732,13 +733,13 @@ func (u *UI) startAutoreview(mainSummary session.Summary, attempt int) {
 		if err == nil {
 			submitted = true
 		} else {
-			u.printSystemMessage(yellow + "Autoreview could not start review: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			transcript.PrintNotice(u.display, "Autoreview could not start review: "+err.Error())
 			return
 		}
 	}
 	if !submitted {
 		if _, err := u.manager.Submit(reviewerID, prompt); err != nil {
-			u.printSystemMessage(yellow + "Autoreview could not start review: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			transcript.PrintNotice(u.display, "Autoreview could not start review: "+err.Error())
 			return
 		}
 	}
@@ -750,7 +751,7 @@ func (u *UI) startAutoreview(mainSummary session.Summary, attempt int) {
 	if attempt >= total && total > 1 {
 		label = fmt.Sprintf("Autoreview final review %d/%d started", attempt, total)
 	}
-	u.printSystemMessage(dim + label + " with " + reviewerID + "." + reset)
+	transcript.PrintNotice(u.display, label+" with "+reviewerID+".")
 	u.drawStatusBar()
 }
 
@@ -764,7 +765,7 @@ func (u *UI) ensureAutoreviewReviewer() (string, bool) {
 	existing := strings.TrimSpace(u.autoreviewReviewerID)
 	u.screenMu.Unlock()
 	if provider == "" || model == "" {
-		u.printSystemMessage(yellow + "Autoreview needs a reviewer model; pick one with /autoreview." + reset)
+		transcript.PrintNotice(u.display, "Autoreview needs a reviewer model; pick one with /autoreview.")
 		return "", false
 	}
 	if existing != "" {
@@ -798,7 +799,7 @@ func (u *UI) ensureAutoreviewReviewer() (string, bool) {
 	}
 	created, err := u.createAutoreviewReviewer(provider, model)
 	if err != nil {
-		u.printSystemMessage(yellow + "Autoreview could not create reviewer: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		transcript.PrintNotice(u.display, "Autoreview could not create reviewer: "+err.Error())
 		return "", false
 	}
 	u.screenMu.Lock()
