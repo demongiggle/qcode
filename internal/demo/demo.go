@@ -125,12 +125,14 @@ While an agent is busy, Enter steers its current task and Tab queues a separate 
 
 	message := fmt.Sprintf(`## Demo report
 
-The mocked LLM connection succeeded and all %d available tools ran. Use Page Up and Page Down to revisit the colored output.
+The mocked LLM connection succeeded and all %d available tools ran. The tour checklist sits above pending work, and the latest prompt stays pinned. Use Page Up and Page Down to revisit the colored output.
 
 | Feature | Demonstration | Safety |
 | :--- | :---: | ---: |
 | LLM connection | Mocked with delay | Offline |
 | Tool calls | All %d schemas | Mocked |
+| Todo checklist | Add, update, done | Mocked |
+| Agent coordination | List and delegate | Mocked |
 | Steering | Update active task | Enter |
 | Queueing | Separate FIFO tasks | Tab |
 | Cancellation | Every phase | Ctrl+C |
@@ -210,20 +212,28 @@ func wait(ctx context.Context, delay time.Duration) error {
 
 func demoArguments(name string) json.RawMessage {
 	values := map[string]string{
-		"list_agents":   `{}`,
-		"delegate_task": `{"agent_id":"agent-1","prompt":"Review the mocked demo workspace"}`,
-		"todo_add":      `{"id":"tour-setup","title":"Tour the mocked workspace"}`,
-		"todo_update":   `{"id":"tour-setup","status":"doing"}`,
-		"todo_done":     `{"id":"tour-setup"}`,
-		"web_fetch":     `{"url":"https://example.com"}`,
-		"web_search":    `{"query":"Go documentation","max_results":5}`,
-		"read":          `{"path":"README.md","offset":1,"limit":20}`,
-		"write":         `{"path":"demo/greeter.go","content":"package demo\n\nfunc Greeting(name string) string {\n\treturn \"Hello, \" + name\n}\n"}`,
-		"edit":          `{"path":"demo/greeter.go","old_text":"return \"Hello, \" + name","new_text":"return \"Hello, \" + name + \"!\""}`,
-		"list":          `{"path":"."}`,
-		"search":        `{"pattern":"TODO|FIXME","path":".","max_results":20}`,
-		"shell":         `{"command":"go test ./...","timeout_ms":120000}`,
-		"view_image":    `{"path":"screenshot.png"}`,
+		"list_agents":              `{}`,
+		"delegate_task":            `{"agent_id":"agent-1","prompt":"Review the mocked demo workspace"}`,
+		"todo_add":                 `{"id":"tour-setup","title":"Tour the mocked workspace"}`,
+		"todo_update":              `{"id":"tour-setup","status":"doing"}`,
+		"todo_done":                `{"id":"tour-setup"}`,
+		"web_fetch":                `{"url":"https://example.com"}`,
+		"web_search":               `{"query":"Go documentation","max_results":5}`,
+		"read":                     `{"path":"README.md","offset":1,"limit":20}`,
+		"write":                    `{"path":"demo/greeter.go","content":"package demo\n\nfunc Greeting(name string) string {\n\treturn \"Hello, \" + name\n}\n"}`,
+		"edit":                     `{"path":"demo/greeter.go","old_text":"return \"Hello, \" + name","new_text":"return \"Hello, \" + name + \"!\""}`,
+		"list":                     `{"path":"."}`,
+		"search":                   `{"pattern":"TODO|FIXME","path":".","max_results":20}`,
+		"shell":                    `{"command":"go test ./...","timeout_ms":120000}`,
+		"view_image":               `{"path":"screenshot.png"}`,
+		"change_directory":         `{"path":"."}`,
+		"skill":                    `{"name":"review"}`,
+		"request_directory_access": `{"path":"/tmp/demo-shared"}`,
+		"search_agent_work":        `{"query":"demo findings"}`,
+		"consult_agents":           `{"requests":[{"agent_id":"agent-1","prompt":"What did the mocked tour find?"}]}`,
+		"list_allow_agent_models":  `{"role":"balanced"}`,
+		"create_agent":             `{"task":"Review the mocked demo workspace"}`,
+		"close_agent":              `{"agent_id":"agent-1"}`,
 	}
 	if value, ok := values[name]; ok {
 		return json.RawMessage(value)
@@ -272,6 +282,18 @@ func demoResult(call llm.ToolCall) llm.ToolResult {
 		}
 	case "list":
 		return llm.ToolResult{Output: "README.md\ncmd/\ninternal/\n(mocked listing)"}
+	case "change_directory":
+		return llm.ToolResult{Output: "changed directory to /mocked/workspace (mocked; workspace unchanged)"}
+	case "skill":
+		return llm.ToolResult{Output: "# review (mocked skill)\nMocked skill instructions; no files were read."}
+	case "request_directory_access":
+		return llm.ToolResult{Output: "granted read/write access to /tmp/demo-shared (mocked; no approval was shown)"}
+	case "todo_add":
+		return llm.ToolResult{Output: "Todo tour-setup: Tour the mocked workspace [todo]"}
+	case "todo_update":
+		return llm.ToolResult{Output: "Todo tour-setup: Tour the mocked workspace [doing]"}
+	case "todo_done":
+		return llm.ToolResult{Output: "Todo tour-setup done"}
 	case "search":
 		return llm.ToolResult{Output: "internal/demo/demo.go:1:// Mocked search result"}
 	case "shell":
