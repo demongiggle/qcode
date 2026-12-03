@@ -400,7 +400,7 @@ Enter steers a busy task and Tab queues a separate task; Alt+Q opens the pending
 panel. The latest received prompt stays highlighted below the tabs and changes
 when a task starts or steering is delivered. The task indicator shows waiting,
 streaming thinking or responses, and elapsed operation time. Demo runs also
-show numbered write/edit diffs, a Markdown feature table, `/diff` expansion,
+show numbered write/edit diffs (use `/diff` to expand them), a Markdown feature table,
 and a large fake `/model` catalog for search and keyboard navigation.
 
 The status bar divides estimated scripted token counts by a fake 8192-token

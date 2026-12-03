@@ -117,7 +117,9 @@ running, a dim line such as `Waiting (⠋) · 12s · Waiting for model response 
 shows the current model operation, its elapsed time, and
 the same animated spinner frames above the status bar. The spinner and model
 details clear during tool execution; the Cancel button and queued prompt count
-remain available while tool activity appears in the transcript. The **Needs input**
+remain available while tool activity appears in the transcript. Like the terminal's Ctrl+O,
+the browser can click the details button in the live-action row to expand retained thinking, actions, output previews, and diffs.
+The **Needs input**
 buttons identify the agents with pending approvals or questions and jump directly
 to their requests. Answers in progress stay in the form while updates arrive or
 while you check another tab. A Cancel button replaces the TUI's

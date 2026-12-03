@@ -184,7 +184,7 @@ def make_screenshots() -> dict[str, Path]:
             ("✦ explain this repository", MAGENTA, PROMPT_BG, True),
             ("", FG, None, False),
             ("> explain this repository", DIM, None, False),
-            ("Reading README.md  ·  Writing docs/notes.md", GREEN, None, False),
+            ("Editing main.go (⠋)", GREEN, None, False),
             ("I am checking the entry points and tests.", FG, None, False),
             ("", FG, None, False),
             ("Steer", DIM, None, False),
@@ -718,7 +718,7 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Without --pre only stable releases are considered; --pre also considers pre-releases such as release candidates. The command installs the latest release for the current operating system and chosen architecture.")
     h2(pdf, "Startup flags and environment")
     body(pdf, "qcode --help lists every flag supported by your installed binary. The most useful launch choices are workspace, model, thinking, step limit, context accounting, compaction, sandbox, networking, and one-shot output. Put startup flags before the prompt subcommand.")
-    code(pdf, "qcode --cwd /path/to/project\nqcode --provider ollama --model qwen3:8b --thinking high prompt \"reply with OK\"\nqcode --max-steps 64 prompt \"explain this repository\"\nqcode --context-window 32768 prompt \"explain this repository\"\nqcode --disable-auto-compact\nqcode --sandbox --sandbox-command-path ~/.local/bin\nqcode --danger-skip-tls-verify prompt \"run the tests\"\nqcode --agent-timeout 90s prompt \"explain this repository\"\nqcode --json-events prompt \"run the tests\" 2>events.jsonl\nqcode --verbose prompt \"summarize this diff\" >answer.txt 2>trace.log\nqcode --list-providers\nqcode --provider openai --update-model-meta\nqcode --version")
+    code(pdf, "qcode --cwd /path/to/project\nqcode --provider ollama --model qwen3:8b --thinking on prompt \"reply with OK\"\nqcode --max-steps 64 prompt \"explain this repository\"\nqcode --context-window 32768 prompt \"explain this repository\"\nqcode --disable-auto-compact\nqcode --sandbox --sandbox-command-path ~/.local/bin\nqcode --danger-skip-tls-verify prompt \"run the tests\"\nqcode --agent-timeout 90s prompt \"explain this repository\"\nqcode --json-events prompt \"run the tests\" 2>events.jsonl\nqcode --verbose prompt \"summarize this diff\" >answer.txt 2>trace.log\nqcode --list-providers\nqcode --provider openai --update-model-meta\nqcode --version")
     bullets(
         pdf,
         [
@@ -748,7 +748,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "Tabs: `main` is always there. Extra agents appear as new tabs (up to 20 total).",
             "Latest prompt: a star marks up to three highlighted lines beneath the tabs. It changes when a task starts or steering is delivered. Pending input does not change it; completion keeps it, /clear and /new clear it, and /resume restores it. Small windows show fewer lines.",
-            "Transcript: streamed answers with Markdown, tables, and tool activity like `Reading ...` or `Writing ...`. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
+            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, `Waiting (⠋)` / `Thinking (⠋)` with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
             "Task indicator: Waiting for model response, Receiving model thinking, or Receiving model response, with elapsed time for that operation. The timer resets when the phase changes. Tools appear in the transcript; questions show Waiting for input.",
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
@@ -770,6 +770,7 @@ def build_pdf(images: dict[str, Path]):
             "Press Up/Down at an empty prompt to recall earlier input and return to your unfinished draft.",
             "When the view is above the bottom, Home/End jump to oldest/latest output. At the bottom they edit the prompt again. Browser text fields keep editing keys.",
             "Alt+Q opens pending work. Up/Down selects, PgUp/PgDn scrolls, Delete removes, and Esc closes.",
+            "Ctrl+O expands the selected tab's retained history (thinking, actions, output previews, diffs); press again to collapse. It works while running and after completion, per tab/viewer.",
             "Ctrl+C in the composer cancels the running prompt; the next queued prompt can start. In a command view or picker, it closes the view while agents keep working; it also cancels a running /bash command without exiting qcode.",
         ],
     )
@@ -897,6 +898,9 @@ def build_pdf(images: dict[str, Path]):
         [
             ("/help", "List commands or explain one command."),
             ("/bash <cmd>", "Run a shell command in the active agent's environment."),
+            ("/model [id] [thinking]", "Switch model by name only (+ thinking)."),
+            ("/tool [name on|off]", "Choose file, shell, image, skill, web, directory tools."),
+            ("/usage", "Detailed token usage for the active agent."),
             ("/new", "Start a fresh conversation for the active agent."),
             ("/resume [session-id]", "Preview, rename, pin, delete, or continue saved sessions."),
             ("/clear", "Clear the visible conversation and redraw the header."),
@@ -925,7 +929,7 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "Compacted context inspector")
     body(pdf, "After a manual or automatic compaction, the terminal hints `Type /compact show to inspect the compacted context.` Use `/compact show` to open a history-style debug view with the compacted conversation (system prompt + summary + recent tail). It is read-only and helps you check what was kept before continuing.")
     h2(pdf, "Diff previews")
-    body(pdf, "When qcode writes or edits a file you see a short numbered 10-line preview with added and removed lines. Use `/diff` to expand the latest saved diff or `/diff N` to expand saved diff N in full. The model still receives plain text.")
+    body(pdf, "When qcode writes or edits a file you see a short numbered 10-line preview with added and removed lines. Use `/diff` to expand the latest saved diff or `/diff N` to expand saved diff N in full. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs in place. The model still receives plain text.")
     figure(pdf, images["diff"], "Figure 4: Numbered change preview plus /export pretty saving a readable HTML copy.")
     h2(pdf, "Exports")
     bullets(
@@ -957,7 +961,7 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "Ollama (local default): pull a model first, then `qcode --model qwen2.5-coder:7b`. Thinking uses the model's native think setting.",
+            "Ollama (local default): pull a model first, then `qcode --model qwen2.5-coder:7b`. Thinking-capable models show a second picker from Ollama `/api/show` metadata (for example off/on for toggle models, or low/medium/high where advertised; a `thinking` capability without values offers off/on as think:false/true).",
             "Ollama Cloud (hosted, no local daemon): `export OLLAMA_API_KEY=...` then `qcode --provider ollama-cloud --model <model>`. A model is required — there is no default.",
             "OpenAI-compatible: `export OPENAI_API_KEY=...` then `qcode --provider openai --model gpt-5`. Thinking uses reasoning effort where the model offers it.",
             "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the status bar shows the effective level.",
@@ -968,14 +972,14 @@ def build_pdf(images: dict[str, Path]):
             "Use `/provider` (or `/provider openai`, `/provider gemini`, `/provider ollama-lab`) to switch an idle tab without restarting; unconfigured providers are dimmed and cannot be chosen. Main-tab switches save the default; workers stay local. History is kept with a `/new` warning; browser provider commands are rejected. Keep separate endpoints/keys with [providers.<name>] connection profiles or named instances with a `type` field.",            "Flags can also come from QCODE_PROVIDER, QCODE_MODEL, QCODE_THINKING, QCODE_BASE_URL, QCODE_API_KEY, OLLAMA_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, or GOOGLE_API_KEY.",
         ],
     )
-    code(pdf, "qcode --provider ollama --model qwen3:8b --thinking high prompt \"reply with OK\"\nqcode --provider gemini --model gemini-3-flash-preview --thinking high prompt \"reply with OK\"\nqcode --provider ollama-lab --model qwen2.5-coder:32b prompt \"reply with OK\"\nqcode --provider opencode-go --model deepseek-v4-flash --thinking high prompt \"reply with OK\"\nqcode setup\nqcode --provider chatgpt --model gpt-5.6-codex prompt \"explain this repository\"")
+    code(pdf, "qcode --provider ollama --model qwen3:8b --thinking on prompt \"reply with OK\"\nqcode --provider gemini --model gemini-3-flash-preview --thinking high prompt \"reply with OK\"\nqcode --provider ollama-lab --model qwen2.5-coder:32b prompt \"reply with OK\"\nqcode --provider opencode-go --model deepseek-v4-flash --thinking high prompt \"reply with OK\"\nqcode setup\nqcode --provider chatgpt --model gpt-5.6-codex prompt \"explain this repository\"")
     bullets(
         pdf,
         [
             "Switching to a model from a different provider family warns before applying; the same-backend switch applies silently. A failed or unsupported explicit level fails before any model request.",
             "New agent tabs label the effective thinking level as [THINK level]: your explicit choice wins, otherwise the provider default (for example high) is shown instead of hiding the segment.",
             "OpenAI, Gemini, and OpenCode Go read thinking choices from the public Models.dev catalog, cached under your cache directory (openai-model-meta-v1.json, gemini-model-meta-v1.json, opencode-go-model-meta-v1.json). Refresh with qcode --provider openai --update-model-meta, qcode --provider gemini --update-model-meta, or qcode --provider opencode-go --update-model-meta (a named instance refreshes its kind). A failed first fetch runs without selectable thinking; a failed refresh keeps the last valid cache. Custom --base-url endpoints do not load this metadata.",
-            "Ollama discovers thinking support from local model metadata and sends it through its native think field (GPT-OSS supports low/medium/high and cannot disable thinking that way). Unknown model IDs stay usable but omit optional thinking fields.",
+            "Ollama discovers thinking support at runtime from local model metadata and sends it through its native think field. Unknown model IDs stay usable but omit optional thinking fields.",
             "Vision-capable models can inspect PNG, JPEG, WEBP, and GIF files inside the workspace (20 MiB each) when you name the image; the agent loads it with view_image through the active provider. The model and endpoint must support image input.",
         ],
     )
