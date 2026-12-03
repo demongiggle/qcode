@@ -105,14 +105,10 @@ func (u *UI) drawTaskIndicator() {
 }
 
 func (u *UI) fixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
-	if d, ok := u.display.(*agentDisplay); ok && d.live != nil {
-		summary.Progress = nil
-	} else if ok && !d.details && summary.Progress != nil {
+	if d, ok := u.display.(*agentDisplay); ok && !d.details && summary.Progress != nil {
 		progress := *summary.Progress
 		switch progress.Summary {
-		case "Receiving model thinking", "Receiving model response":
-			summary.Progress = nil
-		case "Waiting for model response":
+		case "Waiting for model response", "Receiving model thinking", "Receiving model response":
 			progress.Summary = ""
 			summary.Progress = &progress
 		}

@@ -306,7 +306,7 @@ func TestRemotePageShowsWaitingIndicator(t *testing.T) {
 		"spinnerFrames=['⠋'",
 		"'Waiting ('",
 		"waitingDetails(waitingSummary)",
-		"liveAction.hidden && progress",
+		"if(detailed || !modelPhase)text+=waitingDetails(waitingSummary)",
 		"summary.status==='waiting-for-approval'",
 		"Date.parse(progress.started_at)",
 		"waitingSummary=activeSummary||null",

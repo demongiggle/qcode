@@ -529,13 +529,11 @@ function drawWaiting(){
     text='Closing agent · Cancellation pending';
   }else if(state==='waiting-for-approval'){
     text='Waiting for input';
-  }else if(liveAction.hidden && progress){
+  }else if(progress){
     const detailed=activityDetails[active];
-    const streaming=progress==='Receiving model response' || progress==='Receiving model thinking';
-    if(detailed || !streaming){
-      text='Waiting ('+frame+')';
-      if(detailed || progress!=='Waiting for model response')text+=waitingDetails(waitingSummary);
-    }
+    const modelPhase=progress==='Waiting for model response' || progress==='Receiving model response' || progress==='Receiving model thinking';
+    text='Waiting ('+frame+')';
+    if(detailed || !modelPhase)text+=waitingDetails(waitingSummary);
   }
   if(waitingQueued)text+=(text?' · ':'')+waitingQueued+' queued';
   if(waitingText.textContent!==text)waitingText.textContent=text;

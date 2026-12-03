@@ -204,3 +204,55 @@ func TestTaskIndicatorExplainsOperationAndElapsedTime(t *testing.T) {
 		t.Fatalf("completed indicator = %q", got)
 	}
 }
+
+func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
+	u, _ := layoutFixture(t)
+	u.unicode = true
+	d := u.display.(*agentDisplay)
+	now := time.UnixMilli(5000)
+	started := now.Add(-3 * time.Second)
+
+	for _, tc := range []struct {
+		phase string
+		live  bool
+	}{
+		{phase: "Waiting for model response"},
+		{phase: "Receiving model thinking", live: true},
+		{phase: "Receiving model response"},
+	} {
+		t.Run(tc.phase, func(t *testing.T) {
+			d.details = false
+			if tc.live {
+				d.live = &outputGroup{display: d, operation: "thinking", label: "Thinking"}
+			} else {
+				d.live = nil
+			}
+			summary := session.Summary{
+				Status:   session.StatusRunning,
+				Progress: &session.Progress{Summary: tc.phase, StartedAt: started},
+			}
+			compact := plainHistoryText(u.fixedTaskIndicatorMessageLocked(summary, now))
+			if !strings.Contains(compact, "Waiting (") {
+				t.Fatalf("compact indicator missing Waiting: %q", compact)
+			}
+			if strings.Contains(compact, tc.phase) || strings.Contains(compact, "3s") {
+				t.Fatalf("compact indicator leaked model detail: %q", compact)
+			}
+			d.details = true
+			expanded := plainHistoryText(u.fixedTaskIndicatorMessageLocked(summary, now))
+			if !strings.Contains(expanded, "Waiting (") || !strings.Contains(expanded, "3s") || !strings.Contains(expanded, tc.phase) {
+				t.Fatalf("expanded indicator missing Waiting or detail: %q", expanded)
+			}
+		})
+	}
+
+	d.details = false
+	d.live = nil
+	compacting := plainHistoryText(u.fixedTaskIndicatorMessageLocked(session.Summary{
+		Status:   session.StatusRunning,
+		Progress: &session.Progress{Summary: "Compacting conversation...", StartedAt: started},
+	}, now))
+	if !strings.Contains(compacting, "Waiting (") || !strings.Contains(compacting, "Compacting conversation...") {
+		t.Fatalf("compaction progress hidden in compact view: %q", compacting)
+	}
+}
