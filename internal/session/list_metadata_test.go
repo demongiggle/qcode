@@ -12,7 +12,7 @@ import (
 
 // redactMarkerFilter mimics production snapshot filters: it redacts a marker
 // from the preview while tolerating metadata-only snapshots (no
-// Agents/Presentation/Work), like filterSessionSnapshot in cmd/qcode.
+// Agents/Attachment/Work), like filterSessionSnapshot in cmd/qcode.
 func redactMarkerFilter(seen *[]Snapshot) SnapshotFilter {
 	return func(snap Snapshot) (Snapshot, error) {
 		if seen != nil {
@@ -43,7 +43,7 @@ func TestListRedactsPreviewAndKeepsMetadataOrdering(t *testing.T) {
 				State:   []byte(`{"Messages":[{"Role":"user","Content":"secret agent state"}]}`),
 			})
 		}
-		snap.Presentation = []byte(`{"Views":[{"History":{"Lines":["secret terminal history"]}}]}`)
+		snap.Attachment = &Attachment{Kind: "test", Version: 1, Data: []byte(`{"Views":[{"History":{"Lines":["secret terminal history"]}}]}`)}
 		snap.Work = &WorkHistory{Records: []WorkRecord{{Prompt: "secret work prompt"}}}
 		// Save before any filter is installed so the file on disk still holds
 		// the raw payload, like a session written before redaction existed.
@@ -93,7 +93,7 @@ func TestListRedactsPreviewAndKeepsMetadataOrdering(t *testing.T) {
 		t.Fatalf("filter calls: %d", len(seen))
 	}
 	for _, snap := range seen {
-		if len(snap.Agents) != 0 || len(snap.Presentation) != 0 || snap.Work != nil {
+		if len(snap.Agents) != 0 || snap.Attachment != nil || snap.Work != nil {
 			t.Fatalf("filter saw payload: %+v", snap)
 		}
 	}
@@ -107,12 +107,12 @@ func TestListRedactsPreviewAndKeepsMetadataOrdering(t *testing.T) {
 			t.Fatalf("placeholder carried state: %+v", agent)
 		}
 	}
-	if entries[0].Presentation != nil || entries[0].Work != nil {
+	if entries[0].Attachment != nil || entries[0].Work != nil {
 		t.Fatalf("payload materialized: %+v", entries[0].Snapshot)
 	}
 	// The full snapshot is untouched and still resumable in full.
 	loaded, err := s.Load(pinned.ID)
-	if err != nil || len(loaded.Agents) != 2 || loaded.Work == nil || len(loaded.Presentation) == 0 {
+	if err != nil || len(loaded.Agents) != 2 || loaded.Work == nil || loaded.Attachment == nil {
 		t.Fatalf("full snapshot lost: %+v, %v", loaded, err)
 	}
 	if !strings.Contains(string(loaded.Agents[0].State), "secret agent state") {
@@ -169,7 +169,7 @@ func TestListIsolatesUnreadableSnapshots(t *testing.T) {
 		if entry.Problem == "" {
 			t.Fatalf("unreadable snapshot listed as healthy: %+v", entry)
 		}
-		if entry.Preview != "" || len(entry.Agents) != 0 || entry.Presentation != nil || entry.Work != nil {
+		if entry.Preview != "" || len(entry.Agents) != 0 || entry.Attachment != nil || entry.Work != nil {
 			t.Fatalf("rejected payload exposed: %+v", entry)
 		}
 		if strings.Contains(entry.Problem, "secret") {

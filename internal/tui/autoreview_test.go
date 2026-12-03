@@ -179,7 +179,7 @@ func TestBuildAutoreviewPromptGitVsNoGit(t *testing.T) {
 
 // autoreviewFakeManager is a minimal manager for idle-trigger tests.
 type autoreviewFakeManager struct {
-	agentController
+	AgentController
 	summaries map[string]session.Summary
 	submitted []session.PromptSubmission
 	created   int

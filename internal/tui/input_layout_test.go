@@ -14,7 +14,7 @@ import (
 )
 
 type layoutManager struct {
-	agentController
+	AgentController
 	states map[string]session.Status
 	queued map[string][]session.QueuedPrompt
 	latest map[string]string

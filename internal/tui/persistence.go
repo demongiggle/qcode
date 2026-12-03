@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"sync"
 	"time"
 
 	"qcode/internal/redaction"
@@ -54,38 +53,67 @@ type savedPresentation struct {
 	DelegationCursor   uint64
 	SteeringCursor     uint64
 }
+
+const (
+	presentationKind    = "tui"
+	presentationVersion = 1
+)
+
 type sessionPersistence struct {
-	mu            sync.Mutex
-	store         *session.Store
-	current       session.Snapshot
-	lastContent   string
-	lastSequence  uint64
-	sequenceSaved bool
-	lastError     string
-	build         func(session.Snapshot) (*UI, error)
-	buildFresh    func(session.SavedAgent) (*UI, error)
-	requests      chan struct{}
+	*session.Service
+	store    *session.Store
+	requests chan struct{}
 }
+
 type savedAgentController interface {
 	SaveAgents() ([]session.SavedAgent, int)
 }
 
-func (u *UI) SetDetachedAgentManager(manager agentController) { u.manager = manager }
+// SessionBuilders prepare an inactive agent controller and its display views.
+type SessionBuilders struct {
+	Restore func(AgentViewTarget, session.Snapshot) (AgentController, error)
+	Fresh   func(AgentViewTarget, session.SavedAgent) (AgentController, error)
+}
 
-// EnableSessions installs persistence only for interactive, non-demo runs.
-// The optional builder prepares a detached fresh UI from the main checkpoint.
-func (u *UI) EnableSessions(store *session.Store, build func(session.Snapshot) (*UI, error), fresh ...func(session.SavedAgent) (*UI, error)) error {
-	store.SetDefaultSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return FilterSnapshot(u.redaction, snap) })
-	store.SetDefaultNameFilter(func(name string) string { return u.redaction.Text(redaction.Persistence, name) })
+type sessionAdapter struct {
+	ui *UI
+	SessionBuilders
+}
+
+// EnableSessions installs persistence for interactive, non-demo runs.
+func (u *UI) EnableSessions(store *session.Store, builders SessionBuilders) error {
 	snap, err := store.New()
 	if err != nil {
 		return err
 	}
-	u.persistence = &sessionPersistence{store: store, current: snap, build: build, requests: make(chan struct{}, 1)}
-	if len(fresh) > 0 {
-		u.persistence.buildFresh = fresh[0]
-	}
+	u.installSessionService(store, snap, builders)
 	return nil
+}
+
+func (u *UI) installSessionService(store *session.Store, snap session.Snapshot, builders SessionBuilders) {
+	store.SetDefaultSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return FilterSnapshot(u.redaction, snap) })
+	store.SetDefaultNameFilter(func(name string) string { return u.redaction.Text(redaction.Persistence, name) })
+	adapter := sessionAdapter{ui: u, SessionBuilders: builders}
+	u.presentationMu.Lock()
+	u.persistence = &sessionPersistence{
+		Service: session.NewService(store, snap, adapter),
+		store:   store, requests: make(chan struct{}, 1),
+	}
+	u.presentationMu.Unlock()
+}
+
+func presentationData(attachment *session.Attachment) (json.RawMessage, error) {
+	if attachment == nil {
+		return nil, nil
+	}
+	if attachment.Kind != presentationKind || attachment.Version != presentationVersion {
+		return nil, fmt.Errorf("unsupported saved session attachment")
+	}
+	// A legacy snapshot without any presentation is represented by no attachment.
+	if len(attachment.Data) == 0 || string(attachment.Data) == "null" {
+		return nil, fmt.Errorf("missing saved presentation")
+	}
+	return attachment.Data, nil
 }
 
 func (u *UI) snapshotPresentation() savedPresentation {
@@ -131,17 +159,13 @@ func (u *UI) snapshotPresentation() savedPresentation {
 	return s
 }
 
-func (u *UI) RestorePresentation(data json.RawMessage) error {
-	var s savedPresentation
-	if err := json.Unmarshal(data, &s); err != nil {
-		return err
-	}
-	if u.views[s.Active] == nil || len(s.Views) != len(u.views) {
+func (s savedPresentation) hydrate(views map[string]*agentView, manager AgentController) error {
+	if views[s.Active] == nil || len(s.Views) != len(views) {
 		return fmt.Errorf("invalid saved tabs")
 	}
 	seen := map[string]bool{}
 	for _, sv := range s.Views {
-		v := u.views[sv.ID]
+		v := views[sv.ID]
 		if v == nil || seen[sv.ID] {
 			return fmt.Errorf("invalid saved tab %q", sv.ID)
 		}
@@ -207,17 +231,8 @@ func (u *UI) RestorePresentation(data json.RawMessage) error {
 		v.unseen = sv.Unseen
 		v.viewport = viewport{browsing: sv.Browsing, anchor: historyPosition{line: sv.AnchorLine, column: sv.AnchorColumn}}
 	}
-	u.activeAgent = s.Active
-	u.drafts = s.Drafts
-	if u.drafts == nil {
-		u.drafts = map[string]string{}
-	}
-	u.verbose = s.Verbose
-	u.consultationCursor = s.ConsultationCursor
-	u.delegationCursor = s.DelegationCursor
-	u.steeringCursor = s.SteeringCursor
-	for id, v := range u.views {
-		if runner, ok := u.manager.Runner(id); ok {
+	for id, v := range views {
+		if runner, ok := manager.Runner(id); ok {
 			if r, ok := runner.(verboseRunner); ok {
 				r.SetVerbose(s.Verbose)
 			}
@@ -232,101 +247,66 @@ func (u *UI) RestorePresentation(data json.RawMessage) error {
 }
 
 func (u *UI) saveSession(left bool) error {
-	p := u.persistence
-	if p == nil {
+	if u.persistence == nil {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return u.saveSessionLocked(left)
+	return u.persistence.Save(left)
 }
 
-// pollSessionSave avoids copying and serializing an unchanged conversation.
-// Active agents still checkpoint periodically, including background tabs and
-// approval waits where tool state may change without transcript output.
 func (u *UI) pollSessionSave() error {
-	p := u.persistence
-	if p == nil {
+	if u.persistence == nil {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	return u.persistence.Poll()
+}
+
+func (a sessionAdapter) Revision() uint64 {
+	u := a.ui
 	u.presentationMu.Lock()
-	sequence := u.presentationSequence
-	u.presentationMu.Unlock()
-	if p.sequenceSaved && sequence == p.lastSequence {
-		u.screenMu.Lock()
-		manager := u.manager
-		u.screenMu.Unlock()
-		busy := false
-		if manager != nil {
-			for _, summary := range manager.List() {
-				if summary.Status == session.StatusRunning || summary.Status == session.StatusWaitingForApproval || summary.Status == session.StatusClosing {
-					busy = true
-					break
-				}
+	defer u.presentationMu.Unlock()
+	return u.presentationSequence
+}
+
+func (a sessionAdapter) Agents() []session.Summary {
+	if a.ui.manager == nil {
+		return nil
+	}
+	return a.ui.manager.List()
+}
+
+func (a sessionAdapter) MainCheckpoint() (session.SavedAgent, bool) {
+	if manager, ok := a.ui.manager.(savedAgentController); ok {
+		agents, _ := manager.SaveAgents()
+		for _, agent := range agents {
+			if agent.Summary.ID == "main" && len(agent.State) != 0 {
+				return agent, true
 			}
 		}
-		if !busy {
-			return nil
-		}
 	}
-	return u.saveSessionLocked(false)
+	return session.SavedAgent{}, false
 }
 
-func (u *UI) saveSessionLocked(left bool) error {
-	p := u.persistence
-	manager, ok := u.manager.(savedAgentController)
+func (a sessionAdapter) Checkpoint() (session.Checkpoint, bool, error) {
+	runtime := a.ui.manager
+	manager, ok := runtime.(savedAgentController)
 	if !ok {
-		return nil
+		return session.Checkpoint{}, false, nil
 	}
-	// Read the revision before capture so a concurrent change always leaves
-	// another checkpoint pending, even if it happened during serialization.
-	u.presentationMu.Lock()
-	sequence := u.presentationSequence
-	u.presentationMu.Unlock()
 	// Capture presentation first so its event cursor cannot be newer than the
 	// journal. Manager identities and work must then be captured atomically.
-	presentation := u.snapshotPresentation()
+	presentation := a.ui.snapshotPresentation()
 	var agents []session.SavedAgent
 	var next int
 	var work *session.WorkHistory
-	if combined, ok := u.manager.(interface {
+	if combined, ok := runtime.(interface {
 		SaveSessionState() ([]session.SavedAgent, int, *session.WorkHistory)
 	}); ok {
 		agents, next, work = combined.SaveSessionState()
 	} else {
 		agents, next = manager.SaveAgents()
-		if history, ok := u.manager.(interface{ SaveWorkHistory() *session.WorkHistory }); ok {
+		if history, ok := runtime.(interface{ SaveWorkHistory() *session.WorkHistory }); ok {
 			work = history.SaveWorkHistory()
 		}
-	}
-	// Drafts, settings, commands, and idle tabs do not start a conversation.
-	// The work journal also covers queued prompts and reset/compacted agents.
-	hasContent := work != nil && (len(work.Records) > 0 || len(work.Events) > 0 || len(work.SteeringEvents) > 0)
-	preview := p.current.Preview
-	for _, a := range agents {
-		var state struct {
-			Messages []struct {
-				Role, Content string
-				Images        []json.RawMessage
-			}
-		}
-		if err := json.Unmarshal(a.State, &state); err != nil {
-			return err
-		}
-		for _, m := range state.Messages {
-			if m.Role == "user" && (strings.TrimSpace(m.Content) != "" || len(m.Images) > 0) {
-				hasContent = true
-			}
-			if a.Summary.ID == "main" && (m.Role == "user" || m.Role == "assistant") && strings.TrimSpace(m.Content) != "" {
-				preview = m.Content
-			}
-		}
-	}
-	if !hasContent {
-		p.lastSequence, p.sequenceSaved = sequence, true
-		return nil
 	}
 	// Stable tab ordering also prevents spurious saves from map iteration order.
 	var ordered []savedView
@@ -352,57 +332,21 @@ func (u *UI) saveSessionLocked(left bool) error {
 		presentation.Active = "main"
 	}
 	if len(ordered) != len(agents) {
-		return nil
-	} // A tab was removed during capture; retry next checkpoint.
+		return session.Checkpoint{}, false, nil // A tab was removed during capture.
+	}
 	data, err := json.Marshal(presentation)
 	if err != nil {
-		return err
+		return session.Checkpoint{}, false, err
 	}
-	snap := p.current
-	snap.Agents = agents
-	snap.NextID = next
-	snap.Presentation = data
-	snap.Work = work
-	snap.Preview = preview
-	snap.Recency = session.ResumeTime(snap)
-	snap.Saved = time.Time{}
-	snap.Left = time.Time{}
-	content, err := json.Marshal(snap)
-	if err != nil {
-		return err
-	}
-	if !left && string(content) == p.lastContent {
-		p.lastSequence, p.sequenceSaved = sequence, true
-		return nil
-	}
-	snap.Saved = time.Now().UTC()
-	if left {
-		snap.Left = snap.Saved
-	}
-	if err := p.store.Save(snap); err != nil {
-		return err
-	}
-	p.current = snap
-	p.lastContent = string(content)
-	p.lastSequence, p.sequenceSaved = sequence, true
-	return nil
+	return session.Checkpoint{
+		Agents: agents, NextID: next, Work: work,
+		Attachment: &session.Attachment{Kind: presentationKind, Version: presentationVersion, Data: data},
+	}, true, nil
 }
 
 func (u *UI) reportSave(err error) {
-	p := u.persistence
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	message := ""
-	if err != nil {
-		message = err.Error()
-	}
-	changed := message != p.lastError
-	p.lastError = message
-	p.mu.Unlock()
-	if changed && message != "" {
-		u.printSystemMessage(yellow + "Session save failed: " + message + reset)
+	if u.persistence != nil && u.persistence.ReportSave(err) {
+		u.printSystemMessage(yellow + "Session save failed: " + err.Error() + reset)
 	}
 }
 
@@ -430,9 +374,13 @@ func (u *UI) watchSessions() func() {
 }
 
 func (u *UI) requestSessionSave() {
-	if u.persistence != nil {
+	// Agent events can arrive while startup is installing persistence.
+	u.presentationMu.Lock()
+	p := u.persistence
+	u.presentationMu.Unlock()
+	if p != nil {
 		select {
-		case u.persistence.requests <- struct{}{}:
+		case p.requests <- struct{}{}:
 		default:
 		}
 	}
@@ -443,9 +391,7 @@ func (u *UI) recordSessionPrompt() {
 	if p == nil {
 		return
 	}
-	p.mu.Lock()
-	p.current.Recency = time.Now().UTC()
-	p.mu.Unlock()
+	p.RecordPrompt()
 	u.requestSessionSave()
 }
 
@@ -460,38 +406,19 @@ func (u *UI) resumeSession() {
 	u.resumeSessionID("")
 }
 
-// listSessionsLocked keeps every saved session in the store's order and marks
-// the session currently displayed in this process.
-func (p *sessionPersistence) listSessionsLocked() ([]session.Entry, error) {
-	entries, err := p.store.List()
-	if err != nil {
-		return nil, err
-	}
-	for i := range entries {
-		if entries[i].ID == p.current.ID {
-			entries[i].Current = true
-		}
-	}
-	return entries, nil
-}
-
 func (u *UI) resumeSessionID(requestedID string) {
 	p := u.persistence
 	if p == nil {
 		u.printSystemMessage("Session resume is unavailable.")
 		return
 	}
-	p.mu.Lock()
-	currentID := p.current.ID
-	p.mu.Unlock()
+	currentID := p.Current().ID
 	if requestedID == currentID {
 		return
 	}
 	id := requestedID
 	if id == "" {
-		p.mu.Lock()
-		choices, err := p.listSessionsLocked()
-		p.mu.Unlock()
+		choices, err := p.List()
 		if err != nil {
 			u.printSystemMessage("Cannot list sessions: " + err.Error())
 			return
@@ -514,9 +441,7 @@ func (u *UI) resumeSessionID(requestedID string) {
 		if !accepted {
 			return
 		}
-		p.mu.Lock()
-		id = p.current.ID
-		p.mu.Unlock()
+		id = p.Current().ID
 		if id == currentID {
 			return
 		}
@@ -532,184 +457,133 @@ func (u *UI) resumeSessionID(requestedID string) {
 	}
 }
 
-// restoreSession stages and validates before replacing the current interface.
-// Picker callers can report any failure inline and leave the selection open.
-func (u *UI) restoreSession(id string) error {
-	p := u.persistence
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if id == p.current.ID {
-		return nil
-	}
-	for _, a := range u.manager.List() {
-		if a.Status == session.StatusRunning || a.Status == session.StatusWaitingForApproval || a.Status == session.StatusClosing {
-			return fmt.Errorf("finish or cancel busy agent %s before resuming", a.ID)
-		}
-	}
-	snap, err := p.store.LoadForResume(id)
-	if err != nil {
-		return err
-	}
-	if p.build == nil {
-		return fmt.Errorf("session restore is unavailable")
-	}
-	staged, err := p.build(snap)
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			staged.manager.Shutdown()
-		}
-	}()
-	if flusher, ok := u.manager.(interface{ FlushEvents() }); ok && u.agentEventsDone != nil {
+func (u *UI) restoreSession(id string) error        { return u.persistence.Resume(id) }
+func (u *UI) deleteSession(id string) (bool, error) { return u.persistence.Delete(id) }
+func (u *UI) deleteAllSessions() (bool, error)      { return u.persistence.DeleteAll() }
+
+func (a sessionAdapter) FlushEvents() {
+	if flusher, ok := a.ui.manager.(interface{ FlushEvents() }); ok && a.ui.agentEventsDone != nil {
 		flusher.FlushEvents()
 	}
-	if err = u.saveSessionLocked(true); err != nil {
-		return fmt.Errorf("cannot save current session: %w", err)
-	}
-	u.installSessionLocked(staged, snap)
-	committed = true
-	return nil
 }
 
-// deleteSession serializes autosaves with deletion and the current UI handoff.
-// It reports whether the picker should close on a new, empty conversation.
-func (u *UI) deleteSession(id string) (bool, error) {
-	p := u.persistence
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if id != p.current.ID {
-		return false, p.store.Delete(id)
+func (a sessionAdapter) PrepareResume(snap session.Snapshot) (session.PreparedSession, error) {
+	if a.Restore == nil {
+		return session.PreparedSession{}, fmt.Errorf("session restore is unavailable")
 	}
-	return u.deleteCurrentSessionLocked(func() error { return p.store.Delete(id) })
-}
-
-// deleteAllSessions ignores the picker filter and keeps the current snapshot
-// until every other deletion succeeds, so a partial failure retains its UI.
-func (u *UI) deleteAllSessions() (bool, error) {
-	p := u.persistence
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	entries, err := p.listSessionsLocked()
+	presentation := savedPresentation{Active: "main", Verbose: a.ui.VerboseEnabled()}
+	data, err := presentationData(snap.Attachment)
 	if err != nil {
-		return false, err
+		return session.PreparedSession{}, err
 	}
-	for _, entry := range entries {
-		if entry.Current {
-			return u.deleteCurrentSessionLocked(func() error {
-				if err := p.store.DeleteAll(p.current.ID); err != nil {
-					return err
-				}
-				return p.store.Delete(p.current.ID)
-			})
+	if data != nil {
+		if err := json.Unmarshal(data, &presentation); err != nil {
+			return session.PreparedSession{}, err
 		}
 	}
-	return false, p.store.DeleteAll()
+	stage := a.ui.stageAgentViews()
+	manager, err := a.Restore(stage, snap)
+	if err != nil {
+		if manager != nil {
+			manager.Shutdown()
+		}
+		return session.PreparedSession{}, err
+	}
+	if data == nil {
+		for id := range stage.views {
+			presentation.Views = append(presentation.Views, savedView{ID: id})
+		}
+	}
+	if err := presentation.hydrate(stage.views, manager); err != nil {
+		manager.Shutdown()
+		return session.PreparedSession{}, err
+	}
+	return a.prepared(stage, manager, presentation, false)
 }
 
-// deleteCurrentSessionLocked prepares a fresh conversation before deleting
-// saved files. Callers hold the persistence mutex throughout the transaction.
-func (u *UI) deleteCurrentSessionLocked(remove func() error) (bool, error) {
-	p := u.persistence
-	for _, a := range u.manager.List() {
-		if a.Status == session.StatusRunning || a.Status == session.StatusWaitingForApproval || a.Status == session.StatusClosing {
-			return false, fmt.Errorf("finish or cancel busy agent %s before deleting the current session", a.ID)
-		}
+func (a sessionAdapter) PrepareFresh(main session.SavedAgent) (session.PreparedSession, error) {
+	if a.Fresh == nil {
+		return session.PreparedSession{}, fmt.Errorf("fresh session creation is unavailable")
 	}
-	if p.buildFresh == nil {
-		return false, fmt.Errorf("fresh session creation is unavailable")
-	}
-	manager, ok := u.manager.(savedAgentController)
-	if !ok {
-		return false, fmt.Errorf("main agent checkpoint is unavailable")
-	}
-	agents, _ := manager.SaveAgents()
-	var main session.SavedAgent
-	for _, a := range agents {
-		if a.Summary.ID == "main" {
-			main = a
-			break
-		}
-	}
-	if len(main.State) == 0 {
-		return false, fmt.Errorf("main agent checkpoint is unavailable")
-	}
-	snap, err := p.store.New()
+	stage := a.ui.stageAgentViews()
+	manager, err := a.Fresh(stage, main)
 	if err != nil {
-		return false, err
-	}
-	staged, err := p.buildFresh(main)
-	committed := false
-	defer func() {
-		if !committed && staged != nil && staged.manager != nil {
-			staged.manager.Shutdown()
+		if manager != nil {
+			manager.Shutdown()
 		}
-	}()
-	if err != nil {
-		return false, fmt.Errorf("cannot prepare fresh session: %w", err)
+		return session.PreparedSession{}, fmt.Errorf("cannot prepare fresh session: %w", err)
 	}
-	if staged == nil || staged.manager == nil || len(staged.views) != 1 || staged.views["main"] == nil || staged.activeAgent != "main" {
-		return false, fmt.Errorf("invalid fresh session interface")
+	if len(stage.views) != 1 {
+		manager.Shutdown()
+		return session.PreparedSession{}, fmt.Errorf("invalid fresh session interface")
 	}
-	if err := remove(); err != nil {
-		return false, err
-	}
-	staged.verbose = u.VerboseEnabled()
-	u.installSessionLocked(staged, snap)
-	u.screenMu.Lock()
-	u.queue = queuePanel{}
-	u.deferredInteractions = make(map[string]bool)
-	u.observedTaskID = ""
-	u.screenMu.Unlock()
-	u.tabMu.Lock()
-	u.pendingTab = 0
-	u.tabMu.Unlock()
-	committed = true
-	return true, nil
+	return a.prepared(stage, manager, savedPresentation{Active: "main", Verbose: a.ui.VerboseEnabled()}, true)
 }
 
-// installSessionLocked shares the validated detached-manager handoff. Callers
-// hold the persistence mutex and decide whether to save the departing session.
-func (u *UI) installSessionLocked(staged *UI, snap session.Snapshot) {
-	p := u.persistence
+func (a sessionAdapter) prepared(stage *stagedAgentViews, manager AgentController, presentation savedPresentation, fresh bool) (session.PreparedSession, error) {
+	value, found := manager.Runner(presentation.Active)
+	runner, ok := value.(Runner)
+	if !found || !ok || stage.views[presentation.Active] == nil {
+		manager.Shutdown()
+		return session.PreparedSession{}, fmt.Errorf("missing runner for saved tab %q", presentation.Active)
+	}
+	return session.PreparedSession{
+		Discard: manager.Shutdown,
+		Install: func() { a.ui.installSession(stage, manager, runner, presentation, fresh) },
+	}, nil
+}
+
+func (u *UI) installSession(stage *stagedAgentViews, manager AgentController, runner Runner, presentation savedPresentation, fresh bool) {
 	u.shutdownAgentManager()
 	u.screenMu.Lock()
-	staged.sessionHost = u
-	u.views = staged.views
-	u.activeAgent = staged.activeAgent
-	u.drafts = staged.drafts
-	u.verbose = staged.verbose
-	u.consultationCursor = staged.consultationCursor
-	u.delegationCursor = staged.delegationCursor
-	u.steeringCursor = staged.steeringCursor
+	u.views = stage.views
+	stage.views = nil
 	for _, v := range u.views {
-		v.display.ui = u
+		v.display.staged = false
 		v.display.history.onChange = u.signalPresentation
 	}
+	u.applySessionPresentationLocked(presentation)
+	u.selectAgentViewLocked()
+	label := u.setRunnerLocked(runner)
+	u.manager = manager
+	if fresh {
+		u.queue = queuePanel{}
+		u.deferredInteractions = make(map[string]bool)
+		u.observedTaskID = ""
+	}
 	u.screenMu.Unlock()
-	u.SetAgentManager(staged.manager)
+	if fresh {
+		u.tabMu.Lock()
+		u.pendingTab = 0
+		u.tabMu.Unlock()
+	}
+	u.applyRunnerPresentation(runner, label)
+	u.startAgentEvents(manager)
 	u.signalPresentation()
-	p.current = snap
-	p.current.Recency = session.ResumeTime(snap)
-	p.current.Left = time.Time{}
-	p.lastContent = ""
-	p.sequenceSaved = false
-	p.lastError = ""
 }
 
-func (u *UI) activateRestoredTab() {
-	u.screenMu.Lock()
+func (u *UI) applySessionPresentationLocked(presentation savedPresentation) {
+	u.activeAgent = presentation.Active
+	u.drafts = presentation.Drafts
+	if u.drafts == nil {
+		u.drafts = map[string]string{}
+	}
+	u.verbose = presentation.Verbose
+	u.consultationCursor = presentation.ConsultationCursor
+	u.delegationCursor = presentation.DelegationCursor
+	u.steeringCursor = presentation.SteeringCursor
+}
+
+func (u *UI) selectAgentViewLocked() {
 	v := u.views[u.activeAgent]
 	u.display = v.display
 	u.responseWriter = v.response
 	u.provider = v.provider
 	u.model = v.model
 	u.onSkills = v.onSkills
-	runner, _ := u.manager.Runner(u.activeAgent)
-	u.screenMu.Unlock()
-	u.SetRunner(runner.(Runner))
+}
+
+func (u *UI) activateRestoredTab() {
 	u.updateActiveCancellation()
 	u.repaintActive()
 	if draft := u.drafts[u.activeAgent]; draft != "" {

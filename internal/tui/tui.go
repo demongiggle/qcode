@@ -225,7 +225,8 @@ type historyDisplay interface {
 	ExportSnapshot() historyExportSnapshot
 }
 
-type agentController interface {
+// AgentController is the agent runtime used by the terminal UI.
+type AgentController interface {
 	Events() <-chan session.Event
 	List() []session.Summary
 	Summary(string) (session.Summary, error)
@@ -301,7 +302,7 @@ type UI struct {
 	consultationCursor   uint64
 	delegationCursor     uint64
 	steeringCursor       uint64 // Guarded by screenMu; persisted with the transcript.
-	manager              agentController
+	manager              AgentController
 	activeAgent          string
 	views                map[string]*agentView
 	screenMu             sync.Mutex
@@ -331,7 +332,6 @@ type UI struct {
 	runtimePreferences   RuntimePreferenceWriter
 	memoStore            memoStore
 	persistence          *sessionPersistence
-	sessionHost          *UI
 	statuslineHidden     []string
 	autoreviewEnabled    bool   // Guarded by screenMu; AR badge when true.
 	autoreviewProvider   string // Guarded by screenMu; reviewer backend.
@@ -481,9 +481,7 @@ func (u *UI) printExitMessage() {
 	if p == nil {
 		return
 	}
-	p.mu.Lock()
-	failed, saved := p.lastError != "", !p.current.Left.IsZero()
-	p.mu.Unlock()
+	failed, saved := p.SaveStatus()
 	if failed {
 		fmt.Fprint(u.out, "\r\nSession save failed. See the error above.\r\n")
 		return
@@ -509,36 +507,40 @@ func exitMessage(color bool) string {
 	return "\r\n" + coloredBorder + cyan + "|" + reset + " " + coloredTitle + strings.Repeat(" ", width-len(title)) + " " + cyan + "|" + reset + "\r\n" + cyan + "|" + reset + " " + coloredHint + strings.Repeat(" ", width-len(hint)) + " " + cyan + "|" + reset + "\r\n" + coloredBorder
 }
 
+// AgentViewTarget is the part of the terminal frontend used by agent factories.
+type AgentViewTarget interface {
+	AddAgentView(id, provider, model string) (io.Writer, io.Writer)
+	SetAgentSkillHandler(id string, onChange func(names, always []string))
+	RemoveAgentView(id string)
+}
+
 // AddAgentView creates an isolated output/history buffer for an agent.
 func (u *UI) AddAgentView(id, provider, model string) (io.Writer, io.Writer) {
-	if u.sessionHost != nil {
-		return u.sessionHost.AddAgentView(id, provider, model)
-	}
 	u.screenMu.Lock()
 	defer u.screenMu.Unlock()
+	view := u.newAgentViewLocked(id, provider, model, false)
+	u.views[id] = view
+	if u.activeAgent == "" || id == "main" {
+		u.activeAgent = id
+		u.selectAgentViewLocked()
+	}
+	return view.display, view.response
+}
+
+func (u *UI) newAgentViewLocked(id, provider, model string, staged bool) *agentView {
 	history := newHistoryWriter(io.Discard)
-	history.onChange = u.signalPresentation
-	display := &agentDisplay{ui: u, id: id, history: history}
+	if !staged {
+		history.onChange = u.signalPresentation
+	}
+	display := &agentDisplay{ui: u, id: id, history: history, staged: staged}
 	response := NewMarkdownWriter(display, ColorEnabled(u.out), u.width)
 	response.SetRedaction(u.redaction)
 	response.SetUnicode(u.unicode)
 	response.EnableDiffs()
-	u.views[id] = &agentView{id: id, provider: provider, model: model, display: display, response: response}
-	if u.activeAgent == "" || id == "main" {
-		u.activeAgent = id
-		u.display = display
-		u.responseWriter = response
-		u.provider = provider
-		u.model = model
-	}
-	return display, response
+	return &agentView{id: id, provider: provider, model: model, display: display, response: response}
 }
 
-func (u *UI) SetAgentSkillHandler(id string, onChange skillChangeFunc) {
-	if u.sessionHost != nil {
-		u.sessionHost.SetAgentSkillHandler(id, onChange)
-		return
-	}
+func (u *UI) SetAgentSkillHandler(id string, onChange func(names, always []string)) {
 	u.screenMu.Lock()
 	defer u.screenMu.Unlock()
 	if view := u.views[id]; view != nil {
@@ -588,13 +590,17 @@ func (u *UI) RemoveAgentView(id string) {
 	u.modeDecisionMu.Unlock()
 }
 
-func (u *UI) SetAgentManager(manager agentController) {
-	u.tabMu.Lock()
-	u.pendingClosures = nil
-	u.tabMu.Unlock()
+func (u *UI) SetAgentManager(manager AgentController) {
 	u.screenMu.Lock()
 	u.manager = manager
 	u.screenMu.Unlock()
+	u.startAgentEvents(manager)
+}
+
+func (u *UI) startAgentEvents(manager AgentController) {
+	u.tabMu.Lock()
+	u.pendingClosures = nil
+	u.tabMu.Unlock()
 	if manager == nil {
 		return
 	}
@@ -615,6 +621,12 @@ func (u *UI) shutdownAgentManager() {
 
 func (u *UI) SetRunner(runner Runner) {
 	u.screenMu.Lock()
+	label := u.setRunnerLocked(runner)
+	u.screenMu.Unlock()
+	u.applyRunnerPresentation(runner, label)
+}
+
+func (u *UI) setRunnerLocked(runner Runner) string {
 	u.runner = runner
 	if controller, ok := runner.(skillPlanController); ok && controller.SkillPlanMode() {
 		u.inputLabel = skillPlanInputPrompt
@@ -623,21 +635,21 @@ func (u *UI) SetRunner(runner Runner) {
 	} else {
 		u.inputLabel = inputPrompt
 	}
-	u.screenMu.Unlock()
-	label := inputPrompt
-	if controller, ok := runner.(skillPlanController); ok && controller.SkillPlanMode() {
-		label = skillPlanInputPrompt
-	} else if controller, ok := runner.(planController); ok && controller.PlanMode() {
-		label = planInputPrompt
-	}
+	return u.inputLabel
+}
+
+func (u *UI) applyRunnerPresentation(runner Runner, label string) {
 	if u.terminal != nil {
 		u.terminal.SetPrompt(label)
 	}
+	u.screenMu.Lock()
+	verbose, unicode := u.verbose, u.unicode
+	u.screenMu.Unlock()
 	if configurable, ok := runner.(verboseRunner); ok {
-		configurable.SetVerbose(u.verbose)
+		configurable.SetVerbose(verbose)
 	}
 	if configurable, ok := runner.(unicodeRunner); ok {
-		configurable.SetUnicode(u.unicode)
+		configurable.SetUnicode(unicode)
 	}
 }
 

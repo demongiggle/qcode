@@ -212,7 +212,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 			History struct{ Lines, Archive []string }
 		}
 	}
-	if err := json.Unmarshal(snap.Presentation, &display); err != nil {
+	if err := json.Unmarshal(snap.Attachment.Data, &display); err != nil {
 		t.Fatal(err)
 	}
 	if len(display.Views) != 1 {
@@ -226,6 +226,23 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	}
 	if !strings.Contains(history, "Memo saved (1 total).") {
 		t.Fatal("saved transcript missing memo confirmation")
+	}
+	// Exercise the legacy file format through the real terminal resume path.
+	legacy := struct {
+		session.Snapshot
+		Presentation json.RawMessage
+	}{Snapshot: snap, Presentation: snap.Attachment.Data}
+	legacy.Attachment = nil
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join(home, "state", "qcode", "sessions", "*", snap.ID+".json"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("find saved session: %v, %v", paths, err)
+	}
+	if err := os.WriteFile(paths[0], data, 0600); err != nil {
+		t.Fatal(err)
 	}
 	resumed := startTerminal(t, home, root, "> ")
 	resumed.send("/resume " + entries[0].ID + "\r")

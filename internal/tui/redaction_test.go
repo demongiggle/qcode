@@ -40,7 +40,7 @@ func TestTerminalRemoteExportsAndClearRedactIndependentCopies(t *testing.T) {
 	policy, _ := redaction.New(redaction.Config{Terminal: &disabled}, []string{tuiTestSecret})
 	u.SetRedaction(policy)
 	manager := &redactionManager{persistenceManager: base, records: []session.WorkRecord{{AgentID: "main", RequestID: "request-1", Prompt: tuiTestSecret, Response: "response " + tuiTestSecret, Status: "completed", Activities: []session.WorkActivity{{Summary: "shell " + tuiTestSecret}}}}, queued: []session.QueuedPrompt{{RequestID: "queue-1", Prompt: tuiTestSecret}}}
-	u.SetDetachedAgentManager(manager)
+	u.setTestAgentManager(manager)
 	fmt.Fprintln(u.display, "old output "+tuiTestSecret)
 	u.display.Clear()
 	fmt.Fprintln(u.display, "new output "+tuiTestSecret)
@@ -112,7 +112,7 @@ func TestNumberedRemoteQuestionAndDirectoryResolution(t *testing.T) {
 	questions := []question.Question{{Text: "Choose " + tuiTestSecret, Options: []string{tuiTestSecret, "safe"}}}
 	payload, _ := json.Marshal(questions)
 	manager := &redactionManager{persistenceManager: base, interactions: []session.Interaction{{ID: "question-1", AgentID: "main", Kind: session.InteractionQuestions, Payload: payload}}}
-	u.SetDetachedAgentManager(manager)
+	u.setTestAgentManager(manager)
 	snapshot := u.RemotePresentation()
 	encoded, _ := json.Marshal(snapshot)
 	if bytes.Contains(encoded, []byte(tuiTestSecret)) || snapshot.Interactions[0].ID != "question-1" {

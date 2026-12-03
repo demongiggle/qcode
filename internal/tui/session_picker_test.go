@@ -265,26 +265,26 @@ func TestSessionPreviewActiveTabArchiveCurrentAndFallbacks(t *testing.T) {
 		{ID: "main", History: savedHistory{Lines: []string{"main transcript"}}},
 		{ID: "agent-1", History: savedHistory{Archive: []string{"one", "two", "", "  three", "four", "five", "six"}, Lines: []string{"wrong retained line"}, Current: []savedCell{{Char: '七'}, {Char: '😀'}}}},
 	}}
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	if got := sessionPreview(snap, nil, 80, true, false); !reflect.DeepEqual(got, []string{"one", "two", "", "  three", "four", "five", "six", "七😀"}) {
 		t.Fatal("active archive/current tail", got)
 	}
 	presentation.Views[1].History.Archive = nil
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	if got := sessionPreview(snap, nil, 80, true, false); !reflect.DeepEqual(got, []string{"wrong retained line", "七😀"}) {
 		t.Fatal("retained fallback", got)
 	}
 	presentation.Active = "missing"
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	if got := sessionPreview(snap, nil, 80, true, false); !reflect.DeepEqual(got, []string{"main transcript"}) {
 		t.Fatal("main fallback", got)
 	}
 	presentation.Views = nil
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	if got := sessionPreview(snap, nil, 80, true, false); !reflect.DeepEqual(got, []string{"fallback", "  content"}) {
 		t.Fatal("preview fallback", got)
 	}
-	snap.Presentation = json.RawMessage(`broken`)
+	snap.Attachment = &session.Attachment{Kind: presentationKind, Version: presentationVersion, Data: json.RawMessage(`broken`)}
 	if got := sessionPreview(snap, nil, 80, true, false); len(got) != 2 {
 		t.Fatal("invalid presentation fallback", got)
 	}
@@ -302,7 +302,7 @@ func TestSessionPreviewRedactsBeforeTailAndStripsTerminalEscapes(t *testing.T) {
 		"\x1bPignored payload\x1b\\plain\u009b31m text\u009b0m",
 	}, Current: []savedCell{{Char: '尾'}}}}}}
 	snap := session.Snapshot{}
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	got := sessionPreview(snap, policy, 80, true, false)
 	text := strings.Join(got, "\n")
 	if strings.Contains(text, "private1") || strings.Contains(text, "private5") || strings.Contains(text, "exact-secret") || strings.Contains(text, "https") || strings.Contains(text, "ignored") || strings.ContainsAny(text, "\x1b\u009b") {
@@ -334,7 +334,7 @@ func TestSessionPreviewPreservesColorsWithoutBypassingRedaction(t *testing.T) {
 		presentation.Views[0].History.Current = append(presentation.Views[0].History.Current, savedCell{Char: char, Style: magenta})
 	}
 	snap := session.Snapshot{}
-	snap.Presentation, _ = json.Marshal(presentation)
+	snap.Attachment = testPresentationAttachment(t, presentation)
 	preview := sessionPreview(snap, policy, 80, true, true)
 	for i, want := range []string{
 		green + "+ added line" + reset,
@@ -382,7 +382,7 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 	for i := 1; i <= 80; i++ {
 		presentation.Views[0].History.Archive = append(presentation.Views[0].History.Archive, fmt.Sprintf("%sline %02d%s", green, i, reset))
 	}
-	entries[0].Presentation, _ = json.Marshal(presentation)
+	entries[0].Attachment = testPresentationAttachment(t, presentation)
 	p := sessionPicker{entries: entries, matches: options.matchingIndices(entries, "")}
 	options.color = true
 	for _, test := range []struct{ height, wantLines int }{{20, 6}, {32, 18}, {60, 46}} {
@@ -695,7 +695,7 @@ func TestResumeAllowsConcurrentSessionAndReportsMetadataProblems(t *testing.T) {
 	snap, _ := other.New()
 	target, _ := persistenceUI(t)
 	snap.Agents, _ = target.manager.(savedAgentController).SaveAgents()
-	snap.Presentation, _ = json.Marshal(target.snapshotPresentation())
+	snap.Attachment = testPresentationAttachment(t, target.snapshotPresentation())
 	if err := other.Save(snap); err != nil {
 		t.Fatal(err)
 	}
@@ -708,15 +708,12 @@ func TestResumeAllowsConcurrentSessionAndReportsMetadataProblems(t *testing.T) {
 	if _, err := other.LoadForResume(snap.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, func(s session.Snapshot) (*UI, error) {
-		v, _ := persistenceUI(t)
-		return v, v.RestorePresentation(s.Presentation)
-	}); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{Restore: restoredPersistenceManager}); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { u.shutdownAgentManager(); u.closeSession() }()
 	u.resumeSessionID(snap.ID)
-	if u.persistence.current.ID != snap.ID {
+	if u.persistence.Current().ID != snap.ID {
 		t.Fatal("concurrent resume blocked")
 	}
 	if err := u.saveSession(false); err != nil {
@@ -734,13 +731,13 @@ func TestResumeAllowsConcurrentSessionAndReportsMetadataProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, _ := other.New()
-	second.Agents, second.Presentation = snap.Agents, snap.Presentation
+	second.Agents, second.Attachment = snap.Agents, snap.Attachment
 	if err := other.Save(second); err != nil {
 		t.Fatal(err)
 	}
 	u.resumeSessionID(second.ID)
 	u.resumeSessionID(snap.ID)
-	if u.persistence.current.ID != snap.ID {
+	if u.persistence.Current().ID != snap.ID {
 		t.Fatal("metadata problem blocked restore")
 	}
 	if !strings.Contains(strings.Join(u.display.Lines(), "\n"), "Session metadata:") {
@@ -751,16 +748,16 @@ func TestResumeAllowsConcurrentSessionAndReportsMetadataProblems(t *testing.T) {
 func TestResumeRunningAgentGuardPreservesCurrentSession(t *testing.T) {
 	u, m := persistenceUI(t)
 	store, _ := session.Open(t.TempDir(), u.root)
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	defer u.closeSession()
-	id := u.persistence.current.ID
+	id := u.persistence.Current().ID
 	m.agents[0].Summary.Status = session.StatusRunning
 	if err := u.restoreSession(strings.Repeat("a", 32)); err == nil || !strings.Contains(err.Error(), "busy agent main") {
 		t.Fatal("running guard", err)
 	}
-	if u.persistence.current.ID != id {
+	if u.persistence.Current().ID != id {
 		t.Fatal("running session switched")
 	}
 }
@@ -772,14 +769,14 @@ func TestSessionNameUsesConfiguredPersistenceRedaction(t *testing.T) {
 			policy, _ := redaction.New(redaction.Config{Persistence: &enabled}, []string{"name-secret"})
 			u.SetRedaction(policy)
 			store, _ := session.Open(t.TempDir(), u.root)
-			if err := u.EnableSessions(store, nil); err != nil {
+			if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 				t.Fatal(err)
 			}
 			defer u.closeSession()
 			if err := u.saveSession(false); err != nil {
 				t.Fatal(err)
 			}
-			id := u.persistence.current.ID
+			id := u.persistence.Current().ID
 			if err := store.Rename(id, "name-secret"); err != nil {
 				t.Fatal(err)
 			}

@@ -12,7 +12,7 @@ import (
 )
 
 type steeringUIController struct {
-	agentController
+	AgentController
 	summary       session.Summary
 	submissions   []session.PromptSubmission
 	submitErr     error

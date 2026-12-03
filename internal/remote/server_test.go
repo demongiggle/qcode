@@ -692,7 +692,7 @@ func newExportPresentation(t *testing.T) (*exportUIPresentation, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui.SetDetachedAgentManager(manager)
+	ui.SetAgentManager(manager)
 	return &exportUIPresentation{testPresentation: &testPresentation{}, ui: ui}, root
 }
 

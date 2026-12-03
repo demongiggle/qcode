@@ -20,7 +20,7 @@ func (r *blockingCompactRunner) Compact(context.Context) (string, error) {
 }
 
 type compactNavigationManager struct {
-	agentController
+	AgentController
 	main      Runner
 	worker    Runner
 	submitted bool
@@ -66,7 +66,7 @@ func TestTabSwitchDuringManualCompaction(t *testing.T) {
 	u := New(terminal, terminal, main, "test", "test", t.TempDir())
 	u.AddAgentView("main", "test", "test")
 	u.AddAgentView("agent-1", "test", "test")
-	u.SetDetachedAgentManager(manager)
+	u.setTestAgentManager(manager)
 
 	done := make(chan struct{})
 	go func() {

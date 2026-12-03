@@ -130,7 +130,7 @@ func TestHistoryDetailLeavesBlankRowBelowTabs(t *testing.T) {
 }
 
 type historyBrowserManager struct {
-	agentController
+	AgentController
 	records []session.WorkRecord
 }
 

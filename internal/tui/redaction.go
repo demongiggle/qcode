@@ -26,12 +26,18 @@ func FilterSnapshot(p *redaction.Policy, snap session.Snapshot) (session.Snapsho
 		item.Summary.Name = p.Text(redaction.Persistence, item.Summary.Name)
 		item.LatestPrompt = p.Text(redaction.Persistence, item.LatestPrompt)
 	}
-	if len(snap.Presentation) > 0 {
-		filtered, err := FilterPresentation(p, snap.Presentation)
+	if snap.Attachment != nil {
+		data, err := presentationData(snap.Attachment)
 		if err != nil {
 			return session.Snapshot{}, err
 		}
-		snap.Presentation = filtered
+		filtered, err := FilterPresentation(p, data)
+		if err != nil {
+			return session.Snapshot{}, err
+		}
+		attachment := *snap.Attachment
+		attachment.Data = filtered
+		snap.Attachment = &attachment
 	}
 	if snap.Work != nil {
 		filtered := redaction.Copy(p, redaction.Persistence, *snap.Work)

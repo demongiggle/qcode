@@ -38,7 +38,7 @@ func benchmarkSwitchAgent(b *testing.B, streaming bool) {
 					u.views[id].display.AddLine("\x1b[36m" + strings.Repeat("Example output with code, text and 日本語. ", 3) + reset)
 				}
 			}
-			u.SetDetachedAgentManager(m)
+			u.setTestAgentManager(m)
 			u.fixedInput = true
 			for _, id := range []string{"main", "agent-1"} {
 				if err := u.switchAgent(id); err != nil {

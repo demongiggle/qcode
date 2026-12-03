@@ -296,6 +296,7 @@ type agentDisplay struct {
 	id        string
 	history   *historyWriter
 	group     *outputGroup // Guarded by ui.screenMu; never persisted.
+	staged    bool
 	transient bool
 	details   bool
 	live      *outputGroup
@@ -331,7 +332,7 @@ func (d *agentDisplay) writeFilteredLocked(data []byte) (int, error) {
 
 func (d *agentDisplay) writeMarkedLocked(data []byte, mark *actionMark) (int, error) {
 	originalLength := len(data)
-	if d.ui.todoArchiving {
+	if d.staged || d.ui.todoArchiving {
 		// The finished-todo archival below reuses the notice path; it only
 		// appends history so the outer write owns the repaint.
 		_, _ = d.history.writeMarked(data, mark)
@@ -726,9 +727,6 @@ func thinkingLabelFor(value Runner) string {
 // is active, keeping all terminal reads on the UI goroutine.
 func (u *UI) AgentDirectoryApprover(id string) func(context.Context, string, string) (string, bool, error) {
 	local := func(ctx context.Context, requested, proposed string) (string, bool, error) {
-		if u.sessionHost != nil {
-			return u.sessionHost.AgentDirectoryApprover(id)(ctx, requested, proposed)
-		}
 		request := &approvalRequest{ctx: ctx, requested: requested, proposed: proposed, result: make(chan approvalResult, 1)}
 		u.screenMu.Lock()
 		active := u.activeAgent == id
@@ -1308,7 +1306,7 @@ type promptStartObserver interface {
 
 // installStartObserver routes started prompts to their transcript. Prompts
 // that steer or wait in the queue are not echoed until this fires.
-func (u *UI) installStartObserver(manager agentController) {
+func (u *UI) installStartObserver(manager AgentController) {
 	if source, ok := manager.(promptStartObserver); ok {
 		source.SetStartObserver(func(agentID, _, prompt string) { u.echoPrompt(agentID, prompt) })
 	}

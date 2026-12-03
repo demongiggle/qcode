@@ -78,7 +78,7 @@ func TestSnapshotStorageFiltersAllOwnedPayloads(t *testing.T) {
 
 	snap.Preview = cliRedactionSecret
 	snap.Agents = []session.SavedAgent{{Summary: session.Summary{ID: "main", Name: "Main", CurrentTask: cliRedactionSecret, Error: cliRedactionSecret}, State: data}}
-	snap.Presentation = json.RawMessage(`{"Active":"main","Drafts":{"main":"` + cliRedactionSecret + `"},"Views":[{"ID":"main","History":{"Lines":["` + cliRedactionSecret + `"],"Archive":["` + cliRedactionSecret + `"]},"Buffer":"` + cliRedactionSecret + `","Diffs":["` + cliRedactionSecret + `"]}]}`)
+	snap.Attachment = &session.Attachment{Kind: "tui", Version: 1, Data: json.RawMessage(`{"Active":"main","Drafts":{"main":"` + cliRedactionSecret + `"},"Views":[{"ID":"main","History":{"Lines":["` + cliRedactionSecret + `"],"Archive":["` + cliRedactionSecret + `"]},"Buffer":"` + cliRedactionSecret + `","Diffs":["` + cliRedactionSecret + `"]}]}`)}
 	snap.Work = &session.WorkHistory{NextRequestID: 5, Records: []session.WorkRecord{{AgentID: "main", RequestID: "request-1", Prompt: cliRedactionSecret, Response: cliRedactionSecret, Steers: []session.SteeringInput{{ID: "steer-1", Text: cliRedactionSecret}}}}, Events: []session.ConsultationEvent{{AgentID: "main", Error: cliRedactionSecret}}, SteeringEvents: []session.SteeringEvent{{Sequence: 3, AgentID: "main", Input: session.SteeringInput{ID: "steer-1", Text: cliRedactionSecret}}}}
 	store.SetSnapshotFilter(func(s session.Snapshot) (session.Snapshot, error) { return filterSessionSnapshot(p, s) })
 	if err := store.Save(snap); err != nil {
@@ -118,7 +118,7 @@ func TestSnapshotListingIsolatesMalformedOwnedPayloads(t *testing.T) {
 			broken, _ := store.New()
 			broken.Preview = cliRedactionSecret
 			if payload == "presentation" {
-				broken.Presentation = json.RawMessage(`{"Views":"wrong type"}`)
+				broken.Attachment = &session.Attachment{Kind: "tui", Version: 1, Data: json.RawMessage(`{"Views":"wrong type"}`)}
 			} else {
 				broken.Agents = []session.SavedAgent{{State: json.RawMessage(`{"Messages":"wrong type"}`)}}
 			}
@@ -152,7 +152,7 @@ func TestSnapshotListingIsolatesMalformedOwnedPayloads(t *testing.T) {
 					if strings.Contains(entry.Preview, cliRedactionSecret) {
 						t.Fatalf("listing leaked secret: %+v", entry)
 					}
-					if len(entry.Presentation) != 0 {
+					if entry.Attachment != nil {
 						t.Fatalf("listing materialized payload: %+v", entry)
 					}
 					for _, agent := range entry.Agents {
