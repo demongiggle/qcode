@@ -207,3 +207,32 @@ func TestCoordinationNoticesCollapseToOneRow(t *testing.T) {
 		t.Fatalf("failure notice missing from clean view: %q", text)
 	}
 }
+
+func TestFailedShellStaysCompact(t *testing.T) {
+	u, d, _ := groupedTestUI()
+	u.fixedInput = true
+	logger := trace.NewAnimated(d, false)
+	logger.SetWidth(u.width)
+	command := "echo 'interface.md mentions'\ngrep pattern docs/interface.md | sort -u"
+	shell := trace.Activity{
+		Action: "shell", Start: "Running shell command: " + strings.ReplaceAll(command, "\n", "?"),
+		CompactCompleted: transcript.ShellSummary(command),
+	}
+	failure := errors.New("command failed: exit status 2")
+	logger.StartActivity(shell).EndWithOutput(failure, "partial output")
+	logger.StartActivity(shell).EndWithUntrustedOutput(failure, "suspicious output")
+	logger.StartActivity(trace.Activity{Action: "shell", CompactCompleted: "Shell · pwd"}).End(nil)
+
+	lines := strings.Split(activityText(u), "\n")
+	if len(lines) != 4 || lines[0] != "✗ Shell failed: exit status 2 · echo, grep, sort" ||
+		lines[1] != lines[0] || !strings.Contains(lines[2], "possible prompt-injection") || lines[3] != "  ▸ Shell · pwd" {
+		t.Fatalf("compact transcript: %q", lines)
+	}
+	u.toggleActivityDetails()
+	details := activityText(u)
+	for _, want := range []string{"interface.md mentions", "docs/interface.md", "partial output", "suspicious output"} {
+		if !strings.Contains(details, want) {
+			t.Errorf("expanded transcript missing %q: %q", want, details)
+		}
+	}
+}

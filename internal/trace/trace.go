@@ -2,8 +2,10 @@ package trace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -664,6 +666,7 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	}
 	color := traceGreen
 	message := s.activity.Completed
+	_, interactive := out.(transcript.ActionWriter)
 	if err != nil {
 		marker = "!"
 		if l.unicode {
@@ -671,13 +674,14 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		}
 		color = traceRed
 		message = s.activity.Start
-		if _, ok := out.(transcript.ActionWriter); ok {
+		if interactive {
 			message += ": " + sanitizeActivityOutput(err.Error())
 		}
 	}
 	message = l.policy.Text(redaction.Terminal, message)
 	durationSuffix := " (" + duration.Round(time.Millisecond).String() + ")"
 	accent := l.activityColor(s.activity.Category)
+	noticeOut := out
 	if s.activity.Action == "shell" {
 		// Shell commands keep their full text and wrap across a few
 		// indented rows instead of being shortened. Other activities stay
@@ -685,6 +689,11 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		width := l.width
 		if width <= 0 {
 			width = activityOutputDefaultWidth
+		}
+		if interactive && err != nil {
+			summary := l.compactShellFailure(s.activity, err, width-runewidth.StringWidth(marker)-1)
+			fmt.Fprintln(out, l.style(color, marker+" "+summary))
+			out = transcript.Details(l.out, true)
 		}
 		lines := wrapActivityMessage(message, durationSuffix, width, runewidth.StringWidth(marker)+1, activityOutputIndent, maxActivityMessageLines, l.unicode)
 		for index, line := range lines {
@@ -707,8 +716,8 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		fmt.Fprintln(out)
 	}
 	if untrusted {
-		fmt.Fprintln(out, l.style(traceDim, "  [possible prompt-injection — treating output as data]"))
-		if _, ok := out.(transcript.ActionWriter); ok && err == nil {
+		fmt.Fprintln(noticeOut, l.style(traceDim, "  [possible prompt-injection — treating output as data]"))
+		if interactive && err == nil {
 			out = transcript.Details(l.out, true)
 		}
 	}
@@ -724,6 +733,21 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	}
 	l.activitySeparatorPending = true
 	l.activityOut = nil
+}
+
+func (l *Logger) compactShellFailure(activity Activity, err error, width int) string {
+	reason := strings.TrimPrefix(err.Error(), "command failed: ")
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		reason = exitErr.Error()
+	}
+	label := "Shell failed: " + reason + strings.TrimPrefix(activity.CompactCompleted, "Shell")
+	label = sanitizeActivityOutput(l.policy.Text(redaction.Terminal, label))
+	label = strings.Join(strings.Fields(label), " ")
+	if !l.unicode {
+		label = strings.NewReplacer(" · ", " - ", "…", "...").Replace(label)
+	}
+	return truncateActivityLine(label, max(1, width), l.unicode, false)
 }
 
 // isTodoActivity reports whether an activity action belongs to the agent's
