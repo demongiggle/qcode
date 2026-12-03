@@ -229,6 +229,9 @@ func thinkingFields(capability ThinkingCapability, level string) map[string]any 
 		if level == "off" {
 			return map[string]any{"think": false}
 		}
+		if level == "on" {
+			return map[string]any{"think": true}
+		}
 		return map[string]any{"think": level}
 	}
 	// Responses models pass the wire-native effort through directly, including

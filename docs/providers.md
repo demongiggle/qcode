@@ -77,18 +77,20 @@ qcode --model qwen2.5-coder:7b
 ### Thinking levels
 
 Thinking-capable Ollama models expose the same two-stage model picker as OpenCode Go:
-select a model, then choose `off`, `low`, `medium`, `high`, or `max`. qcode sends
-the selected value through Ollama's native `think` request field. GPT-OSS supports
-`low`, `medium`, and `high`; its thinking cannot be disabled through that field.
+select a model, then choose from the thinking options advertised by Ollama's `/api/show`
+metadata (for example `off`/`on` for boolean toggle models, or string levels such as
+`low`/`medium`/`high` when the model advertises them). When a model advertises the
+`thinking` capability without explicit `thinking.values`, qcode offers `off` and `on`
+and sends `think: false` or `think: true`.
 
 For automation, pass `--thinking` (or set `QCODE_THINKING` / `thinking` in
 `config.toml`):
 
 ```sh
-qcode --provider ollama --model qwen3:8b --thinking high prompt "reply with OK"
+qcode --provider ollama --model qwen3:8b --thinking on prompt "reply with OK"
 ```
 
-qcode discovers thinking capability from Ollama's model metadata and preserves
+qcode discovers thinking capability from Ollama's runtime metadata and preserves
 Ollama's default behavior when no explicit level is selected.
 
 ### Context window

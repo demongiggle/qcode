@@ -41,15 +41,47 @@ func TestOllamaStreamsTextAndToolCall(t *testing.T) {
 
 func TestOllamaSendsThinkingLevel(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		level string
-		want  any
+		name     string
+		showBody string
+		level    string
+		want     any
 	}{
-		{name: "high", level: "high", want: "high"},
-		{name: "off", level: "off", want: false},
+		{
+			name:     "advertised effort level",
+			showBody: `{"thinking":{"values":["low","medium","high"],"default":"medium"},"capabilities":["completion","thinking"]}`,
+			level:    "high",
+			want:     "high",
+		},
+		{
+			name:     "advertised boolean on",
+			showBody: `{"thinking":{"values":[false,true],"default":true},"capabilities":["completion","thinking"]}`,
+			level:    "on",
+			want:     true,
+		},
+		{
+			name:     "advertised boolean off",
+			showBody: `{"thinking":{"values":[false,true],"default":true},"capabilities":["completion","thinking"]}`,
+			level:    "off",
+			want:     false,
+		},
+		{
+			name:     "capability-only fallback on",
+			showBody: `{"capabilities":["completion","thinking"]}`,
+			level:    "on",
+			want:     true,
+		},
+		{
+			name:     "capability-only fallback off",
+			showBody: `{"capabilities":["completion","thinking"]}`,
+			level:    "off",
+			want:     false,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := doerFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/show" {
+					return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(test.showBody))}, nil
+				}
 				var payload map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 					t.Fatal(err)
@@ -64,7 +96,8 @@ func TestOllamaSendsThinkingLevel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := provider.Complete(context.Background(), Request{Model: "qwen3:8b", Thinking: test.level}, nil); err != nil {
+			provider.(ModelMetadataProvider).RefreshModelMetadata(context.Background(), "ornith-1.5:122b")
+			if _, err := provider.Complete(context.Background(), Request{Model: "ornith-1.5:122b", Thinking: test.level}, nil); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -175,7 +208,7 @@ func TestOllamaListsLocalModels(t *testing.T) {
 		t.Fatalf("models = %v", models)
 	}
 	capability := provider.(ThinkingProvider).ThinkingCapability("qwen3:8b")
-	if !capability.Adjustable || strings.Join(capability.Levels, ",") != "off,low,medium,high,max" {
+	if !capability.Adjustable || strings.Join(capability.Levels, ",") != "off,on" || capability.Default != "on" {
 		t.Fatalf("qwen3 thinking capability = %#v", capability)
 	}
 	if got := provider.(ThinkingProvider).ThinkingCapability("coder:latest"); got.Supported {
@@ -205,7 +238,82 @@ func TestOllamaDiscoversThinkingCapabilityFromShow(t *testing.T) {
 		t.Fatal(err)
 	}
 	capability := provider.(ThinkingProvider).ThinkingCapability("custom-reasoner")
-	if !capability.Supported || !capability.Adjustable {
+	if !capability.Supported || !capability.Adjustable || strings.Join(capability.Levels, ",") != "off,on" {
 		t.Fatalf("custom thinking capability = %#v", capability)
+	}
+}
+
+func TestOllamaRefreshModelMetadataReadsAdvertisedThinkingValues(t *testing.T) {
+	showCalls := 0
+	client := doerFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/tags":
+			body := `{"models":[
+				{"name":"ornith-1.5:122b","capabilities":["tools","thinking","completion"]},
+				{"name":"effort-model:120b","capabilities":["completion","tools","thinking"]},
+				{"name":"toggle-model:26b","capabilities":["completion","thinking"]}
+			]}`
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		case "/api/show":
+			showCalls++
+			var req struct {
+				Model string `json:"model"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			var body string
+			switch req.Model {
+			case "ornith-1.5:122b":
+				body = `{"capabilities":["tools","thinking","completion"]}`
+			case "effort-model:120b":
+				body = `{"thinking":{"values":["low","medium","high"],"default":"medium"},"capabilities":["completion","tools","thinking"]}`
+			case "toggle-model:26b":
+				body = `{"thinking":{"values":[false,true],"default":true},"capabilities":["completion","thinking"]}`
+			default:
+				t.Fatalf("unexpected model %q", req.Model)
+			}
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		default:
+			t.Fatalf("unexpected path %q", r.URL.Path)
+			return nil, nil
+		}
+	})
+	provider, err := newOllama(Config{BaseURL: "http://ollama.test", HTTP: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.(ModelLister).Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if showCalls != 0 {
+		t.Fatalf("Models() made %d /api/show calls when /api/tags had capabilities, want 0", showCalls)
+	}
+
+	meta := provider.(ModelMetadataProvider)
+	thinking := provider.(ThinkingProvider)
+
+	meta.RefreshModelMetadata(context.Background(), "effort-model:120b")
+	effortCap := thinking.ThinkingCapability("effort-model:120b")
+	if !effortCap.Adjustable || strings.Join(effortCap.Levels, ",") != "low,medium,high" || effortCap.Default != "medium" {
+		t.Fatalf("effort-model capability = %#v", effortCap)
+	}
+
+	meta.RefreshModelMetadata(context.Background(), "toggle-model:26b")
+	toggleCap := thinking.ThinkingCapability("toggle-model:26b")
+	if !toggleCap.Adjustable || strings.Join(toggleCap.Levels, ",") != "off,on" || toggleCap.Default != "on" {
+		t.Fatalf("toggle-model capability = %#v", toggleCap)
+	}
+
+	meta.RefreshModelMetadata(context.Background(), "ornith-1.5:122b")
+	ornithCap := thinking.ThinkingCapability("ornith-1.5:122b")
+	if !ornithCap.Adjustable || strings.Join(ornithCap.Levels, ",") != "off,on" || ornithCap.Default != "on" {
+		t.Fatalf("ornith capability = %#v", ornithCap)
+	}
+
+	// Second refresh is cached and does not re-query /api/show.
+	meta.RefreshModelMetadata(context.Background(), "ornith-1.5:122b")
+	if showCalls != 3 {
+		t.Fatalf("showCalls = %d, want 3", showCalls)
 	}
 }
