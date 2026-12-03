@@ -248,6 +248,9 @@ func (h *Host) SteeringEvents(after uint64) []session.SteeringEvent {
 }
 
 func (h *Host) CancelTask(id, observedID string) error { return h.manager.CancelTask(id, observedID) }
+func (h *Host) SetStartObserver(observer func(agentID, requestID, prompt string)) {
+	h.manager.SetStartObserver(observer)
+}
 
 // SetProviderFactory enables explicit backend selection for new agents.
 func (h *Host) SetProviderFactory(factory agent.ProviderSessionFactory) {

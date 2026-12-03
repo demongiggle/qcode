@@ -97,6 +97,9 @@ type promptRequest struct {
 type AgentManager struct {
 	onSteer func(string, string)
 	onClose func(string)
+	// onStart runs inside a request's goroutine before the runner produces
+	// anything, so presentation can record the prompt ahead of its output.
+	onStart func(agentID, requestID, prompt string)
 
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -641,10 +644,14 @@ func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *pro
 	}
 	s.summary.Error = ""
 	runner := s.runner
+	start := m.onStart
 	m.wg.Add(1)
 	m.emitLocked(s.summary, 0)
 	go func() {
 		defer m.wg.Done()
+		if start != nil {
+			start(id, req.id, req.prompt)
+		}
 		var outcome string
 		var err error
 		var outputTokens *int

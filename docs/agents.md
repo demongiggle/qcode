@@ -94,7 +94,7 @@ uses magenta; `NO_COLOR` keeps the terminal region plain.
 
 ## Prompt queues
 
-Each agent has an independent FIFO prompt queue. While an agent is running, terminal Enter steers its current task and Tab queues a separate task; slash-command Tab completion still takes priority. In the browser, Enter or **Steer** updates the busy task and **Queue** adds a separate task. The tab and task indicator show the queued task count, and the pending area above the composer shows the queued prompts in order.
+Each agent has an independent FIFO prompt queue. While an agent is running, terminal Enter steers its current task and Tab queues a separate task; slash-command Tab completion still takes priority. In the browser, Enter or **Steer** updates the busy task and **Queue** adds a separate task. The tab and task indicator show the queued task count, and the pending area above the composer shows the queued prompts in order. Pending text stays out of the transcript until the agent starts the task or the model receives the steer.
 
 A reserved multi-row area above the input groups pending input under **Steer** and **Queued** headings with tree connectors. The newest pending steer replaces the previous one; queued tasks retain their FIFO order. Alt+Q expands the panel: Up/Down selects an item, Page Up/Page Down scrolls, Delete removes pending input, and Esc or Alt+Q returns to the composer. The browser has an expansion control and **Remove** buttons. Input remains editable while work runs, so prompts can be added without waiting or blocking tab navigation. See [steering and pending work](interface.md#steering-and-pending-work) for delivery and cancellation behavior.
 

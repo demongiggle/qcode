@@ -92,4 +92,4 @@ approvals and web access, sessions, privacy, browser control,
 settings, and troubleshooting. Do not add package layouts, control-plane,
 event-bus, provider wire formats, or other internals here.
 
-While an agent is busy, Enter steers its current task; Tab queues a separate task. In the browser, use Steer/Queue; Tab navigates normally. Steering waits for the current response or executing tool, withdraws unanswered interactions, and replaces earlier pending steering. Alt+Q opens pending work; Up/Down selects, Delete removes, and Esc closes. Ctrl+C cancels active work.
+While an agent is busy, Enter steers its current task; Tab queues a separate task. In the browser, use Steer/Queue; Tab navigates normally. Steering waits for the current response or executing tool, withdraws unanswered interactions, and replaces earlier pending steering. Alt+Q opens pending work; Up/Down selects, Delete removes, and Esc closes. Pending text is added to the transcript only when the agent starts working on it. Ctrl+C cancels active work.

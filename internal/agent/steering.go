@@ -223,6 +223,15 @@ func (m *AgentManager) SetSteeringObserver(observer func(string, string)) {
 	m.onSteer = observer
 }
 
+// SetStartObserver registers a hook invoked when a request actually begins,
+// whether it started immediately or after waiting in the queue. It runs without
+// the manager lock held and before any model or tool output exists.
+func (m *AgentManager) SetStartObserver(observer func(agentID, requestID, prompt string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onStart = observer
+}
+
 func (c *taskInput) setToolCall(id string) {
 	if c == nil {
 		return

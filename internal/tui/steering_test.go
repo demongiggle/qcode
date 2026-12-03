@@ -13,10 +13,11 @@ import (
 
 type steeringUIController struct {
 	agentController
-	summary     session.Summary
-	submissions []session.PromptSubmission
-	submitErr   error
-	events      []session.SteeringEvent
+	summary       session.Summary
+	submissions   []session.PromptSubmission
+	submitErr     error
+	events        []session.SteeringEvent
+	startObserver func(func(string, string, string))
 }
 
 func (m *steeringUIController) Summary(string) (session.Summary, error) {
@@ -30,6 +31,11 @@ func (m *steeringUIController) SubmitPrompt(input session.PromptSubmission) (ses
 
 func (*steeringUIController) PendingInputs(string) []session.QueuedPrompt { return nil }
 func (*steeringUIController) CancelInput(string, string) error            { return nil }
+func (m *steeringUIController) SetStartObserver(next func(string, string, string)) {
+	if m.startObserver != nil {
+		m.startObserver(next)
+	}
+}
 
 func (m *steeringUIController) SteeringEvents(after uint64) []session.SteeringEvent {
 	var events []session.SteeringEvent
@@ -41,9 +47,12 @@ func (m *steeringUIController) SteeringEvents(after uint64) []session.SteeringEv
 	return events
 }
 
-func TestSteeringLifecycleLogsOnlyInVerboseMode(t *testing.T) {
+// Pending and replanning steers stay in the pending panel. The transcript
+// records the prompt only once it is delivered to the model; verbose mode adds
+// the lifecycle notices around it.
+func TestSteeringTranscriptEchoesOnlyDeliveredPrompts(t *testing.T) {
 	manager := &steeringUIController{}
-	for i, state := range []session.InputState{session.InputPending, session.InputReplanning, session.InputDelivered} {
+	for i, state := range []session.InputState{session.InputPending, session.InputReplanning} {
 		manager.events = append(manager.events, session.SteeringEvent{
 			Sequence: uint64(i + 1), AgentID: "main",
 			Input: session.SteeringInput{ID: "request-2", Source: "terminal", Actor: "local-tui", State: state, Text: "skip generated files"},
@@ -55,20 +64,33 @@ func TestSteeringLifecycleLogsOnlyInVerboseMode(t *testing.T) {
 			u := &UI{manager: manager, verbose: verbose, views: map[string]*agentView{}}
 			u.views["main"] = &agentView{display: &agentDisplay{ui: u, id: "main", history: history}}
 			u.replaySteeringEvents()
+			if got := strings.Join(history.Lines(), "\n"); strings.Contains(got, ">") || (!verbose && got != "") {
+				t.Fatalf("undelivered steer changed history: %q", got)
+			}
+			manager.events = append(manager.events, session.SteeringEvent{
+				Sequence: 3, AgentID: "main",
+				Input: session.SteeringInput{ID: "request-2", Source: "terminal", Actor: "local-tui", State: session.InputDelivered, Text: "skip generated files"},
+			})
+			u.replaySteeringEvents()
 			got := strings.Join(history.Lines(), "\n")
-			if !verbose && got != "" {
-				t.Fatalf("quiet steering history = %q", got)
+			if !strings.Contains(got, "> skip generated files") {
+				t.Fatalf("delivered steer missing from history: %q", got)
 			}
 			if verbose {
 				for _, want := range []string{
 					"Steer request-2 (terminal/local-tui): pending",
 					"Steer request-2 (terminal/local-tui): replanning",
-					"Steer request-2 (terminal/local-tui): delivered — skip generated files",
+					"Steer request-2 (terminal/local-tui): delivered",
 				} {
 					if !strings.Contains(got, want) {
 						t.Fatalf("verbose history missing %q: %q", want, got)
 					}
 				}
+				if strings.Index(got, "replanning") > strings.Index(got, "> skip") || strings.Index(got, "> skip") > strings.Index(got, "delivered") {
+					t.Fatalf("prompt echo is not between replanning and delivery: %q", got)
+				}
+			} else if strings.Contains(got, "Steer request-2") {
+				t.Fatalf("quiet mode logged lifecycle notices: %q", got)
 			}
 			if u.steeringCursor != 3 {
 				t.Fatalf("cursor = %d, want 3", u.steeringCursor)
@@ -78,7 +100,39 @@ func TestSteeringLifecycleLogsOnlyInVerboseMode(t *testing.T) {
 			if next := strings.Join(history.Lines(), "\n"); next != got {
 				t.Fatalf("enabling verbose replayed consumed events: %q", next)
 			}
+			manager.events = manager.events[:2]
 		})
+	}
+}
+
+// Prompts reach a transcript when their agent starts them, through the
+// manager's start observer or a delivered steer, never as slash commands.
+func TestPromptEchoTargetsAgentViewAndSkipsCommands(t *testing.T) {
+	manager := &steeringUIController{}
+	history := newHistoryWriter(io.Discard)
+	u := &UI{manager: manager, views: map[string]*agentView{}}
+	u.views["main"] = &agentView{display: &agentDisplay{ui: u, id: "main", history: history}}
+	other := newHistoryWriter(io.Discard)
+	u.views["agent-1"] = &agentView{display: &agentDisplay{ui: u, id: "agent-1", history: other}}
+	var observer func(string, string, string)
+	manager.startObserver = func(next func(string, string, string)) { observer = next }
+	u.installStartObserver(manager)
+	if observer == nil {
+		t.Fatal("start observer was not registered")
+	}
+	observer("agent-1", "request-1", "review the parser")
+	observer("main", "request-2", "/compact")
+	observer("main", "request-3", "")
+	observer("agent-2", "request-4", "closed tab")
+	if got := strings.Join(other.Lines(), "\n"); got != "> review the parser" {
+		t.Fatalf("agent-1 history = %q", got)
+	}
+	if got := strings.Join(history.Lines(), "\n"); got != "" {
+		t.Fatalf("commands, empty prompts, and unknown agents changed main history: %q", got)
+	}
+	observer("main", "request-5", "ordinary task")
+	if got := strings.Join(history.Lines(), "\n"); got != "> ordinary task" {
+		t.Fatalf("main history = %q", got)
 	}
 }
 

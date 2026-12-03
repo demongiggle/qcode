@@ -599,6 +599,7 @@ func (u *UI) SetAgentManager(manager agentController) {
 		return
 	}
 	u.agentEventsDone = make(chan struct{})
+	u.installStartObserver(manager)
 	go u.watchAgentEvents(manager.Events())
 }
 
@@ -922,10 +923,11 @@ func (u *UI) Run(ctx context.Context) error {
 			}
 			continue
 		}
-		if u.fixedInput {
-			u.display.AddLine(reset + "> " + fullLine)
-		} else {
-			u.display.AddLine("> " + fullLine)
+		// Slash commands and the synchronous runner echo here. Manager
+		// prompts are echoed when the agent starts engaging with them, so
+		// steered and queued text stays out of the transcript while pending.
+		if u.manager == nil || strings.HasPrefix(line, "/") {
+			u.echoLine(u.activeAgent, fullLine)
 		}
 		u.resetPage()
 		switch u.dispatchCommand(ctx, line) {

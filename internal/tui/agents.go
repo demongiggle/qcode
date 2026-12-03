@@ -1300,6 +1300,48 @@ func (u *UI) runActiveTask(ctx context.Context, line string) error {
 
 var _ io.Writer = (*agentDisplay)(nil)
 
+// promptStartObserver reports a request the moment its agent begins working
+// on it, whether it started immediately or after waiting in the queue.
+type promptStartObserver interface {
+	SetStartObserver(func(agentID, requestID, prompt string))
+}
+
+// installStartObserver routes started prompts to their transcript. Prompts
+// that steer or wait in the queue are not echoed until this fires.
+func (u *UI) installStartObserver(manager agentController) {
+	if source, ok := manager.(promptStartObserver); ok {
+		source.SetStartObserver(func(agentID, _, prompt string) { u.echoPrompt(agentID, prompt) })
+	}
+}
+
+// echoLine records literal user text in an agent's transcript.
+func (u *UI) echoLine(agentID, text string) {
+	u.screenMu.Lock()
+	display := u.display
+	if view := u.views[agentID]; view != nil {
+		display = view.display
+	}
+	fixed := u.fixedInput
+	u.screenMu.Unlock()
+	if display == nil {
+		return
+	}
+	if fixed {
+		display.AddLine(reset + "> " + text)
+	} else {
+		display.AddLine("> " + text)
+	}
+}
+
+// echoPrompt records a prompt when the agent engages with it. Slash commands
+// are echoed by the composer when submitted, so they are not repeated here.
+func (u *UI) echoPrompt(agentID, prompt string) {
+	if prompt == "" || strings.HasPrefix(prompt, "/") {
+		return
+	}
+	u.echoLine(agentID, prompt)
+}
+
 func (u *UI) replaySteeringEvents() {
 	source, ok := u.manager.(interface {
 		SteeringEvents(uint64) []session.SteeringEvent
@@ -1313,12 +1355,14 @@ func (u *UI) replaySteeringEvents() {
 	events := source.SteeringEvents(cursor)
 	for _, event := range events {
 		item := event.Input
+		// Pending steering stays in the pending panel only; the transcript
+		// shows it once the model has received it.
+		if item.State == session.InputDelivered {
+			u.echoPrompt(event.AgentID, item.Text)
+		}
 		message := fmt.Sprintf("Steer %s (%s/%s): %s", item.ID, item.Source, item.Actor, item.State)
 		if item.ReplacedBy != "" {
 			message += " by " + item.ReplacedBy
-		}
-		if item.State == session.InputDelivered {
-			message += " — " + item.Text
 		}
 		u.screenMu.Lock()
 		if view := u.views[event.AgentID]; u.verbose && view != nil {
