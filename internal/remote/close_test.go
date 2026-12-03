@@ -15,22 +15,33 @@ func TestBrowserCloseReconcilesStaleViewsAndCaches(t *testing.T) {
 	}
 	var functions []string
 	for _, line := range strings.Split(indexHTML, "\n") {
-		for _, name := range []string{"render", "agents", "closeCommand", "drawWaiting"} {
+		for _, name := range []string{"render", "agents", "closeCommand"} {
 			if strings.HasPrefix(line, "function "+name+"(") {
 				functions = append(functions, line)
 			}
 		}
 	}
-	if len(functions) != 4 {
+	for _, block := range [][2]string{{"function drawWaiting(", "setInterval("}, {"function renderTranscript(", "function render(){"}} {
+		start := strings.Index(indexHTML, block[0])
+		if start < 0 {
+			t.Fatal("missing browser function", block[0])
+		}
+		end := strings.Index(indexHTML[start:], block[1])
+		if end < 0 {
+			t.Fatal("missing end of browser function", block[0])
+		}
+		functions = append(functions, indexHTML[start:start+end])
+	}
+	if len(functions) != 5 {
 		t.Fatal("browser render functions missing")
 	}
 	harness := `
 const assert=require('assert').strict;
-function element(){return {dataset:{},children:[],value:'',textContent:'',innerHTML:'',hidden:false,className:'',classList:{contains(){return false}},replaceChildren(...nodes){this.children=nodes;this.firstChild=nodes[0]},focus(){},scrollHeight:0,scrollTop:0,clientHeight:0}}
-const tabs=element(),out=element(),status=element(),interaction=element(),command=element(),input=element(),send=element(),scroll=element(),queueSubmit=element(),waiting=element(),waitingText=element(),waitingCancel=element();
+function element(){return {dataset:{},children:[],value:'',textContent:'',innerHTML:'',hidden:false,className:'',classList:{contains(){return false}},replaceChildren(...nodes){this.children=nodes;this.firstChild=nodes[0]},setAttribute(name,value){this[name]=value},append(node){this.children.push(node)},querySelectorAll(){return [this]},focus(){},scrollHeight:0,scrollTop:0,clientHeight:0}}
+const tabs=element(),out=element(),status=element(),interaction=element(),command=element(),input=element(),send=element(),scroll=element(),queueSubmit=element(),waiting=element(),waitingText=element(),waitingCancel=element(),detailsToggle=element(),liveAction=element(),liveLabel=element(),liveFrame=element();
 const document={createElement:element,getElementById(){return queueSubmit}};
 let snapshot,active='agent-1',historyAtBeginning=false,promptNotice='',waitingSummary,waitingRunning=false,waitingQueued=0,waitingFrame=0;
-const drafts={'main':'main draft','agent-1':'worker draft'},cleared={'agent-1':5},queueExpanded={'agent-1':true},queueScroll={'agent-1':10},spinnerFrames=['x'];
+const drafts={'main':'main draft','agent-1':'worker draft'},cleared={'agent-1':5},queueExpanded={'agent-1':true},queueScroll={'agent-1':10},activityDetails={'agent-1':true},spinnerFrames=['x'];
 const ansiHTML=x=>x,escapeHTML=x=>x,waitingDetails=()=>'',renderLatestPrompt=()=>{},renderQueue=()=>{};
 let shownInteraction;
 function renderInteractions(items){shownInteraction=items[0]}
@@ -43,7 +54,22 @@ command.dataset.agent='agent-1';command.children=['pending dialog'];input.value=
 snapshot.runtime.agents=[{id:'main'}];snapshot.runtime.interactions=[];
 render();
 assert.equal(active,'main');assert.equal(input.value,'main draft');assert.equal(tabs.children.length,1);assert.equal(out.innerHTML,'main transcript');assert.equal(command.children.length,0);assert.equal(shownInteraction,undefined);
-for(const cache of [drafts,cleared,queueExpanded,queueScroll])assert.equal('agent-1' in cache,false);
+for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])assert.equal('agent-1' in cache,false);
+main.lines=['first edit details','second edit details','answer'];
+main.compact_rows=[{index:1,label:'Edited b.go'},{index:2}];
+main.live_action='Reading next.go';main.status='running';
+render();
+assert.match(out.innerHTML,/▸ Edited<\/span> b.go<\/span><\/span>\nanswer$/);assert.match(liveLabel.innerHTML,/▸ Reading<\/span> next.go$/);assert.equal(detailsToggle.hidden,false);
+assert.equal(detailsToggle.textContent,'ctrl+o details');
+activityDetails.main=true;render();
+assert.equal(out.innerHTML,main.lines.join('\n'));assert.equal(detailsToggle.textContent,'ctrl+o collapse');assert.equal(input.value,'main draft');
+activityDetails.main=false;main.live_action='';render();
+assert.equal(detailsToggle.hidden,true); // The last line is an answer.
+main.compact_rows=[{index:1,label:'Shell · git diff',tone:'shell'}];render();
+assert.equal(detailsToggle.hidden,false);assert.equal(out.children[out.children.length-1],detailsToggle);
+main.compact_rows.push({index:2});
+main.status='completed';main.live_action='';render();assert.equal(detailsToggle.hidden,true);
+cleared.main=2;activityDetails.main=false;render();assert.equal(out.innerHTML,'answer');
 // Keep the saved selection on an initial connection when that agent is live.
 active='';snapshot.runtime.agents=[{id:'main'},{id:'agent-2'}];snapshot.presentation.active='agent-2';snapshot.presentation.views=[main,{id:'agent-2',lines:[]}];render();assert.equal(active,'agent-2');
 `

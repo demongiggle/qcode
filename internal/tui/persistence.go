@@ -3,12 +3,14 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
 
 	"qcode/internal/redaction"
 	"qcode/internal/session"
+	"qcode/internal/transcript"
 )
 
 type savedCell struct {
@@ -16,13 +18,15 @@ type savedCell struct {
 	Style string
 }
 type savedHistory struct {
-	Lines   []string
-	Archive []string
-	Current []savedCell
-	Cursor  int
-	Pending []byte
-	Style   string
-	BaseID  uint64
+	Lines       []string
+	Archive     []string
+	Current     []savedCell
+	Cursor      int
+	Pending     []byte
+	Style       string
+	BaseID      uint64
+	Marks       map[uint64]actionMark `json:",omitempty"`
+	CurrentMark *actionMark           `json:",omitempty"`
 }
 type savedView struct {
 	ID, Provider, Model string
@@ -110,7 +114,7 @@ func (u *UI) snapshotPresentation() savedPresentation {
 		sv := savedView{ID: v.id, Provider: v.provider, Model: v.model, Unseen: v.unseen,
 			Browsing: v.viewport.browsing, AnchorLine: v.viewport.anchor.line, AnchorColumn: v.viewport.anchor.column,
 			Diffs: append([]string(nil), v.response.diffList...), Buffer: "", InFence: v.response.inFence, Thinking: v.response.thinking,
-			History: savedHistory{Lines: append([]string(nil), h.lines...), Archive: append([]string(nil), h.archive...), Cursor: h.cursor, Pending: append([]byte(nil), h.pending...), Style: h.style, BaseID: h.baseID}}
+			History: savedHistory{Lines: append([]string(nil), h.lines...), Archive: append([]string(nil), h.archive...), Cursor: h.cursor, Pending: append([]byte(nil), h.pending...), Style: h.style, BaseID: h.baseID, Marks: maps.Clone(h.marks), CurrentMark: h.currentMark}}
 		for _, c := range h.current {
 			sv.History.Current = append(sv.History.Current, savedCell{c.char, c.style})
 		}
@@ -159,6 +163,35 @@ func (u *UI) RestorePresentation(data json.RawMessage) error {
 		h.pending = sv.History.Pending
 		h.style = sv.History.Style
 		h.baseID = sv.History.BaseID
+		h.marks, h.currentMark = sv.History.Marks, sv.History.CurrentMark
+		// Sessions saved before compact shell labels retain the full command.
+		summaries := make(map[string]string)
+		upgrade := func(m actionMark) actionMark {
+			if m.Operation == "thinking" && m.Label == "Thinking" {
+				m.Label = "Thought"
+			}
+			if m.Operation != "shell" {
+				return m
+			}
+			if m.Label == "Ran shell command" {
+				m.Label = "Shell"
+				return m
+			}
+			if command, ok := strings.CutPrefix(m.Label, "Ran shell command: "); ok {
+				if _, found := summaries[command]; !found {
+					summaries[command] = transcript.ShellSummary(command)
+				}
+				m.Label = summaries[command]
+			}
+			return m
+		}
+		for id, mark := range h.marks {
+			h.marks[id] = upgrade(mark)
+		}
+		if h.currentMark != nil {
+			mark := upgrade(*h.currentMark)
+			h.currentMark = &mark
+		}
 		for _, c := range sv.History.Current {
 			h.current = append(h.current, historyCell{c.Char, c.Style})
 		}

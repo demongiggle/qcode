@@ -1,0 +1,298 @@
+package tui
+
+import (
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"qcode/internal/redaction"
+)
+
+// Marks are attached to retained logical lines before wrapping. An empty
+// mark hides a detail line. Unmarked lines remain ordinary transcript text.
+type actionMark struct {
+	Operation string `json:"operation,omitempty"`
+	Label     string `json:"label,omitempty"`
+}
+
+func (d *agentDisplay) NewDetailGroup(inline bool) io.Writer {
+	return &outputGroup{display: d, mark: &actionMark{}, inline: inline}
+}
+
+func (g *outputGroup) StartAction(operation, label, summary string) {
+	d := g.display
+	d.ui.screenMu.Lock()
+	defer d.ui.screenMu.Unlock()
+	g.operation = operation
+	if operation == "thinking" {
+		g.started = time.Now()
+		d.history.mu.Lock()
+		g.firstLine = d.history.baseID + uint64(len(d.history.lines))
+		d.history.mu.Unlock()
+	}
+	g.label = d.actionLabel(label)
+	g.mark = &actionMark{Operation: operation, Label: d.actionLabel(summary)}
+	d.live = g
+	d.activityChangedLocked()
+}
+
+func (g *outputGroup) EndAction(completed string) {
+	d := g.display
+	d.ui.screenMu.Lock()
+	defer d.ui.screenMu.Unlock()
+	g.clearPreviewLocked()
+	if g.operation == "thinking" && !g.started.IsZero() {
+		duration := time.Since(g.started)
+		elapsed := "<1s"
+		if duration >= time.Second {
+			elapsed = duration.Round(time.Second).String()
+		}
+		completed = "Thought for " + elapsed
+		// Thinking text is committed as it streams, before its duration is known.
+		h := d.history
+		h.mu.Lock()
+		for id := max(g.firstLine, h.baseID); id < h.baseID+uint64(len(h.lines)); id++ {
+			if m := h.marks[id]; m.Operation == "thinking" && m.Label != "" {
+				m.Label = completed
+				h.marks[id] = m
+			}
+		}
+		if h.currentMark == g.mark {
+			h.currentMark = &actionMark{Operation: g.operation, Label: completed}
+		}
+		h.mu.Unlock()
+	}
+	if d.live == g {
+		d.live = nil
+	}
+	g.mark = nil
+	if completed != "" {
+		g.mark = &actionMark{Operation: g.operation, Label: d.actionLabel(completed)}
+	}
+	d.activityChangedLocked()
+}
+
+// SetPreview publishes a partial, already filtered Markdown line or a verbose
+// tool header. It is replaced by the normal formatted write at the boundary.
+func (g *outputGroup) SetPreview(text string, partial bool) {
+	d := g.display
+	d.ui.screenMu.Lock()
+	defer d.ui.screenMu.Unlock()
+	if text == g.preview {
+		return
+	}
+	g.clearPreviewLocked()
+	if text != "" {
+		g.partial = partial
+		g.preview = sanitizeDiffLine(d.ui.redaction.Text(redaction.Terminal, text), "<ESC>")
+		d.preview = g
+	}
+	d.activityChangedLocked()
+}
+
+func (g *outputGroup) clearPreviewLocked() {
+	if g.display.preview == g {
+		g.display.preview = nil
+	}
+	g.preview = ""
+}
+
+func (d *agentDisplay) actionLabel(text string) string {
+	return strings.Join(strings.Fields(sanitizeDiffLine(d.ui.redaction.Text(redaction.Terminal, text), "<ESC>")), " ")
+}
+
+func (d *agentDisplay) activityChangedLocked() {
+	d.ui.signalPresentation()
+	if d.ui.fixedInput && d.ui.activeAgent == d.id {
+		d.ui.paintFixedLocked(0)
+	}
+}
+
+func (u *UI) toggleActivityDetails() {
+	u.screenMu.Lock()
+	defer u.screenMu.Unlock()
+	if d, ok := u.display.(*agentDisplay); ok {
+		d.details = !d.details
+		u.repaintActiveLocked(0)
+	}
+}
+
+func (u *UI) displaySnapshotLocked(processing bool) historySnapshot {
+	if d, ok := u.display.(*agentDisplay); ok && u.fixedInput {
+		d.history.mu.Lock()
+		defer d.history.mu.Unlock()
+		return d.projectLocked(d.rawViewLocked(true), d.details, u.width, processing)
+	}
+	return u.display.Snapshot()
+}
+
+// The final logical line can still be in the Markdown renderer. Overlay its
+// safe preview for display without committing a second copy to history.
+func (d *agentDisplay) rawViewLocked(allowPartial bool) historySnapshot {
+	raw := d.history.snapshotLocked()
+	if p := d.preview; p != nil && (allowPartial || !p.partial) {
+		last := &raw.lines[len(raw.lines)-1]
+		if last.text == "" {
+			last.text = p.preview
+		} else {
+			raw.lines = append(raw.lines, historyLine{last.id + 1, p.preview})
+		}
+		raw.preview = true
+	}
+	return raw
+}
+
+// The projection reuses detailed line IDs so a paused viewport can find its
+// position in either view. Spinner frames never enter the archived transcript.
+func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width int, processing bool) historySnapshot {
+	if d.live == nil && d.preview == nil && (details || len(d.history.marks) == 0 && d.history.currentMark == nil) {
+		return raw
+	}
+	result := historySnapshot{style: raw.style, cursor: raw.cursor, lines: make([]historyLine, 0, len(raw.lines)+1)}
+	lastAction := ""
+	actionIndex := -1
+	var commands []string
+	color := width > 0 && d.ui.out != nil && ColorEnabled(d.ui.out)
+	finishAction := func(hint string) {
+		if actionIndex >= 0 && width > 0 {
+			line := &result.lines[actionIndex]
+			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.unicode, color)
+		}
+		actionIndex = -1
+	}
+	addAction := func(id uint64, operation, label string, live bool) {
+		if operation == "shell" && !live {
+			if actionIndex < 0 || lastAction != "shell" {
+				commands = nil
+			}
+			if list, ok := strings.CutPrefix(label, "Shell · "); ok {
+				for _, name := range strings.Split(list, ", ") {
+					if !slices.Contains(commands, name) && len(commands) < 5 {
+						commands = append(commands, name)
+					}
+				}
+			}
+			if len(commands) == 5 {
+				commands[4] = "…"
+			}
+			if len(commands) > 0 {
+				label = "Shell · " + strings.Join(commands, ", ")
+			}
+		}
+		line := historyLine{id, label}
+		if actionIndex >= 0 && lastAction == operation {
+			result.lines = result.lines[:actionIndex+1]
+			result.lines[actionIndex] = line
+		} else {
+			if actionIndex >= 0 {
+				result.lines = result.lines[:actionIndex+1]
+			}
+			finishAction("")
+			actionIndex = len(result.lines)
+			result.lines = append(result.lines, line)
+		}
+		lastAction = operation
+	}
+	for i, line := range raw.lines {
+		mark, marked := d.history.marks[line.id]
+		if line.id == d.history.baseID+uint64(len(d.history.lines)) && d.history.currentMark != nil {
+			mark, marked = *d.history.currentMark, true
+		}
+		if raw.preview && i == len(raw.lines)-1 {
+			marked = d.preview.mark != nil
+			if marked {
+				mark = *d.preview.mark
+			}
+		}
+		if !details && marked {
+			if mark.Label != "" {
+				addAction(line.id, mark.Operation, mark.Label, false)
+			}
+			continue
+		}
+		if line.text != "" && actionIndex >= 0 {
+			// Keep one blank line between activity and the next answer.
+			if len(result.lines) > actionIndex+2 {
+				result.lines = result.lines[:actionIndex+2]
+			}
+			finishAction("")
+		}
+		result.lines = append(result.lines, line)
+	}
+	nextID := raw.lines[len(raw.lines)-1].id + 1
+	if live := d.live; live != nil && live.label != "" {
+		if len(result.lines) > 0 && result.lines[len(result.lines)-1].text == "" {
+			result.lines = result.lines[:len(result.lines)-1]
+		}
+		addAction(nextID, live.operation, live.label, true)
+		result.live = true
+	}
+	hint := ""
+	if processing && !result.live && !details {
+		hint = "ctrl+o details"
+	}
+	finishAction(hint)
+	return result
+}
+
+func activityTone(operation string) string {
+	switch operation {
+	case "thinking":
+		return "thinking"
+	case "shell":
+		return "shell"
+	case "edit", "write":
+		return "edit"
+	default:
+		return "tool"
+	}
+}
+
+// Keep the marker distinct from the assistant's filled Markdown bullet.
+// The hint yields to the action and spinner on narrow terminals.
+func formatActivityRow(operation, label, spinner, hint string, width int, unicode, color bool) string {
+	prefix := interfaceGlyph(unicode, "  ▸ ", "  > ")
+	if !unicode {
+		label = strings.NewReplacer(" · ", " - ", "…", "...").Replace(label)
+	}
+	if spinner != "" {
+		spinner = " (" + spinner + ")"
+	}
+	if width <= visibleWidth(prefix)+visibleWidth(spinner) {
+		if spinner != "" {
+			return truncateDiffLine(strings.TrimSpace(spinner), width, unicode)
+		}
+		return truncateDiffLine(strings.TrimSpace(prefix)+" "+label, width, unicode)
+	}
+	if hint != "" && width >= visibleWidth(prefix)+visibleWidth(spinner)+len(hint)+16 {
+		hint = "  " + hint
+	} else {
+		hint = ""
+	}
+	label = truncateDiffLine(label, width-visibleWidth(prefix)-visibleWidth(spinner)-len(hint), unicode)
+	if !color {
+		return prefix + label + spinner + hint
+	}
+	accent := cyan
+	switch activityTone(operation) {
+	case "thinking":
+		accent = magenta
+	case "shell":
+		accent = blue
+	case "edit":
+		accent = green
+	}
+	verb, target, _ := strings.Cut(label, " ")
+	body := accent + prefix + verb + reset
+	if target != "" {
+		body += " " + target
+	}
+	if spinner != "" {
+		body += accent + spinner + reset
+	}
+	if hint != "" {
+		body += gray + hint + reset
+	}
+	return body
+}

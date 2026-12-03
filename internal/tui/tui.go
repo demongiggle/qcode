@@ -261,6 +261,7 @@ type UI struct {
 	inputCursorRow       int
 	inputCursorColumn    int
 	inputTaskRow         int
+	inputActivityRow     int
 	terminal             *lineedit.Terminal
 	display              historyDisplay
 	responseWriter       *MarkdownWriter
@@ -452,7 +453,14 @@ func newUI(in, out *os.File, input *interruptReader, runner Runner, provider, mo
 	}
 	u.deferredInteractions = make(map[string]bool)
 	u.terminal.SubmitOnEscape = func() bool { return true }
-	u.terminal.KeyHandler = func(key rune) bool { u.observeComposerTask(); return u.handlePendingPanelKey(key) }
+	u.terminal.KeyHandler = func(key rune) bool {
+		if key == '\x0f' { // Ctrl+O
+			u.toggleActivityDetails()
+			return true
+		}
+		u.observeComposerTask()
+		return u.handlePendingPanelKey(key)
+	}
 	input.setQueueHandler(u.toggleQueuePanel)
 	input.setTodoHandler(u.toggleTodoPanel)
 	input.setTabHandler(u.requestTabSwitch)
@@ -2656,7 +2664,7 @@ func (u *UI) showScroll(direction int) bool {
 	if !v.browsing {
 		return false
 	}
-	rows := u.renderHistoryRowsLocked(u.display.Snapshot())
+	rows := u.renderHistoryRowsLocked(u.displaySnapshotLocked(false))
 	if len(rows) == 0 {
 		return false
 	}
@@ -2684,7 +2692,7 @@ func (u *UI) showHistoryBoundary(beginning bool) bool {
 	if u.display == nil {
 		return false
 	}
-	rows := u.renderHistoryRowsLocked(u.display.Snapshot())
+	rows := u.renderHistoryRowsLocked(u.displaySnapshotLocked(false))
 	if v.atBottom(rows) {
 		if v.browsing {
 			v.browsing = false

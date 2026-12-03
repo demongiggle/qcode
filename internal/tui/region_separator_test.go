@@ -126,7 +126,7 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 
 	// Steer vs Queued inside the queue already has one blank (covered by
 	// TestPendingPanelSeparatesSteeringAndQueuedWork), but verify the full
-	// frame also keeps exactly one blank there and one blank above composer.
+	// frame also keeps exactly one blank there and one above the composer.
 	t.Run("steer vs queued vs composer", func(t *testing.T) {
 		u, frame := layoutFixture(t)
 		u.unicode = true

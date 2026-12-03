@@ -1,0 +1,209 @@
+package tui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"qcode/internal/redaction"
+	"qcode/internal/session"
+	"qcode/internal/trace"
+	"qcode/internal/transcript"
+)
+
+func activityText(u *UI) string {
+	u.screenMu.Lock()
+	defer u.screenMu.Unlock()
+	var lines []string
+	for _, line := range u.displaySnapshotLocked(false).lines {
+		if text := plainHistoryText(line.text); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.fixedInput = true
+	d := u.views["main"].display
+	w := u.views["main"].response
+	logger := trace.NewAnimated(d, false)
+	logger.SetVerbose(true)
+	for _, path := range []string{"a.go", "b.go"} {
+		edit := logger.StartActivity(trace.Activity{Action: "edit", Start: "Editing " + path, Completed: "Edited " + path})
+		span := logger.Start("tool", "edit", map[string]any{"path": path})
+		if got := activityText(u); got != "  ▸ Editing "+path {
+			t.Fatalf("live edit %q: %q", path, got)
+		}
+		span.End(nil)
+		edit.EndWithOutput(nil, "edit result")
+		w.WriteDiff("--- a/" + path + "\n+++ b/" + path + "\n-old\n+new")
+	}
+	read := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading c.go", Completed: "Read c.go"})
+	if got := activityText(u); got != "  ▸ Edited b.go\n  ▸ Reading c.go" {
+		t.Fatalf("clean view: %q", got)
+	}
+	// Keyboard shortcut works mid-task and remains local to this tab.
+	if !u.terminal.KeyHandler('\x0f') {
+		t.Fatal("Ctrl+O was not handled")
+	}
+	if u.views["agent-1"].display.details {
+		t.Fatal("other tab expanded")
+	}
+	if got := activityText(u); !strings.Contains(got, "Edited a.go") || !strings.Contains(got, "edit result") || !strings.Contains(got, "+new") {
+		t.Fatalf("expanded view: %q", got)
+	}
+	if remote := u.RemotePresentation(); remote.Views[0].CompactRows == nil && remote.Views[1].CompactRows == nil {
+		t.Fatal("terminal toggle disabled remote clean view")
+	}
+	u.terminal.KeyHandler('\x0f')
+	read.End(errors.New("file missing"))
+	fmt.Fprintln(transcript.NewGroup(d), "assistant answer")
+	if got := activityText(u); !strings.Contains(got, "file missing") || !strings.Contains(got, "assistant answer") {
+		t.Fatalf("missing failure or answer: %q", got)
+	}
+	data, err := json.Marshal(u.snapshotPresentation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, _ := persistenceUI(t)
+	if err := restored.RestorePresentation(data); err != nil {
+		t.Fatal(err)
+	}
+	restored.fixedInput = true
+	if got, want := activityText(restored), activityText(u); got != want {
+		t.Fatalf("restored %q, want %q", got, want)
+	}
+	if _, _, ok := w.WriteStoredDiff(1); !ok || !strings.Contains(activityText(u), "+new") {
+		t.Fatal("explicit /diff hidden in clean mode")
+	}
+	raw := renderExportTranscript(d.ExportSnapshot())
+	if !strings.Contains(raw, "Edited a.go") || !strings.Contains(raw, "edit result") || strings.Contains(raw, "Ctrl+O") {
+		t.Fatal("raw export lost details or included interface controls")
+	}
+}
+
+func TestThinkingToggleWhileStreaming(t *testing.T) {
+	u, d, _ := groupedTestUI()
+	u.fixedInput = true
+	disabled := false
+	policy, err := redaction.New(redaction.Config{Terminal: &disabled}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := u.responseWriter
+	w.SetRedaction(policy)
+	u.redaction = policy
+	w.BeginResponse()
+	w.BeginThinking()
+	fmt.Fprint(w, "first thought\nsecond partial")
+	if got := activityText(u); got != "  ▸ Thinking" {
+		t.Fatalf("clean thinking: %q", got)
+	}
+	u.toggleActivityDetails()
+	if got := activityText(u); !strings.Contains(got, "first thought") || !strings.Contains(got, "second partial") {
+		t.Fatalf("expanded thinking: %q", got)
+	}
+	if got := renderExportTranscript(d.ExportSnapshot()); strings.Contains(got, "second partial") {
+		t.Fatalf("uncommitted preview archived: %s", got)
+	}
+	u.toggleActivityDetails()
+	d.live.started = time.Now().Add(-3 * time.Second)
+	w.EndThinking()
+	fmt.Fprint(w, "visible reply")
+	if got := activityText(u); got != "  ▸ Thought for 3s\nvisible reply" {
+		t.Fatalf("response transition: %q", got)
+	}
+	w.EndResponse()
+	if d.live != nil || d.preview != nil {
+		t.Fatal("stream left transient output")
+	}
+}
+
+func TestLiveActionAnimationAndWarnings(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.unicode = false
+	u.renderInput(inputPrompt, "draft", 2)
+	d := u.display.(*agentDisplay)
+	logger := trace.NewAnimated(d, false)
+	logger.SetVerbose(false)
+	span := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading a-long-filename.go", Completed: "Read a-long-filename.go"})
+	u.width = 14
+	u.paintFixedLocked(0)
+	u.drawFixedTaskIndicatorLocked(time.UnixMilli(0))
+	row := u.inputActivityRow
+	if row <= 0 || !strings.HasSuffix(plainHistoryText(u.inputScreenRows[row]), "(|)") || visibleWidth(u.inputScreenRows[row]) > u.width {
+		t.Fatalf("narrow ASCII action row: %q", frame())
+	}
+	u.drawFixedTaskIndicatorLocked(time.UnixMilli(100))
+	if !strings.HasSuffix(plainHistoryText(u.inputScreenRows[row]), "(/)") {
+		t.Fatal("spinner did not advance")
+	}
+	span.EndWithUntrustedOutput(nil, "untrusted tool output")
+	if u.inputActivityRow != 0 {
+		t.Fatal("spinner survived completion")
+	}
+	clean := activityText(u)
+	if !strings.Contains(clean, "possible prompt-injection") || strings.Contains(clean, "untrusted tool output") {
+		t.Fatalf("clean warning: %q", clean)
+	}
+	u.toggleActivityDetails()
+	if !strings.Contains(activityText(u), "untrusted tool output") {
+		t.Fatal("warning details unavailable")
+	}
+}
+
+func TestShellGroupAndInlineHint(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.unicode = true
+	u.renderInput(inputPrompt, "draft", 3)
+	d := u.display.(*agentDisplay)
+	logger := trace.NewAnimated(d, false)
+	logger.SetVerbose(false)
+	for _, name := range []string{"git status", "git diff", "git diff"} {
+		span := logger.StartActivity(trace.Activity{Action: "shell", Start: "Running shell command: " + name + " x.go", Completed: "Ran shell command: " + name + " x.go", CompactCompleted: "Shell · " + name})
+		row := plainHistoryText(u.inputScreenRows[u.inputActivityRow])
+		if !strings.Contains(row, "▸ Shell (") || !strings.HasSuffix(row, "  ctrl+o details") || strings.Contains(row, "x.go") {
+			t.Fatalf("live row: %q", row)
+		}
+		span.End(nil)
+	}
+	if got := activityText(u); got != "  ▸ Shell · git status, git diff" {
+		t.Fatalf("shell list: %q", got)
+	}
+	if !strings.Contains(plainHistoryText(frame()), "Shell · git status, git diff  ctrl+o details") {
+		t.Fatal("missing inline shortcut after shell completion")
+	}
+	fmt.Fprintln(transcript.NewGroup(d), "A real reply")
+	if strings.Contains(frame(), "ctrl+o") {
+		t.Fatal("shortcut spilled onto assistant output")
+	}
+	u.manager.(*layoutManager).states["main"] = session.StatusCompleted
+	u.paintFixedLocked(0)
+	if strings.Contains(frame(), "ctrl+o") {
+		t.Fatal("idle shortcut")
+	}
+}
+
+func TestCoordinationNoticesCollapseToOneRow(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.fixedInput = true
+	u.notifyMain(session.Summary{ID: "agent-1", Name: "agent-1", Status: session.StatusCompleted})
+	text := activityText(u)
+	if !strings.Contains(text, "Agent agent-1 completed") {
+		t.Fatalf("clean view hides successful completion notice: %q", text)
+	}
+	// The collapsed row is one line; the full notice is revealed by Ctrl+O.
+	if lines := strings.Count(text, "Agent agent-1 completed"); lines != 1 {
+		t.Fatalf("expected exactly one visible completion line, got %d in %q", lines, text)
+	}
+	// Failures stay fully visible without toggling details.
+	u.notifyMain(session.Summary{ID: "agent-2", Name: "agent-2", Status: session.StatusFailed, Error: "lost token budget"})
+	if text := activityText(u); !strings.Contains(text, "Agent agent-2 error: lost token budget") {
+		t.Fatalf("failure notice missing from clean view: %q", text)
+	}
+}

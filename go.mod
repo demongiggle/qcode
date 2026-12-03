@@ -16,7 +16,10 @@ require (
 	golang.org/x/sys v0.30.0
 )
 
-require github.com/rivo/uniseg v0.2.0
+require (
+	github.com/rivo/uniseg v0.2.0
+	mvdan.cc/sh/v3 v3.10.0
+)
 
 require (
 	github.com/google/jsonschema-go v0.3.0 // indirect

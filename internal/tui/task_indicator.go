@@ -105,6 +105,18 @@ func (u *UI) drawTaskIndicator() {
 }
 
 func (u *UI) fixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
+	if d, ok := u.display.(*agentDisplay); ok && d.live != nil {
+		summary.Progress = nil
+	} else if ok && !d.details && summary.Progress != nil {
+		progress := *summary.Progress
+		switch progress.Summary {
+		case "Receiving model thinking", "Receiving model response":
+			summary.Progress = nil
+		case "Waiting for model response":
+			progress.Summary = ""
+			summary.Progress = &progress
+		}
+	}
 	message := taskIndicatorMessage(summary, u.unicode, now)
 	if u.activeViewportLocked().browsing {
 		message = "History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes"
@@ -138,11 +150,18 @@ func (u *UI) drawFixedTaskIndicatorLocked(now time.Time) {
 		summary, _ = u.manager.Summary(u.activeAgent)
 	}
 	message := u.fixedTaskIndicatorMessageLocked(summary, now)
-	if message == u.inputScreenRows[u.inputTaskRow] {
+	activity := ""
+	if u.inputActivityRow > 0 {
+		activity = u.activityRowLocked(now, summary.Status)
+	}
+	if message == u.inputScreenRows[u.inputTaskRow] && (u.inputActivityRow == 0 || activity == u.inputScreenRows[u.inputActivityRow]) {
 		return
 	}
 	rows := append([]string(nil), u.inputScreenRows...)
 	rows[u.inputTaskRow] = message
+	if u.inputActivityRow > 0 {
+		rows[u.inputActivityRow] = activity
+	}
 	u.writeFixedScreenLocked(rows, u.inputCursorRow, u.inputCursorColumn)
 }
 
@@ -162,21 +181,44 @@ func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time
 		queued = fmt.Sprintf("%d queued", summary.QueueDepth)
 	}
 	progress := summary.Progress
-	if progress == nil || progress.Summary == "" {
+	if progress == nil {
 		if queued != "" {
 			hints = queued + "  " + hints
 		}
 		return dim + hints + reset
 	}
-	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	if !unicodeEnabled {
-		frames = []string{"|", "/", "-", "\\"}
-	}
-	frame := frames[int(now.UnixMilli()/100)%len(frames)]
+	frame := activityFrame(unicodeEnabled, now)
 	separator := interfaceGlyph(unicodeEnabled, " · ", " | ")
-	operation := separator + progress.Elapsed(now).String() + separator + sanitizeDiffLine(progress.Summary, "<ESC>")
+	operation := ""
+	if progress.Summary != "" {
+		operation = separator + progress.Elapsed(now).String() + separator + sanitizeDiffLine(progress.Summary, "<ESC>")
+	}
 	if queued != "" {
 		queued = separator + queued
 	}
 	return dim + "Waiting (" + frame + ")" + operation + queued + "  " + hints + reset
+}
+
+func activityFrame(unicodeEnabled bool, now time.Time) string {
+	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+	if !unicodeEnabled {
+		frames = []string{"|", "/", "-", "\\"}
+	}
+	return frames[int(now.UnixMilli()/100)%len(frames)]
+}
+
+func (u *UI) activityRowLocked(now time.Time, status session.Status) string {
+	d, ok := u.display.(*agentDisplay)
+	if !ok || d.live == nil {
+		return ""
+	}
+	frame, hint := "", ""
+	if status == session.StatusRunning {
+		frame = activityFrame(u.unicode, now)
+		hint = "ctrl+o details"
+		if d.details {
+			hint = "ctrl+o collapse"
+		}
+	}
+	return formatActivityRow(d.live.operation, d.live.label, frame, hint, u.width, u.unicode, u.out != nil && ColorEnabled(u.out))
 }

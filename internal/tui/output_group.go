@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,9 +15,17 @@ import (
 // Leading whitespace and styling wait for visible content, so an empty stream
 // cannot leave a separator behind. Later whitespace remains verbatim.
 type outputGroup struct {
-	display *agentDisplay
-	pending []byte
-	visible bool
+	display   *agentDisplay
+	pending   []byte
+	visible   bool
+	mark      *actionMark
+	operation string
+	started   time.Time
+	firstLine uint64
+	label     string
+	preview   string
+	partial   bool
+	inline    bool
 }
 
 func (d *agentDisplay) NewOutputGroup() io.Writer {
@@ -39,7 +48,8 @@ func (g *outputGroup) writeLocked(data []byte) (int, error) {
 	if transient {
 		g.display.transient = visibleGroupText(data)
 	}
-	_, err := g.display.writeFilteredLocked(data)
+	g.clearPreviewLocked()
+	_, err := g.display.writeMarkedLocked(data, g.mark)
 	return n, err
 }
 
@@ -62,7 +72,7 @@ func (g *outputGroup) prepareLocked(data []byte) []byte {
 		// any rows so it cannot become archived transcript content.
 		d.transient = false
 	}
-	if d.group != g && visibleGroupText(data) {
+	if !g.inline && d.group != g && visibleGroupText(data) {
 		// Derive the boundary from retained history, including restored or
 		// cleared tabs. Incoming blank rows can supply the separator too.
 		padding := d.history.groupPadding(clearTransient)
@@ -145,6 +155,14 @@ func (w *historyWriter) groupPadding(clearCurrent bool) int {
 
 // writeNoticeLocked emits one standalone notice while screenMu is held.
 func (d *agentDisplay) writeNoticeLocked(message string) {
+	d.writeEventLocked(message, nil)
+}
+
+// writeEventLocked writes one notice line. A nil mark keeps the line visible,
+// an empty mark hides it from the clean view, and a labelled mark collapses it
+// into a single compact row there.
+func (d *agentDisplay) writeEventLocked(message string, mark *actionMark) {
 	g := &outputGroup{display: d}
+	g.mark = mark
 	_, _ = g.writeLocked([]byte(message + "\n"))
 }

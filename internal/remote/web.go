@@ -138,6 +138,17 @@ main {
   font-size: clamp(.82rem, .78rem + .25vw, .96rem);
 }
 .empty { color: var(--muted); }
+#details-toggle { min-height: 0; flex: 0 0 auto; align-self: baseline; margin-left: .5em; padding: 0; font: inherit; font-size: .85em; color: var(--muted); background: none; border: 0; cursor: pointer; }
+#details-toggle[hidden], #live-action[hidden] { display: none; }
+#live-action { display: flex; align-items: baseline; gap: .4em; }
+.action-summary, #live-action-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.action-summary { display: inline-block; max-width: 100%; vertical-align: bottom; }
+.action-summary:has(#details-toggle) { display: inline-flex; align-items: baseline; }
+.action-summary-text { overflow: hidden; text-overflow: ellipsis; }
+.action-label { color: var(--cyan); }
+[data-tone="thinking"] .action-label { color: #c89cdd; }
+[data-tone="shell"] .action-label { color: #8bb4df; }
+[data-tone="edit"] .action-label { color: #8fc3a3; }
 
 .bottom {
   grid-row: 4;
@@ -364,12 +375,12 @@ button:disabled { opacity: .5; cursor: default; }
 </style></head><body>
 <header class="top"><span class="brand" aria-label="qcode remote">qcode</span><nav id="tabs" aria-label="Agents"></nav><nav class="history-navigation" aria-label="Transcript navigation"><button id="history-home" class="tab" type="button" aria-controls="scroll" title="Beginning of transcript (Home)">Beginning</button><button id="history-end" class="tab" type="button" aria-controls="scroll" title="Latest transcript content (End)">Latest</button></nav></header>
 <section id="latest-prompt" class="latest-prompt" aria-label="Latest received prompt" hidden><div class="latest-prompt-lines"><strong id="latest-prompt-marker" aria-hidden="true">✦</strong> <span id="latest-prompt-text"></span></div></section>
-<main id="scroll" tabindex="0" aria-label="Transcript"><pre id="transcript" class="transcript empty">Sign in using the link or QR code displayed by /remote.</pre></main>
+<main id="scroll" tabindex="0" aria-label="Transcript"><pre id="transcript" class="transcript empty">Sign in using the link or QR code displayed by /remote.</pre><div id="live-action" class="transcript" hidden><span id="live-action-label"></span><span id="live-frame" aria-hidden="true"></span><button id="details-toggle" type="button" aria-controls="transcript" aria-expanded="false" hidden>ctrl+o details</button></div></main>
 <footer class="bottom"><nav id="attention" class="attention" aria-label="Agents needing input"></nav><div id="interaction" class="interaction"></div><div id="command" class="command-panel"></div><div id="waiting" class="waiting" hidden></div><div id="status" class="status" role="status" aria-live="polite">Connecting to qcode…</div><section id="queue-panel" class="queue-panel" aria-label="Queued prompts" hidden><button id="queue-toggle" class="queue-toggle" type="button" aria-expanded="false" aria-controls="queue-list"></button><div id="queue-list" class="queue-list" role="list" aria-label="Queued prompts in execution order" tabindex="-1"></div></section><form id="form"><label class="sr-only" for="input">Message or slash command</label><input id="input" autocomplete="off" autocapitalize="sentences" spellcheck="false" placeholder="Send a prompt or slash command"><button id="send" type="submit">Send</button><button id="queue-submit" type="button" hidden>Queue</button></form></footer>
 <script>
 (()=>{
 const latestPrompt=document.querySelector('#latest-prompt'),latestPromptText=document.querySelector('#latest-prompt-text'),latestPromptMarker=document.querySelector('#latest-prompt-marker'),tabs=document.querySelector('#tabs'),out=document.querySelector('#transcript'),status=document.querySelector('#status'),interaction=document.querySelector('#interaction'),command=document.querySelector('#command'),form=document.querySelector('#form'),input=document.querySelector('#input'),send=document.querySelector('#send'),scroll=document.querySelector('#scroll'),waiting=document.querySelector('#waiting'),queuePanel=document.querySelector('#queue-panel'),queueToggle=document.querySelector('#queue-toggle'),queueList=document.querySelector('#queue-list');
-let snapshot=null,active='',timer=0,closed=false,historyAtBeginning=false,promptNotice='';const drafts={},cleared={},queueExpanded={},queueScroll={};
+let snapshot=null,active='',timer=0,closed=false,historyAtBeginning=false,promptNotice='';const drafts={},cleared={},queueExpanded={},queueScroll={},activityDetails={};
 let sessionKey='',eventController=null;
 const attention=document.getElementById('attention');
 const interactionForms=new Map();
@@ -379,7 +390,7 @@ const authRequired={{.AuthRequired}};
 const storageKey='qcode.remote.session:'+new URL(document.baseURI).pathname;
 const events={close(){if(eventController)eventController.abort();eventController=null}};
 input.disabled=true;send.disabled=true;
-function lockSession(message){closed=true;events.close();clearTimeout(timer);sessionKey='';snapshot=null;latestPromptText.textContent='';latestPrompt.hidden=true;try{sessionStorage.removeItem(storageKey)}catch(_){}input.disabled=true;send.disabled=true;waitingRunning=false;drawWaiting();queuePanel.hidden=true;tabs.replaceChildren();attention.replaceChildren();attentionKey='';interactionForms.clear();interaction.replaceChildren();interaction.className='interaction';command.replaceChildren();command.className='command-panel';out.textContent='Run /remote in the terminal for a new login link.';out.className='transcript empty';status.textContent=message}
+function lockSession(message){closed=true;events.close();clearTimeout(timer);sessionKey='';snapshot=null;latestPromptText.textContent='';latestPrompt.hidden=true;try{sessionStorage.removeItem(storageKey)}catch(_){}input.disabled=true;send.disabled=true;waitingRunning=false;drawWaiting();detailsToggle.hidden=true;liveAction.hidden=true;liveLabel.textContent="";queuePanel.hidden=true;tabs.replaceChildren();attention.replaceChildren();attentionKey='';interactionForms.clear();interaction.replaceChildren();interaction.className='interaction';command.replaceChildren();command.className='command-panel';out.textContent='Run /remote in the terminal for a new login link.';out.className='transcript empty';status.textContent=message}
 async function apiFetch(path,options={}){if(authRequired&&!sessionKey)throw new Error('Authorization required. Run /remote for a new login link.');const headers=new Headers(options.headers);if(authRequired)headers.set('Authorization','Bearer '+sessionKey);const r=await fetch(path,{...options,headers});if(authRequired&&r.status===401){lockSession('Session is no longer authorized. Run /remote for a new login link.');throw new Error('Session is no longer authorized. Run /remote for a new login link.')}return r}
 function abortableDelay(ms,signal){return new Promise(resolve=>{if(signal.aborted){resolve();return}const finish=()=>{clearTimeout(id);signal.removeEventListener('abort',finish);resolve()};const id=setTimeout(finish,ms);signal.addEventListener('abort',finish,{once:true})})}
 async function streamEvents(){
@@ -500,7 +511,36 @@ const waitingText=document.createElement('span'),waitingCancel=document.createEl
 let waitingRunning=false,waitingQueued=0,waitingFrame=0,waitingSummary=null;
 waitingText.className='waiting-text';waitingText.setAttribute('aria-hidden','true');waitingCancel.type='button';waitingCancel.className='waiting-cancel';waitingCancel.textContent='Cancel active work';waitingCancel.onclick=async()=>{const target=active,summary=agents().find(x=>x.id===target);try{await promptAPI('api/v1/agents/'+encodeURIComponent(target)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({observed_task_id:summary&&summary.active_task_id||''})});schedule()}catch(e){promptNotice=String(e);status.textContent=promptNotice;schedule()}};
 function waitingDetails(summary,now=Date.now()){if(!summary)return '';if(summary.status==='waiting-for-approval')return ' · Waiting for input';const progress=summary.progress;if(!progress||!progress.summary)return '';const started=Date.parse(progress.started_at),seconds=Number.isFinite(started)?Math.max(0,Math.floor((now-started)/1000)):0;const elapsed=seconds>=3600?Math.floor(seconds/3600)+'h'+Math.floor(seconds%3600/60)+'m'+seconds%60+'s':seconds>=60?Math.floor(seconds/60)+'m'+seconds%60+'s':seconds+'s';return ' · '+elapsed+' · '+progress.summary}
-function drawWaiting(){if(!waitingRunning){if(!waiting.hidden){waiting.hidden=true;waiting.replaceChildren()}return}waiting.hidden=false;const closing=waitingSummary&&waitingSummary.status==='closing';waitingCancel.hidden=!!closing;const modelRunning=!!(waitingSummary&&waitingSummary.progress&&waitingSummary.progress.summary),needsInput=waitingSummary&&waitingSummary.status==='waiting-for-approval';const progressText=closing?'Closing agent · Cancellation pending':needsInput?'Waiting for input':modelRunning?'Waiting ('+spinnerFrames[waitingFrame%spinnerFrames.length]+')'+waitingDetails(waitingSummary):'';const text=progressText+(waitingQueued?(progressText?' · '+waitingQueued+' queued':waitingQueued+' queued'):'');if(waitingText.textContent!==text)waitingText.textContent=text;if(waiting.firstChild!==waitingText)waiting.replaceChildren(waitingText,waitingCancel)}
+function drawWaiting(){
+  const state=waitingSummary && waitingSummary.status;
+  const frame=spinnerFrames[waitingFrame%spinnerFrames.length];
+  if(!liveAction.hidden){
+    liveFrame.textContent=waitingRunning && state!=='closing' && state!=='waiting-for-approval'?'('+frame+')':'';
+  }
+  if(!waitingRunning){
+    if(!waiting.hidden){waiting.hidden=true;waiting.replaceChildren()}
+    return;
+  }
+  waiting.hidden=false;
+  waitingCancel.hidden=state==='closing';
+  const progress=waitingSummary && waitingSummary.progress && waitingSummary.progress.summary;
+  let text='';
+  if(state==='closing'){
+    text='Closing agent · Cancellation pending';
+  }else if(state==='waiting-for-approval'){
+    text='Waiting for input';
+  }else if(liveAction.hidden && progress){
+    const detailed=activityDetails[active];
+    const streaming=progress==='Receiving model response' || progress==='Receiving model thinking';
+    if(detailed || !streaming){
+      text='Waiting ('+frame+')';
+      if(detailed || progress!=='Waiting for model response')text+=waitingDetails(waitingSummary);
+    }
+  }
+  if(waitingQueued)text+=(text?' · ':'')+waitingQueued+' queued';
+  if(waitingText.textContent!==text)waitingText.textContent=text;
+  if(waiting.firstChild!==waitingText)waiting.replaceChildren(waitingText,waitingCancel);
+}
 setInterval(()=>{if(!waitingRunning)return;waitingFrame++;drawWaiting()},100);
 function renderQueue(view){if(queuePanel.dataset.agent&&queuePanel.classList.contains('expanded'))queueScroll[queuePanel.dataset.agent]=queueList.scrollTop;const items=view&&view.queued_prompts||[];queuePanel.dataset.agent=active;if(!items.length){queueExpanded[active]=false;queueScroll[active]=0;queuePanel.hidden=true;queuePanel.classList.remove('expanded');queueList.replaceChildren();return}queuePanel.hidden=false;const expanded=!!queueExpanded[active];queuePanel.classList.toggle('expanded',expanded);queueToggle.setAttribute('aria-expanded',String(expanded));queueToggle.textContent='Pending '+items.length+' · Alt+Q '+(expanded?'close · PgUp/PgDn scroll':'expand');queueList.tabIndex=expanded?0:-1;let queueNumber=0;queueList.replaceChildren(...items.map((item,index)=>{const row=document.createElement('div');row.className='queue-item';row.setAttribute('role','listitem');row.textContent=(item.intent==='steer'?'Steer ('+item.state+')':(++queueNumber)+'.')+(item.source?' ['+item.source+(item.actor?': '+item.actor:'')+']':'')+' '+String(item.prompt||'');const remove=document.createElement('button');remove.type='button';remove.textContent='Remove';remove.disabled=item.state==='replanning';remove.onclick=async()=>{try{await promptAPI('api/v1/prompts/'+encodeURIComponent(item.request_id)+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:active})});schedule()}catch(e){promptNotice=String(e);status.textContent=promptNotice;schedule()}};row.append(remove);return row}));queueList.scrollTop=expanded?queueScroll[active]||0:0}
 function toggleQueue(){if(queuePanel.hidden)return;queueExpanded[active]=!queueExpanded[active];renderQueue((snapshot.presentation.views||[]).find(v=>v.id===active));if(queueExpanded[active])queueList.focus();else input.focus()}
@@ -510,14 +550,60 @@ function jumpHistory(beginning){historyAtBeginning=beginning;scroll.scrollTop=be
 document.querySelector('#history-home').onclick=()=>jumpHistory(true);
 document.querySelector('#history-end').onclick=()=>jumpHistory(false);
 scroll.onscroll=()=>{if(scroll.scrollTop>0)historyAtBeginning=false};
+const detailsToggle=document.querySelector('#details-toggle'),liveAction=document.querySelector('#live-action'),liveLabel=document.querySelector('#live-action-label'),liveFrame=document.querySelector('#live-frame');
+function toggleDetails(){
+  if(!active||closed)return;
+  const range=scroll.scrollHeight-scroll.clientHeight;
+  const paused=range-scroll.scrollTop>=80, position=range>0?scroll.scrollTop/range:0;
+  activityDetails[active]=!activityDetails[active];
+  render();
+  if(paused)scroll.scrollTop=position*Math.max(0,scroll.scrollHeight-scroll.clientHeight);
+}
+detailsToggle.onclick=toggleDetails;
 document.addEventListener('keydown',e=>{
+  if(e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&e.key.toLowerCase()==='o'&&active&&!closed){e.preventDefault();if(!e.repeat)toggleDetails();return}
   if(e.altKey&&e.key.toLowerCase()==='q'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();toggleQueue();return}
   if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
   if(e.target.closest('input,textarea,select,[contenteditable],#command,#queue-list'))return;
   if(e.key==='Home'||e.key==='End'){e.preventDefault();jumpHistory(e.key==='Home')}
 });
 function renderLatestPrompt(view){const text=String(view&&view.latest_prompt||''),presentation=snapshot&&snapshot.presentation||{};latestPromptText.textContent=text;latestPromptMarker.textContent=presentation.prompt_marker||'✦';latestPrompt.hidden=!text;latestPrompt.style.color=presentation.prompt_color||'var(--prompt)';latestPrompt.style.backgroundColor=presentation.prompt_background||'var(--prompt-background)'}
-function render(){if(!snapshot||!snapshot.presentation)return;const live=new Set(agents().map(a=>a.id));const views=(snapshot.presentation.views||[]).filter(v=>live.has(v.id));for(const cache of [drafts,cleared,queueExpanded,queueScroll])for(const id of Object.keys(cache))if(!live.has(id))delete cache[id];const selectedClosed=!!active&&!live.has(active);if(command.dataset.agent&&!live.has(command.dataset.agent))closeCommand();if(!views.some(v=>v.id===active)){active=selectedClosed&&views.some(v=>v.id==='main')?'main':views.some(v=>v.id===snapshot.presentation.active)?snapshot.presentation.active:(views[0]&&views[0].id)||'';input.value=drafts[active]||'';}tabs.replaceChildren(...views.map(v=>{const b=document.createElement('button');b.className='tab '+(v.id===active?'active ':'')+(v.status==='running'?'running':'');b.textContent=(v.name||v.id)+(v.status==='closing'?' · closing':'');b.onclick=()=>selectAgent(v.id);return b}));const v=views.find(v=>v.id===active);const nearBottom=!historyAtBeginning&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;renderLatestPrompt(v);const lines=v?v.lines.slice(cleared[active]||0):[];out.innerHTML=lines.length?ansiHTML(lines.join('\n')):'No transcript yet.';out.className='transcript '+(lines.length?'':'empty');status.innerHTML=ansiHTML(v&&v.status_bar||snapshot.presentation.status_bar||'Connecting to qcode…')+(promptNotice?'<span class="notice">'+escapeHTML(promptNotice)+'</span>':'');const activeSummary=agents().find(x=>x.id===active);waitingSummary=activeSummary||null;waitingRunning=!!activeSummary&&!!activeSummary.active_task_id;waitingQueued=waitingRunning&&activeSummary.queue_depth||0;if(!waitingRunning)waitingFrame=0;drawWaiting();send.textContent=activeSummary&&activeSummary.active_task_id?'Steer':'Send';document.getElementById('queue-submit').hidden=!(activeSummary&&activeSummary.active_task_id);renderQueue(v);renderInteractions(snapshot.runtime.interactions||[]);if(historyAtBeginning)scroll.scrollTop=0;else if(nearBottom)scroll.scrollTop=scroll.scrollHeight}
+function renderTranscript(v){
+  function eventLabel(label){
+    const split=label.indexOf(' '), end=split<0?label.length:split;
+    return '<span class="action-label">  ▸ '+escapeHTML(label.slice(0,end))+'</span>'+escapeHTML(label.slice(end));
+  }
+  const detailed=!!activityDetails[active], cutoff=cleared[active]||0;
+  detailsToggle.hidden=true;
+  detailsToggle.textContent=detailed?'ctrl+o collapse':'ctrl+o details';
+  detailsToggle.setAttribute('aria-expanded',String(detailed));
+  const start=Math.max(0,cutoff-(v&&v.base_id||0));
+  let html='';
+  let tailEvent=false;
+  if(v && !detailed && v.compact_rows){
+    const rows=v.compact_rows.filter(row=>row.index>=start);
+    for(let i=rows.length-1;i>=0;i--){
+      if(rows[i].label || v.lines[rows[i].index]){tailEvent=!!rows[i].label;break}
+    }
+    html=rows.map(row=>row.label?'<span class="action-summary" data-tone="'+escapeHTML(row.tone||'tool')+'"><span class="action-summary-text">'+eventLabel(row.label)+'</span></span>':ansiHTML(v.lines[row.index])).join('\n');
+  }else if(v){
+    html=ansiHTML(v.lines.slice(start).join('\n'));
+  }
+  liveAction.hidden=!(v && v.live_action);
+  liveAction.dataset.tone=v && v.live_tone || 'tool';
+  liveLabel.innerHTML=liveAction.hidden?'':eventLabel(v.live_action);
+  out.innerHTML=html||(liveAction.hidden?'No transcript yet.':'');
+  out.className='transcript '+(html?'':'empty');
+  if(v && v.status==='running' && (!liveAction.hidden || tailEvent)){
+    let host=liveAction;
+    if(liveAction.hidden){
+      const events=out.querySelectorAll('.action-summary');
+      host=events[events.length-1];
+    }
+    if(host){host.append(detailsToggle);detailsToggle.hidden=false}
+  }
+}
+function render(){if(!snapshot||!snapshot.presentation)return;const live=new Set(agents().map(a=>a.id));const views=(snapshot.presentation.views||[]).filter(v=>live.has(v.id));for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])for(const id of Object.keys(cache))if(!live.has(id))delete cache[id];const selectedClosed=!!active&&!live.has(active);if(command.dataset.agent&&!live.has(command.dataset.agent))closeCommand();if(!views.some(v=>v.id===active)){active=selectedClosed&&views.some(v=>v.id==='main')?'main':views.some(v=>v.id===snapshot.presentation.active)?snapshot.presentation.active:(views[0]&&views[0].id)||'';input.value=drafts[active]||'';}tabs.replaceChildren(...views.map(v=>{const b=document.createElement('button');b.className='tab '+(v.id===active?'active ':'')+(v.status==='running'?'running':'');b.textContent=(v.name||v.id)+(v.status==='closing'?' · closing':'');b.onclick=()=>selectAgent(v.id);return b}));const v=views.find(v=>v.id===active);const nearBottom=!historyAtBeginning&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;renderLatestPrompt(v);renderTranscript(v);status.innerHTML=ansiHTML(v&&v.status_bar||snapshot.presentation.status_bar||'Connecting to qcode…')+(promptNotice?'<span class="notice">'+escapeHTML(promptNotice)+'</span>':'');const activeSummary=agents().find(x=>x.id===active);waitingSummary=activeSummary||null;waitingRunning=!!activeSummary&&!!activeSummary.active_task_id;waitingQueued=waitingRunning&&activeSummary.queue_depth||0;if(!waitingRunning)waitingFrame=0;drawWaiting();send.textContent=activeSummary&&activeSummary.active_task_id?'Steer':'Send';document.getElementById('queue-submit').hidden=!(activeSummary&&activeSummary.active_task_id);renderQueue(v);renderInteractions(snapshot.runtime.interactions||[]);if(historyAtBeginning)scroll.scrollTop=0;else if(nearBottom)scroll.scrollTop=scroll.scrollHeight}
 function selectAgent(id, interactionID=''){
   drafts[active]=input.value;
   active=id;
@@ -873,7 +959,7 @@ function handleCommand(line){if(line==='/model'){openCatalogSelector('model',lin
 async function promptAPI(path,options){const r=await apiFetch(path,options);if(!r.ok)throw new Error(await r.text());return r}
 async function submitPrompt(intent){const target=active,line=input.value.trim(),summary=agents().find(x=>x.id===target);if(!line)return;send.disabled=true;try{await promptAPI('api/v1/prompts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:target,observed_task_id:summary&&summary.active_task_id||'',prompt:line,intent})});promptNotice='';if(active===target){if(input.value.trim()===line)input.value='';drafts[target]=input.value}else if((drafts[target]||'').trim()===line)drafts[target]='';schedule()}catch(e){promptNotice=String(e);status.textContent=promptNotice;schedule()}finally{send.disabled=closed}}
  document.getElementById('queue-submit').onclick=()=>submitPrompt('queue');
- form.onsubmit=e=>{e.preventDefault();const line=input.value.trim();if(!line)return;if(line==='/exit'||line==='/quit'){closed=true;events.close();status.textContent='Disconnected';send.disabled=true;input.disabled=true;waitingRunning=false;drawWaiting();renderInteractions([]);return}if(line==='/clear'){const v=(snapshot.presentation.views||[]).find(v=>v.id===active);cleared[active]=v?v.lines.length:0;input.value='';render();return}if(/^\/export(?:\s|$)/.test(line)){downloadExport(line);return}if(handleCommand(line)||handleSettingsLine(line))return;if(line.startsWith('/'))submitLine(line,line);else submitPrompt('automatic')};
+ form.onsubmit=e=>{e.preventDefault();const line=input.value.trim();if(!line)return;if(line==='/exit'||line==='/quit'){closed=true;events.close();status.textContent='Disconnected';send.disabled=true;input.disabled=true;waitingRunning=false;drawWaiting();renderInteractions([]);return}if(line==='/clear'){const v=(snapshot.presentation.views||[]).find(v=>v.id===active);cleared[active]=v?(v.base_id||0)+Math.max(0,v.lines.length-1):0;input.value='';render();return}if(/^\/export(?:\s|$)/.test(line)){downloadExport(line);return}if(handleCommand(line)||handleSettingsLine(line))return;if(line.startsWith('/'))submitLine(line,line);else submitPrompt('automatic')};
 login();
 // Pasting a fresh login link into an already-open tab only changes its fragment.
 // Reload that document so the normal login bootstrap exchanges the new token.

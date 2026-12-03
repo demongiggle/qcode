@@ -306,11 +306,11 @@ func TestRemotePageShowsWaitingIndicator(t *testing.T) {
 		"spinnerFrames=['⠋'",
 		"'Waiting ('",
 		"waitingDetails(waitingSummary)",
-		"modelRunning?'Waiting ('",
+		"liveAction.hidden && progress",
 		"summary.status==='waiting-for-approval'",
 		"Date.parse(progress.started_at)",
 		"waitingSummary=activeSummary||null",
-		"' · '+waitingQueued+' queued'",
+		"waitingQueued+' queued'",
 		"'api/v1/agents/'+encodeURIComponent(target)+'/cancel'",
 		"setInterval(()=>{if(!waitingRunning)return;waitingFrame++;drawWaiting()},100)",
 	} {

@@ -40,6 +40,9 @@ func (terminalProvider) Models(context.Context) ([]string, error) {
 func (terminalProvider) Complete(_ context.Context, r llm.Request, stream llm.StreamCallback) (llm.Response, error) {
 	for i := len(r.Messages) - 1; i >= 0; i-- {
 		if r.Messages[i].Role == "user" {
+			if r.Messages[i].Content == "check activity view" {
+				stream(llm.StreamEvent{Kind: llm.StreamThinking, Text: "Earlier thinking from the test provider.\n"})
+			}
 			text := fmt.Sprintf("accepted %q", r.Messages[i].Content)
 			stream(llm.StreamEvent{Kind: llm.StreamOutput, Text: text})
 			return llm.Response{Message: llm.Message{Role: "assistant", Content: text}}, nil
@@ -159,6 +162,13 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := startTerminal(t, home, root, "> ")
+	first.send("check activity view\r")
+	first.expect("Completed in")
+	first.send("pending draft\x0f")
+	first.expect("Earlier thinking from the test provider.")
+	first.send("\x0f\r")
+	first.expect(`accepted "pending draft"`)
+	first.expect("Completed in")
 	first.checkPreferences(4)
 	first.send("/bash printf '[%s]' 'left  right'\r")
 	first.expect("[left  right]")

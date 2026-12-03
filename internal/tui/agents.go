@@ -298,6 +298,9 @@ type agentDisplay struct {
 	history   *historyWriter
 	group     *outputGroup // Guarded by ui.screenMu; never persisted.
 	transient bool
+	details   bool
+	live      *outputGroup
+	preview   *outputGroup
 }
 
 func (d *agentDisplay) Write(data []byte) (int, error) {
@@ -324,14 +327,18 @@ func (d *agentDisplay) WriteJSONEvent(data []byte) (int, error) {
 	return d.writeFilteredLocked(data)
 }
 func (d *agentDisplay) writeFilteredLocked(data []byte) (int, error) {
+	return d.writeMarkedLocked(data, nil)
+}
+
+func (d *agentDisplay) writeMarkedLocked(data []byte, mark *actionMark) (int, error) {
 	originalLength := len(data)
 	if d.ui.todoArchiving {
 		// The finished-todo archival below reuses the notice path; it only
 		// appends history so the outer write owns the repaint.
-		_, _ = d.history.Write(data)
+		_, _ = d.history.writeMarked(data, mark)
 		return originalLength, nil
 	}
-	_, _ = d.history.Write(data)
+	_, _ = d.history.writeMarked(data, mark)
 	if d.id == d.ui.activeAgent {
 		// Every todo mutation lands here as an activity line first, so the
 		// completion check sees each transition without extra events.
@@ -361,6 +368,8 @@ func (d *agentDisplay) Clear() {
 	d.ui.screenMu.Lock()
 	defer d.ui.screenMu.Unlock()
 	d.group = nil
+	d.live = nil
+	d.preview = nil
 	d.transient = false
 	d.history.Clear()
 }
@@ -503,8 +512,12 @@ func (u *UI) replayConsultationEvents() {
 		if event.Error != "" {
 			message += ": " + event.Error
 		}
+		var mark *actionMark
+		if event.Error == "" && event.Status == "completed" {
+			mark = &actionMark{Operation: "consultation", Label: view.display.actionLabel("Consultation " + event.AgentID + " completed")}
+		}
 		u.screenMu.Lock()
-		view.display.writeNoticeLocked(dim + sanitizeDiffLine(message, "<ESC>") + reset)
+		view.display.writeEventLocked(dim+sanitizeDiffLine(message, "<ESC>")+reset, mark)
 		u.consultationCursor = event.Sequence
 		u.screenMu.Unlock()
 	}
@@ -538,8 +551,12 @@ func (u *UI) replayDelegationEvents() {
 		if event.Error != "" {
 			message += ": " + event.Error
 		}
+		var mark *actionMark
+		if event.Error == "" && event.Status == "completed" {
+			mark = &actionMark{Operation: "delegation", Label: view.display.actionLabel("Delegation " + event.AgentID + " completed")}
+		}
 		u.screenMu.Lock()
-		view.display.writeNoticeLocked(dim + sanitizeDiffLine(message, "<ESC>") + reset)
+		view.display.writeEventLocked(dim+sanitizeDiffLine(message, "<ESC>")+reset, mark)
 		u.delegationCursor = event.Sequence
 		u.screenMu.Unlock()
 	}
@@ -628,7 +645,11 @@ func (u *UI) notifyMain(summary session.Summary) {
 			message = fmt.Sprintf("Agent %s error: %s", sanitizeDiffLine(summary.Name, "<ESC>"), errorMessage)
 		}
 	}
-	fmt.Fprintf(transcript.NewGroup(view.display), "%s%s%s\n", dim, message, reset)
+	var mark *actionMark
+	if summary.Error == "" && summary.Status == session.StatusCompleted {
+		mark = &actionMark{Operation: "agent", Label: view.display.actionLabel("Agent " + summary.Name + " completed")}
+	}
+	view.display.writeEventLocked(fmt.Sprintf("%s%s%s", dim, message, reset), mark)
 }
 
 func (u *UI) updateActiveCancellation() {
@@ -1310,7 +1331,7 @@ func (u *UI) replaySteeringEvents() {
 		}
 		u.screenMu.Lock()
 		if view := u.views[event.AgentID]; u.verbose && view != nil {
-			view.display.writeNoticeLocked(sanitizeDiffLine(message, "<ESC>"))
+			view.display.writeEventLocked(sanitizeDiffLine(message, "<ESC>"), &actionMark{})
 		}
 		u.steeringCursor = event.Sequence
 		u.screenMu.Unlock()

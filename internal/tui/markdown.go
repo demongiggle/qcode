@@ -103,7 +103,7 @@ func (w *MarkdownWriter) WriteDiff(diff string) {
 		return
 	}
 	previous := w.renderOut
-	w.renderOut = w.out // Automatic previews belong to the preceding tool action.
+	w.renderOut = transcript.Details(w.out, true)
 	defer func() { w.renderOut = previous }()
 	w.diffMu.Lock()
 	diff = w.policy.Text(redaction.Terminal, diff)
@@ -450,6 +450,9 @@ func (w *MarkdownWriter) BeginThinking() {
 	w.renderOut = transcript.NewGroup(w.out)
 	w.plainLineOpen = false
 	w.thinking = true
+	if action, ok := w.renderOut.(transcript.ActionWriter); ok {
+		action.StartAction("thinking", "Thinking", "Thinking")
+	}
 	w.stateMu.Unlock()
 }
 
@@ -469,6 +472,9 @@ func (w *MarkdownWriter) EndThinking() {
 	w.thinkingFence = false
 	if w.OutputGroupsEnabled() && w.plainLineOpen {
 		fmt.Fprintln(w.output())
+	}
+	if action, ok := w.renderOut.(transcript.ActionWriter); ok {
+		action.EndAction("Thinking")
 	}
 	w.renderOut = transcript.NewGroup(w.out)
 	w.plainLineOpen = false
@@ -538,6 +544,11 @@ func (w *MarkdownWriter) Write(data []byte) (int, error) {
 		return n, err
 	}
 	w.writeBuffered(data)
+	if len(data) > 0 {
+		if action, ok := w.output().(transcript.ActionWriter); ok {
+			action.SetPreview(w.buffer.String(), true)
+		}
+	}
 	return n, nil
 }
 func (w *MarkdownWriter) writeBuffered(data []byte) {

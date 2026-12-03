@@ -67,6 +67,18 @@ func FilterPresentation(p *redaction.Policy, data json.RawMessage) (json.RawMess
 	for i := range s.Views {
 		v := &s.Views[i]
 		h := &v.History
+		filterMark := func(mark actionMark) actionMark {
+			mark.Operation = p.Text(redaction.Persistence, mark.Operation)
+			mark.Label = p.Text(redaction.Persistence, mark.Label)
+			return mark
+		}
+		for id, mark := range h.Marks {
+			h.Marks[id] = filterMark(mark)
+		}
+		if h.CurrentMark != nil {
+			mark := filterMark(*h.CurrentMark)
+			h.CurrentMark = &mark
+		}
 		var line strings.Builder
 		for _, c := range h.Current {
 			line.WriteRune(c.Char)

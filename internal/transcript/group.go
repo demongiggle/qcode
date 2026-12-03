@@ -26,3 +26,25 @@ func NewGroup(out io.Writer) io.Writer {
 	}
 	return out
 }
+
+// ActionWriter lets an interactive viewer animate an operation independently
+// of its detailed output. EndAction makes subsequent writes its retained summary.
+// An empty completion leaves the following output visible (warnings and failures).
+type ActionWriter interface {
+	io.Writer
+	StartAction(operation, label, summary string)
+	EndAction(completed string)
+	SetPreview(text string, partial bool)
+}
+
+// Details returns a detail-only writer. Inline output (such as a diff preview)
+// continues the preceding group without adding a separator.
+func Details(out io.Writer, inline bool) io.Writer {
+	if writer, ok := out.(interface{ NewDetailGroup(bool) io.Writer }); ok {
+		return writer.NewDetailGroup(inline)
+	}
+	if inline {
+		return out
+	}
+	return NewGroup(out)
+}

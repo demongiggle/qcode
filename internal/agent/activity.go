@@ -12,6 +12,7 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/trace"
+	"qcode/internal/transcript"
 )
 
 const (
@@ -61,11 +62,14 @@ func toolActivity(call llm.ToolCall) trace.Activity {
 	case "web_fetch":
 		return activity("web_fetch", "Fetching "+target(address, "web page"), "Fetched "+target(address, "web page"), trace.ActivityRead)
 	case "shell":
-		command := shellActivityCommand(activityArgument(call.Arguments, "command"))
+		source := activityArgument(call.Arguments, "command")
+		command := shellActivityCommand(source)
 		if command == "" {
 			return activity("shell", "Running shell command", "Ran shell command", trace.ActivityWrite)
 		}
-		return activity("shell", "Running shell command: "+command, "Ran shell command: "+command, trace.ActivityWrite)
+		result := activity("shell", "Running shell command: "+command, "Ran shell command: "+command, trace.ActivityWrite)
+		result.CompactCompleted = transcript.ShellSummary(source)
+		return result
 	case "view_image":
 		return activity("view_image", "Viewing "+target(path, "image"), "Viewed "+target(path, "image"), trace.ActivityRead)
 	case "skill":

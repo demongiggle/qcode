@@ -35,7 +35,7 @@ position. Ctrl+C in the normal composer cancels the active agent task.
 - `/new` clears the active tab's conversation, latest prompt, token totals, plans, and added directory grants, and restores tool defaults: both web tools enabled outside the sandbox, both disabled inside it with networking blocked. It keeps the provider, model, workspace, selected skills, and interactive-question preference. Other tabs and recorded agent work remain available.
 - `/resume` opens this workspace's saved sessions with filtering and saved-session previews (latest message). Up/Down and Page Up/Down navigate; Enter restores; Tab opens Rename, Pin/Unpin, and Delete; Ctrl+D opens Delete all; Esc or Ctrl+C returns to the composer. Selecting the current session keeps it open. Finish or cancel running agents before switching or deleting the current session. See [Saved sessions](#saved-sessions).
 - `/clear` redraws the interactive banner, which lists enabled and disabled tools for the active agent.
-- `/verbose` adds detailed timestamped telemetry, including raw tool arguments, without disabling concise activity events.
+- `/verbose` records additional timestamped diagnostics, including tool arguments. Press Ctrl+O to view them.
 - `/maxsteps` shows the current per-request model-turn limit; `/maxsteps N` updates it for the active agent.
 - `/usage` shows detailed token usage for the active agent: input/output/total, cache-read/write sums with reported-request coverage, the missing-completion count, legacy uncertainty, and the cached input share (reported subset). It is read-only and safe while that agent is working.
 - `/statusline` opens a toggle list for status bar segments (remote, mode, model, think, ws, ctx, step, tok); Space toggles, Enter applies. `/statusline <name> on|off`, `/statusline hide|show a,b`, `/statusline show`, and `/statusline reset` work without the picker. The `AR` autoreview badge always shows first when `/autoreview` is on and is never hidden by `/statusline`. Narrow terminals keep high-priority segments first (remote > mode > model > think > ws > ctx > step > tok) after shortening the workspace path. When segments still overflow one line they wrap to a second left-aligned status line; only when two lines overflow are low-priority segments dropped. Changes on main persist to `statusline_hidden` in config.toml.
@@ -112,7 +112,9 @@ Todo 1/3 | Alt+T expand
 
 ## Activity events
 
-Interactive mode always records concise colored activity events for tool calls and agent coordination, such as `Reading internal/tui/tui.go`, `Writing README.md`, or `Consulting agent-2`. These events are presentation-only and never enter the next model request. A task-level indicator remains visible while the active tab is running and includes the current model operation, time spent in that operation, and queued prompt count. For example, `Waiting (⠋) · 12s · Waiting for model response` identifies a pending provider response even before any text arrives. The indicator updates for streamed thinking or responses and conversation compaction. The waiting spinner and elapsed time clear when the model call finishes. Tool execution and agent coordination appear in the transcript; during those operations the indicator shows only input controls and the queued prompt count. Providers that do not stream thinking remain labeled as waiting for a model response until visible text arrives. Pending approvals and questions show `Waiting for input`. The input remains editable: Enter steers the active task and Tab queues a nonempty prompt as a separate task. Page Up/Page Down, Ctrl+C cancellation of the running prompt, and tab switching remain available.
+The terminal and browser remote start with a clean transcript. While a tool runs, its row shows the action and target, for example `Editing main.go (⠋)`. Consecutive edits update that row with the latest file. When the agent moves on, the row settles as `Edited main.go`. Waiting for a provider shows `Waiting (⠋)`, and streamed reasoning shows `Thinking (⠋)`. When the stream finishes, the row shows its elapsed time, such as `▸ Thought for 3s`. Shell calls show `▸ Shell` while running and settle into a short command list, such as `▸ Shell · git status, git diff`. Expand details to see the command arguments. Answers, warnings, tool failures, approvals, and questions remain visible.
+
+Press **Ctrl+O** to expand the selected tab’s retained history, including earlier thinking, individual actions, output previews, and diffs. Press it again to collapse the details. A muted shortcut hint follows the latest activity while the agent works. In the browser you can click it. The shortcut also works after completion. Each viewer and agent tab has its own selection. Raw exports include the recorded detail in either view.
 
 ## Scrolling
 
@@ -124,11 +126,11 @@ Each agent tab remembers its reading position across tab switches and terminal r
 
 ## Thinking streams
 
-Provider-delimited model thinking streams in subtle gray, while the final answer retains normal Markdown styling. Ollama uses `message.thinking`; OpenAI-compatible providers may use `reasoning_content` or `reasoning` deltas.
+In the expanded view, provider-delimited thinking streams in subtle gray and answers use normal Markdown styling. Ollama uses `message.thinking`; OpenAI-compatible providers may use `reasoning_content` or `reasoning` deltas.
 
 ## Diff previews
 
-Interactive `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` to expand the full stored diff; tool results sent back to the model remain plain text.
+In the expanded view, `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` in either view to open the full stored diff; tool results sent back to the model remain plain text.
 
 ## Run completion notice
 

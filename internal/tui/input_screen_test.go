@@ -171,7 +171,7 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 					t.Fatalf("composer missing: %q", u.inputScreenRows)
 				}
 				if gap := strings.TrimSpace(string(screen.rows[promptRow-1])); gap != "" {
-					t.Fatalf("missing blank separator above composer: %q", gap)
+					t.Fatalf("missing separator above composer: %q", gap)
 				}
 				if previous := strings.TrimSpace(string(screen.rows[promptRow-2])); previous == "" {
 					t.Fatalf("more than one blank row above composer: %q", u.inputScreenRows)

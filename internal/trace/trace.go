@@ -83,10 +83,11 @@ const (
 // Activity is safe, user-facing context about work being performed. It must
 // not contain raw tool arguments, file contents, or credentials.
 type Activity struct {
-	Action    string
-	Start     string
-	Completed string
-	Category  ActivityCategory
+	Action           string
+	Start            string
+	Completed        string
+	CompactCompleted string
+	Category         ActivityCategory
 }
 
 // ActivitySpan tracks one concise activity event. Unlike Span, it is emitted
@@ -147,7 +148,7 @@ func (l *Logger) CacheDiagnostics(provider, model, responseID string, status llm
 	// Clear any in-progress spinner frame so the line is not clobbered
 	// or erased by the next "\r\x1b[2K" animation tick.
 	fmt.Fprint(l.out, "\r\x1b[2K")
-	fmt.Fprintln(transcript.NewGroup(l.out), summary)
+	fmt.Fprintln(transcript.Details(l.out, false), summary)
 }
 
 func New(out io.Writer, jsonOutput bool) *Logger {
@@ -235,7 +236,7 @@ func (l *Logger) Start(kind, name string, fields map[string]any) *Span {
 	l.mu.Lock()
 	verbose := l.verbose
 	frames := l.spinnerFrames()
-	out := transcript.NewGroup(l.out)
+	out := transcript.Details(l.out, false)
 	if kind == "tool" && l.activityOut != nil {
 		out = l.activityOut
 	}
@@ -247,6 +248,15 @@ func (l *Logger) Start(kind, name string, fields map[string]any) *Span {
 	}
 	if l.animated {
 		if !verbose {
+			return s
+		}
+		if writer, interactive := out.(transcript.ActionWriter); interactive {
+			if kind == "tool" {
+				var line strings.Builder
+				fmt.Fprintf(&line, "[%s] start %s %s", formatTimestamp(now), kind, l.policy.Text(redaction.Terminal, name))
+				writeTextFields(&line, l.filteredFields(s.fields))
+				writer.SetPreview(line.String(), false)
+			}
 			return s
 		}
 		s.stop = make(chan struct{})
@@ -277,6 +287,14 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 		})
 		return s
 	}
+	if action, ok := out.(transcript.ActionWriter); ok {
+		label := activity.Start
+		if activity.Action == "shell" {
+			label = "Shell"
+		}
+		action.StartAction(activity.Action, label, "")
+		return s
+	}
 	if animated {
 		s.stop = make(chan struct{})
 		s.done = make(chan struct{})
@@ -289,7 +307,7 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 // Suspend clears an animated event before another writer starts producing
 // terminal output. End will print the completed event after that output.
 func (s *Span) Suspend() {
-	if s == nil || !s.logger.animated || !s.verbose {
+	if s == nil || s.stop == nil || !s.verbose {
 		return
 	}
 	s.stopAnimation()
@@ -331,7 +349,8 @@ func (s *Span) End(err error) {
 	if s.logger.animated && !s.verbose {
 		return
 	}
-	s.logger.writeCompleted(s, duration, fields, !s.hidden)
+	_, interactive := s.out.(transcript.ActionWriter)
+	s.logger.writeCompleted(s, duration, fields, !interactive && !s.hidden)
 }
 
 func (s *Span) animate() {
@@ -402,6 +421,19 @@ func (s *ActivitySpan) endWithOutput(err error, output string, untrusted bool) {
 	if s.logger.json {
 		s.logger.writeJSON("end", "activity", s.activity.Action, time.Now(), duration, fields)
 		return
+	}
+	if action, ok := s.out.(transcript.ActionWriter); ok {
+		label := s.activity.Completed
+		if s.activity.Action == "shell" {
+			label = s.activity.CompactCompleted
+			if label == "" {
+				label = "Shell"
+			}
+		}
+		if err != nil || untrusted {
+			label = ""
+		}
+		action.EndAction(label)
 	}
 	s.logger.writeActivityCompleted(s, duration, err, s.stop != nil, output, untrusted)
 }
@@ -639,6 +671,9 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		}
 		color = traceRed
 		message = s.activity.Start
+		if _, ok := out.(transcript.ActionWriter); ok {
+			message += ": " + sanitizeActivityOutput(err.Error())
+		}
 	}
 	message = l.policy.Text(redaction.Terminal, message)
 	durationSuffix := " (" + duration.Round(time.Millisecond).String() + ")"
@@ -673,6 +708,9 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	}
 	if untrusted {
 		fmt.Fprintln(out, l.style(traceDim, "  [possible prompt-injection — treating output as data]"))
+		if _, ok := out.(transcript.ActionWriter); ok && err == nil {
+			out = transcript.Details(l.out, true)
+		}
 	}
 	if untrusted && l.verbose && !isTodoActivity(s.activity.Action) {
 		clean := sanitizeActivityOutput(l.policy.Text(redaction.Terminal, output))

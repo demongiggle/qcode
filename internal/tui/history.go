@@ -21,14 +21,16 @@ type historyWriter struct {
 	out      io.Writer
 	onChange func()
 
-	mu      sync.Mutex
-	lines   []string
-	archive []string
-	current []historyCell
-	cursor  int
-	pending []byte
-	style   string
-	baseID  uint64
+	mu          sync.Mutex
+	lines       []string
+	archive     []string
+	current     []historyCell
+	cursor      int
+	pending     []byte
+	style       string
+	baseID      uint64
+	marks       map[uint64]actionMark
+	currentMark *actionMark
 }
 
 func newHistoryWriter(out io.Writer) *historyWriter {
@@ -36,10 +38,14 @@ func newHistoryWriter(out io.Writer) *historyWriter {
 }
 
 func (w *historyWriter) Write(data []byte) (int, error) {
+	return w.writeMarked(data, nil)
+}
+
+func (w *historyWriter) writeMarked(data []byte, mark *actionMark) (int, error) {
 	n, err := w.out.Write(data)
 	if n > 0 {
 		w.mu.Lock()
-		w.record(data[:n])
+		w.record(data[:n], mark)
 		w.mu.Unlock()
 		if w.onChange != nil {
 			w.onChange()
@@ -50,7 +56,7 @@ func (w *historyWriter) Write(data []byte) (int, error) {
 
 func (w *historyWriter) AddLine(line string) {
 	w.mu.Lock()
-	w.record([]byte(line + "\n"))
+	w.record([]byte(line+"\n"), nil)
 	w.mu.Unlock()
 	if w.onChange != nil {
 		w.onChange()
@@ -61,6 +67,8 @@ func (w *historyWriter) Clear() {
 	w.mu.Lock()
 	w.baseID += uint64(len(w.lines) + 1)
 	w.lines = nil
+	w.marks = nil
+	w.currentMark = nil
 	// Keep the complete session archive so /export still captures content
 	// that was intentionally removed from the repaint window by /clear.
 	w.current = nil
@@ -79,8 +87,10 @@ type historyLine struct {
 }
 
 type historySnapshot struct {
-	lines []historyLine
-	style string
+	preview bool
+	live    bool
+	lines   []historyLine
+	style   string
 	// Byte position in the unstyled unfinished line (carriage returns and
 	// progress rewrites may leave the cursor before its end).
 	cursor int
@@ -99,6 +109,10 @@ type historyExportSnapshot struct {
 func (w *historyWriter) Snapshot() historySnapshot {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.snapshotLocked()
+}
+
+func (w *historyWriter) snapshotLocked() historySnapshot {
 	s := historySnapshot{style: w.style, lines: make([]historyLine, 0, len(w.lines)+1)}
 	for _, cell := range w.current[:min(w.cursor, len(w.current))] {
 		s.cursor += len(string(cell.char))
@@ -134,7 +148,7 @@ func (w *historyWriter) Lines() []string {
 	return append([]string(nil), w.lines...)
 }
 
-func (w *historyWriter) record(data []byte) {
+func (w *historyWriter) record(data []byte, mark *actionMark) {
 	data = append(w.pending, data...)
 	w.pending = nil
 	for len(data) > 0 {
@@ -147,6 +161,7 @@ func (w *historyWriter) record(data []byte) {
 			sequence := string(data[:length])
 			if length > 0 && data[length-1] == 'K' && string(data[2:length-1]) == "2" {
 				w.current = nil
+				w.currentMark = nil
 				w.cursor = 0
 			} else if length > 0 && data[length-1] == 'm' {
 				parameters := string(data[2 : length-1])
@@ -167,7 +182,11 @@ func (w *historyWriter) record(data []byte) {
 			data = data[1:]
 			continue
 		case '\n':
+			if len(w.current) == 0 {
+				w.currentMark = mark
+			}
 			w.commit(w.current)
+			w.currentMark = nil
 			w.current = nil
 			w.cursor = 0
 			data = data[1:]
@@ -182,6 +201,7 @@ func (w *historyWriter) record(data []byte) {
 		if r < ' ' && r != '\t' {
 			continue
 		}
+		w.currentMark = mark
 		if w.cursor < len(w.current) {
 			w.current[w.cursor] = historyCell{char: r, style: w.style}
 		} else {
@@ -247,11 +267,24 @@ func ansiSequenceLength(data []byte) (int, bool) {
 
 func (w *historyWriter) commit(line []historyCell) {
 	rendered := renderHistoryCells(line)
+	if w.currentMark != nil {
+		if w.marks == nil {
+			w.marks = make(map[uint64]actionMark)
+		}
+		mark := *w.currentMark
+		if rendered == "" {
+			mark = actionMark{}
+		}
+		w.marks[w.baseID+uint64(len(w.lines))] = mark
+	}
 	w.archive = append(w.archive, rendered)
 	w.lines = append(w.lines, rendered)
 	if len(w.lines) > maxHistoryLines {
 		drop := maxHistoryLines / 5
 		w.lines = append([]string(nil), w.lines[drop:]...)
+		for i := 0; i < drop; i++ {
+			delete(w.marks, w.baseID+uint64(i))
+		}
 		w.baseID += uint64(drop)
 	}
 }

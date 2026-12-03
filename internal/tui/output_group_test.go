@@ -223,12 +223,13 @@ func TestActivitySpinnerSharesTheCompletedGroupBoundary(t *testing.T) {
 			logger.SetVerbose(verbose)
 			activity := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading x", Completed: "Read x"})
 			span := logger.Start("tool", "read", map[string]any{"arguments": `{"path":"x"}`})
-			snapshot := d.Snapshot()
-			if !reflect.DeepEqual(plainGroupLines(d), []string{"before", ""}) || !strings.Contains(snapshot.lines[len(snapshot.lines)-1].text, "Reading x") && !verbose {
-				t.Fatalf("progress has no group boundary: %#v", snapshot)
+			u.fixedInput = true
+			snapshot := u.displaySnapshotLocked(false)
+			if !snapshot.live || snapshot.lines[len(snapshot.lines)-1].text != "  ▸ Reading x" {
+				t.Fatalf("missing live action: %#v", snapshot)
 			}
-			if verbose && !strings.Contains(snapshot.lines[len(snapshot.lines)-1].text, `arguments={"path":"x"}`) {
-				t.Fatalf("progress lost trace fields: %#v", snapshot)
+			if got := renderExportTranscript(d.ExportSnapshot()); strings.Contains(got, "Reading x") {
+				t.Fatalf("live action entered raw export: %s", got)
 			}
 			span.End(nil)
 			activity.EndWithOutput(nil, "output")

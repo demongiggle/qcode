@@ -23,6 +23,14 @@ const (
 	webStatusWorkspaceColor = "\x1b[38;2;128;184;255m"
 )
 
+// RemoteCompactRow references the corresponding detailed line. Label replaces
+// the line for a collapsed action and otherwise the browser reuses its text.
+type RemoteCompactRow struct {
+	Index int    `json:"index"`
+	Label string `json:"label,omitempty"`
+	Tone  string `json:"tone,omitempty"`
+}
+
 // RemoteAgentView is a transport-safe snapshot of one agent tab.
 type RemoteAgentView struct {
 	Cwd           string                 `json:"cwd,omitempty"`
@@ -33,6 +41,10 @@ type RemoteAgentView struct {
 	Model         string                 `json:"model,omitempty"`
 	Status        string                 `json:"status"`
 	Lines         []string               `json:"lines"`
+	BaseID        uint64                 `json:"base_id,omitempty"`
+	CompactRows   *[]RemoteCompactRow    `json:"compact_rows,omitempty"`
+	LiveAction    string                 `json:"live_action,omitempty"`
+	LiveTone      string                 `json:"live_tone,omitempty"`
 	QueuedPrompts []session.QueuedPrompt `json:"queued_prompts,omitempty"`
 	LatestPrompt  string                 `json:"latest_prompt,omitempty"`
 }
@@ -232,11 +244,11 @@ func (u *UI) RemotePresentation() RemotePresentation {
 	promptMarker := latestPromptMarker(u.unicode)
 	type viewSnapshot struct {
 		id, provider, model string
-		history             *historyWriter
+		display             *agentDisplay
 	}
 	views := make([]viewSnapshot, 0, len(u.views))
 	for _, view := range u.views {
-		views = append(views, viewSnapshot{id: view.id, provider: view.provider, model: view.model, history: view.display.history})
+		views = append(views, viewSnapshot{id: view.id, provider: view.provider, model: view.model, display: view.display})
 	}
 	u.screenMu.Unlock()
 	sort.Slice(views, func(i, j int) bool { return views[i].id < views[j].id })
@@ -265,7 +277,40 @@ func (u *UI) RemotePresentation() RemotePresentation {
 		if name == "" {
 			name = view.id
 		}
-		snapshot := view.history.Snapshot()
+		d := view.display
+		u.screenMu.Lock()
+		d.history.mu.Lock()
+		snapshot := d.rawViewLocked(!u.redaction.Enabled(redaction.Remote))
+		baseID := d.history.baseID
+		var compactRows *[]RemoteCompactRow
+		var liveAction, liveTone string
+		if d.live != nil {
+			liveAction = d.live.label
+			liveTone = activityTone(d.live.operation)
+		}
+		if d.live != nil || snapshot.preview || len(d.history.marks) > 0 || d.history.currentMark != nil {
+			clean := d.projectLocked(snapshot, false, 0, false)
+			if clean.live {
+				clean.lines = clean.lines[:len(clean.lines)-1]
+			}
+			rows := make([]RemoteCompactRow, 0, len(clean.lines))
+			for _, line := range clean.lines {
+				index := int(line.id - baseID)
+				row := RemoteCompactRow{Index: index}
+				if line.text != snapshot.lines[index].text {
+					row.Label = line.text
+					mark := d.history.marks[line.id]
+					if line.id == baseID+uint64(len(d.history.lines)) && d.history.currentMark != nil {
+						mark = *d.history.currentMark
+					}
+					row.Tone = activityTone(mark.Operation)
+				}
+				rows = append(rows, row)
+			}
+			compactRows = &rows
+		}
+		d.history.mu.Unlock()
+		u.screenMu.Unlock()
 		lines := make([]string, 0, len(snapshot.lines))
 		for _, line := range snapshot.lines {
 			lines = append(lines, line.text)
@@ -285,6 +330,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 		result.Views = append(result.Views, RemoteAgentView{
 			ID: view.id, Name: name, Provider: view.provider, Model: view.model,
 			Cwd: summary.Cwd, StatusBar: u.remoteAgentStatusBar(view.id, view.provider, summary.Model, summary.Cwd),
+			BaseID: baseID, CompactRows: compactRows, LiveAction: liveAction, LiveTone: liveTone,
 			Status: string(summary.Status), Lines: lines, QueuedPrompts: queued, LatestPrompt: latestPrompt,
 		})
 	}

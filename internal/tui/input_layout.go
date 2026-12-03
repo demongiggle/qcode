@@ -302,8 +302,7 @@ func (u *UI) paintFixedLocked(direction int) {
 	rows = rows[start:min(len(rows), start+inputHeight)]
 	cy -= start
 	promptRow := u.height - footer - len(rows) + 1
-	// All content panels end before this row, leaving exactly one separator
-	// above the first composer row, including while output is unfinished.
+	// Keep a separator above the composer.
 	panelEnd := max(1, promptRow-1)
 	if len(queued) == 0 && !u.questionnaireActive {
 		queue.expanded, queue.anchorID, queue.anchorRow = false, "", 0
@@ -323,8 +322,7 @@ func (u *UI) paintFixedLocked(direction int) {
 	// the queue shortcut on cramped screens. Each visible content region
 	// below is separated by exactly one blank row: the pinned prompt from
 	// the transcript, the transcript from suggestions/queue, and
-	// suggestions from queue. The composer keeps its own separator above
-	// it at panelEnd.
+	// suggestions from queue. The composer separator occupies panelEnd.
 	baseOutputStart := 2 + len(latest)
 	// Reserve the pinned-prompt separator only when some content follows.
 	// It becomes the blank row at baseOutputStart.
@@ -542,10 +540,16 @@ func (u *UI) paintFixedLocked(direction int) {
 	for i, row := range latest {
 		screenRows[i+2] = row
 	}
+	u.inputActivityRow = 0
 	if outputHeight > 0 && u.display != nil {
-		page := u.activeViewportLocked().page(u.renderHistoryRowsLocked(u.display.Snapshot()), outputHeight, historyDirection)
+		snapshot := u.displaySnapshotLocked(summary.Status == session.StatusRunning)
+		page := u.activeViewportLocked().page(u.renderHistoryRowsLocked(snapshot), outputHeight, historyDirection)
 		for i, row := range page {
 			screenRows[i+outputStart] = row.text
+			if snapshot.live && row.position.line == snapshot.lines[len(snapshot.lines)-1].id && u.remoteLogin == nil {
+				u.inputActivityRow = i + outputStart
+				screenRows[u.inputActivityRow] = u.activityRowLocked(time.Now(), summary.Status)
+			}
 		}
 	}
 	if u.remoteLogin != nil && outputHeight > 0 {
