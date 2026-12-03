@@ -394,6 +394,11 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 				fmt.Fprintln(diagnosticsOut, "WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
 				opts.thinking = ""
 			}
+		} else if llm.Kind(provider) == "ollama" && !opts.explicitThinking && opts.thinking != "" {
+			if tp, ok := provider.(llm.ThinkingProvider); ok && !thinkingAllowed(tp.ThinkingCapability(opts.model), opts.thinking) {
+				fmt.Fprintln(diagnosticsOut, "WARNING: saved Ollama thinking level is unavailable; using the model default")
+				opts.thinking = ""
+			}
 		}
 		if prepared.MissingThinkingMeta && opts.thinking != "" {
 			fmt.Fprintln(diagnosticsOut, "WARNING: ignoring configured thinking level because no choices are available")

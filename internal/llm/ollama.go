@@ -11,16 +11,22 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const ollamaThinkingCapability = "thinking"
+
+type ollamaModelMetadata struct {
+	thinking  ollamaCloudThinking
+	showTried bool
+}
 
 type ollamaProvider struct {
 	instanceName string
 	baseURL      string
 	client       HTTPDoer
 	capabilityMu sync.RWMutex
-	capabilities map[string]ThinkingCapability
+	models       map[string]ollamaModelMetadata
 }
 
 func init() { Register("ollama", newOllama) }
@@ -30,7 +36,7 @@ func newOllama(config Config) (Provider, error) {
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:11434"
 	}
-	return &ollamaProvider{instanceName: config.InstanceName, baseURL: baseURL, client: httpClient(config), capabilities: make(map[string]ThinkingCapability)}, nil
+	return &ollamaProvider{instanceName: config.InstanceName, baseURL: baseURL, client: httpClient(config), models: make(map[string]ollamaModelMetadata)}, nil
 }
 
 func (p *ollamaProvider) Name() string {
@@ -41,21 +47,46 @@ func (p *ollamaProvider) Name() string {
 }
 func (p *ollamaProvider) Kind() string { return "ollama" }
 
-func (p *ollamaProvider) ThinkingCapability(model string) ThinkingCapability {
+func (p *ollamaProvider) metadata(model string) ollamaModelMetadata {
 	p.capabilityMu.RLock()
-	capability, ok := p.capabilities[model]
+	meta := p.models[model]
 	p.capabilityMu.RUnlock()
-	if ok {
-		capability.Levels = append([]string(nil), capability.Levels...)
-		return capability
-	}
-	return ollamaThinkingCapabilityForModel(model, nil)
+	return meta
 }
 
-func (p *ollamaProvider) rememberThinkingCapability(model string, capability ThinkingCapability) {
+func (p *ollamaProvider) ThinkingCapability(model string) ThinkingCapability {
+	capability := p.metadata(model).thinking.capability
+	if capability.RequestFormat == "" {
+		capability.RequestFormat = ThinkingRequestNone
+	}
+	if capability.ReplayFormat == "" {
+		capability.ReplayFormat = ThinkingReplayNone
+	}
+	capability.Levels = append([]string(nil), capability.Levels...)
+	return capability
+}
+
+func (p *ollamaProvider) RefreshModelMetadata(ctx context.Context, model string) {
+	if model == "" || ctx.Err() != nil {
+		return
+	}
+	if p.metadata(model).showTried {
+		return
+	}
+	showCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	shown, ok := p.showModelMetadata(showCtx, model)
+	if ctx.Err() != nil {
+		return
+	}
 	p.capabilityMu.Lock()
-	p.capabilities[model] = capability
-	p.capabilityMu.Unlock()
+	defer p.capabilityMu.Unlock()
+	meta := p.models[model]
+	if ok {
+		meta.thinking = shown
+	}
+	meta.showTried = true
+	p.models[model] = meta
 }
 
 func (p *ollamaProvider) Models(ctx context.Context) ([]string, error) {
@@ -74,8 +105,9 @@ func (p *ollamaProvider) Models(ctx context.Context) ([]string, error) {
 	}
 	var payload struct {
 		Models []struct {
-			Name         string    `json:"name"`
-			Capabilities *[]string `json:"capabilities"`
+			Name         string          `json:"name"`
+			Capabilities *[]string       `json:"capabilities"`
+			Thinking     json.RawMessage `json:"thinking"`
 		} `json:"models"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
@@ -86,92 +118,119 @@ func (p *ollamaProvider) Models(ctx context.Context) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if model.Name != "" {
-			models = append(models, model.Name)
-			capabilities := model.Capabilities
-			if capabilities == nil {
-				// Older Ollama versions omit capabilities from /api/tags.
-				// Keep model listing compatible while enriching the selector when
-				// /api/show is available.
-				capabilities = p.showModelCapabilities(ctx, model.Name)
-			}
-			p.rememberThinkingCapability(model.Name, ollamaThinkingCapabilityForModel(model.Name, capabilities))
+		if model.Name == "" {
+			continue
 		}
+		models = append(models, model.Name)
+		existing := p.metadata(model.Name)
+		if existing.showTried {
+			continue
+		}
+		if model.Capabilities == nil && len(model.Thinking) == 0 {
+			// Older Ollama versions omit capabilities from /api/tags.
+			// Enrich from /api/show when available.
+			if shown, ok := p.showModelMetadata(ctx, model.Name); ok {
+				p.capabilityMu.Lock()
+				p.models[model.Name] = ollamaModelMetadata{thinking: shown, showTried: true}
+				p.capabilityMu.Unlock()
+			}
+			continue
+		}
+		parsed := parseOllamaThinking(model.Thinking, model.Capabilities)
+		p.capabilityMu.Lock()
+		p.models[model.Name] = ollamaModelMetadata{
+			thinking:  parsed,
+			showTried: len(model.Thinking) > 0 || !parsed.capability.Supported,
+		}
+		p.capabilityMu.Unlock()
 	}
 	return models, nil
 }
 
-func (p *ollamaProvider) showModelCapabilities(ctx context.Context, model string) *[]string {
+func (p *ollamaProvider) showModelMetadata(ctx context.Context, model string) (ollamaCloudThinking, bool) {
 	if err := ctx.Err(); err != nil {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
 	payload, err := json.Marshal(map[string]string{"model": model})
 	if err != nil {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/show", bytes.NewReader(payload))
 	if err != nil {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
 	var result struct {
-		Capabilities []string `json:"capabilities"`
+		Capabilities *[]string       `json:"capabilities"`
+		Thinking     json.RawMessage `json:"thinking"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil
+		return ollamaCloudThinking{}, false
 	}
-	if len(result.Capabilities) == 0 {
-		return nil
-	}
-	return &result.Capabilities
+	return parseOllamaThinking(result.Thinking, result.Capabilities), true
 }
 
-func ollamaThinkingCapabilityForModel(model string, capabilities *[]string) ThinkingCapability {
-	if capabilities != nil {
-		found := false
-		for _, capability := range *capabilities {
-			if strings.EqualFold(capability, ollamaThinkingCapability) {
-				found = true
-				break
+func parseOllamaThinking(raw json.RawMessage, capabilities *[]string) ollamaCloudThinking {
+	var controls struct {
+		Values  []any `json:"values"`
+		Default any   `json:"default"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &controls) == nil && len(controls.Values) > 0 {
+		thinking := ollamaCloudThinking{values: make(map[string]any)}
+		for _, value := range controls.Values {
+			label := ollamaCloudThinkingLabel(value)
+			if _, exists := thinking.values[label]; label == "" || exists {
+				continue
+			}
+			thinking.capability.Levels = append(thinking.capability.Levels, label)
+			thinking.values[label] = value
+			if value != false {
+				thinking.capability.Supported = true
 			}
 		}
-		if !found {
-			return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
+		if def := ollamaCloudThinkingLabel(controls.Default); def != "" {
+			if _, ok := thinking.values[def]; ok {
+				thinking.capability.Default = def
+			}
 		}
-	} else if !ollamaLikelyThinkingModel(model) {
-		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
-	}
-
-	levels := []string{"off", "low", "medium", "high", "max"}
-	if strings.Contains(strings.ToLower(model), "gpt-oss") {
-		levels = []string{"low", "medium", "high"}
-	}
-	return ThinkingCapability{
-		Supported:     true,
-		Adjustable:    true,
-		Levels:        levels,
-		Default:       "high",
-		RequestFormat: ThinkingRequestOllamaThink,
-		ReplayFormat:  ThinkingReplayNone,
-	}
-}
-
-func ollamaLikelyThinkingModel(model string) bool {
-	model = strings.ToLower(model)
-	for _, family := range []string{"qwen3", "deepseek-r1", "deepseek-v3.1", "gpt-oss"} {
-		if strings.Contains(model, family) {
-			return true
+		thinking.capability.Adjustable = thinking.capability.Supported
+		thinking.capability.RequestFormat = ThinkingRequestOllamaThink
+		thinking.capability.ReplayFormat = ThinkingReplayNone
+		if len(thinking.values) > 0 {
+			return thinking
 		}
 	}
-	return false
+	if capabilities != nil {
+		for _, capability := range *capabilities {
+			if strings.EqualFold(capability, ollamaThinkingCapability) {
+				return ollamaCloudThinking{
+					capability: ThinkingCapability{
+						Supported:     true,
+						Adjustable:    true,
+						Levels:        []string{"off", "on"},
+						Default:       "on",
+						RequestFormat: ThinkingRequestOllamaThink,
+						ReplayFormat:  ThinkingReplayNone,
+					},
+					values: map[string]any{"off": false, "on": true},
+				}
+			}
+		}
+	}
+	return ollamaCloudThinking{
+		capability: ThinkingCapability{
+			RequestFormat: ThinkingRequestNone,
+			ReplayFormat:  ThinkingReplayNone,
+		},
+	}
 }
 
 type ollamaToolCall struct {
@@ -217,7 +276,16 @@ func (w *ollamaUsageWire) mergeInto(acc *Usage) {
 }
 
 func (p *ollamaProvider) Complete(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
-	return completeOllama(ctx, input, onText, p.baseURL, p.client, thinkingFields(p.ThinkingCapability(input.Model), input.Thinking), "")
+	var thinking map[string]any
+	meta := p.metadata(input.Model)
+	if level := strings.ToLower(strings.TrimSpace(input.Thinking)); level != "" && meta.thinking.capability.Adjustable {
+		if value, ok := meta.thinking.values[level]; ok {
+			thinking = map[string]any{"think": value}
+		} else {
+			thinking = thinkingFields(meta.thinking.capability, input.Thinking)
+		}
+	}
+	return completeOllama(ctx, input, onText, p.baseURL, p.client, thinking, "")
 }
 
 func completeOllama(ctx context.Context, input Request, onText StreamCallback, baseURL string, client HTTPDoer, thinking map[string]any, cloudKey string) (Response, error) {

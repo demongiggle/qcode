@@ -596,3 +596,62 @@ func TestPrepareWithThinkingLoadsLiveChatGPTMetadataForRestore(t *testing.T) {
 		t.Fatalf("metadata discovery requests = %d, want 1", requests)
 	}
 }
+
+func TestPrepareWithThinkingLoadsLiveOllamaMetadata(t *testing.T) {
+	showRequests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/show" {
+			t.Errorf("unexpected discovery request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		showRequests++
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Model {
+		case "ornith-1.5:122b":
+			io.WriteString(w, `{"capabilities":["tools","thinking","completion"]}`)
+		case "effort-model:120b":
+			io.WriteString(w, `{"thinking":{"values":["low","medium","high"],"default":"medium"},"capabilities":["completion","thinking"]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	kind := "ollama"
+	baseURL := server.URL
+	policy, _ := redaction.New(redaction.Config{}, nil)
+	builder := &providerBuilder{
+		config: config.Config{
+			Providers: map[string]config.ProviderProfile{
+				"ollama": {Type: &kind, BaseURL: &baseURL},
+			},
+		},
+		policy: policy,
+	}
+
+	prepared, err := builder.prepareWithThinking(context.Background(), "ollama", nil, "ornith-1.5:122b", "on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ornithCap := prepared.Provider.(llm.ThinkingProvider).ThinkingCapability("ornith-1.5:122b")
+	if !thinkingAllowed(ornithCap, "on") || !thinkingAllowed(ornithCap, "off") || thinkingAllowed(ornithCap, "low") {
+		t.Fatalf("ornith capability = %+v", ornithCap)
+	}
+
+	prepared, err = builder.prepareWithThinking(context.Background(), "ollama", nil, "effort-model:120b", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	effortCap := prepared.Provider.(llm.ThinkingProvider).ThinkingCapability("effort-model:120b")
+	if !thinkingAllowed(effortCap, "medium") || thinkingAllowed(effortCap, "off") {
+		t.Fatalf("effort capability = %+v", effortCap)
+	}
+
+	if showRequests != 2 {
+		t.Fatalf("show requests = %d, want 2", showRequests)
+	}
+}
