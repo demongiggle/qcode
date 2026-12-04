@@ -83,8 +83,6 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.termView().RenderInput(inputPrompt, "draft", 3)
-	sub := host.Subscribe(context.Background(), 0)
-	defer sub.Close()
 	updates := u.SubscribePresentation(context.Background())
 	if err := host.Start("main", "switch"); err != nil {
 		t.Fatal(err)
@@ -111,14 +109,8 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 	if !strings.Contains(u.RemotePresentation().StatusBar, mainDir) {
 		t.Fatal("browser did not update cwd")
 	}
-	seenDirectoryEvent := false
-	for !seenDirectoryEvent {
-		select {
-		case event := <-sub.Events:
-			seenDirectoryEvent = event.DirectoryChanged && event.Agent.Cwd == mainDir
-		case <-deadline:
-			t.Fatal("control plane did not publish directory event")
-		}
+	if summary, err := host.Summary("main"); err != nil || summary.Cwd != mainDir {
+		t.Fatalf("host summary cwd = %+v, err = %v", summary, err)
 	}
 	if err := host.Start(worker.ID, "switch"); err != nil {
 		t.Fatal(err)

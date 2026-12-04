@@ -35,8 +35,6 @@ func TestCloseWithdrawsOnlyTargetInteractions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub := h.Subscribe(context.Background(), h.Snapshot().Sequence)
-	defer sub.Close()
 	if err := h.Close(target.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +59,8 @@ func TestCloseWithdrawsOnlyTargetInteractions(t *testing.T) {
 	deadline := time.After(time.Second)
 	for {
 		select {
-		case event := <-sub.Events:
-			if event.Type == EventAgentClosed && event.Agent.ID == target.ID {
+		case event := <-h.Events():
+			if event.Closed && event.Agent.ID == target.ID {
 				return
 			}
 		case <-deadline:
@@ -81,12 +79,10 @@ func TestHostCloseWithSaturatedLocalNotificationsAndBarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 	target, _ := h.Create("model")
-	// Broadcast removal must survive a saturated local presentation buffer.
-	for i := 0; i < cap(h.legacyEvents); i++ {
-		h.legacyEvents <- session.Event{Consultation: true}
+	// Authoritative closed-ID reconciliation and barriers must survive a saturated event buffer.
+	for i := 0; i < cap(h.events); i++ {
+		h.events <- session.Event{Consultation: true}
 	}
-	sub := h.Subscribe(context.Background(), 0)
-	defer sub.Close()
 	if err := h.Close(target.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -103,17 +99,10 @@ func TestHostCloseWithSaturatedLocalNotificationsAndBarrier(t *testing.T) {
 	if ids := h.ClosedIDs(); len(ids) != 1 || ids[0] != target.ID {
 		t.Fatalf("closed IDs: %v", ids)
 	}
-	deadline := time.After(time.Second)
-	for {
-		select {
-		case event := <-sub.Events:
-			if event.Type == EventAgentClosed && event.Agent.ID == target.ID {
-				h.Shutdown()
-				<-drained
-				return
-			}
-		case <-deadline:
-			t.Fatal("saturated close did not reach broadcast")
-		}
+	h.Shutdown()
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("saturated event stream did not drain on Shutdown")
 	}
 }

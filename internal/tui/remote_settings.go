@@ -2,26 +2,21 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
 	"qcode/internal/prompt"
+	"qcode/internal/remoteview"
 	"qcode/internal/session"
 	"qcode/internal/transcript"
 )
 
 var (
-	ErrInvalidRemoteAgentSettings = errors.New("invalid agent settings")
-	ErrRemoteSessionChanged       = errors.New("the live session changed")
+	ErrInvalidRemoteAgentSettings = remoteview.ErrInvalidAgentSettings
+	ErrRemoteSessionChanged       = remoteview.ErrSessionChanged
 )
 
-type RemoteAgentSettings struct {
-	Model    string          `json:"model,omitempty"`
-	Thinking string          `json:"thinking,omitempty"`
-	Tools    map[string]bool `json:"tools,omitempty"`
-	Skills   []string        `json:"skills,omitempty"`
-}
+type RemoteAgentSettings = remoteview.AgentSettings
 
 // ConfigureRemoteAgent applies one settings change to the browser's target,
 // without injecting keystrokes or selecting a different terminal tab.

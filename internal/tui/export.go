@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,17 +11,15 @@ import (
 	"unicode/utf8"
 
 	"qcode/internal/redaction"
+	"qcode/internal/remoteview"
 	"qcode/internal/session"
 )
 
 // ErrExportUsage indicates an unsupported mode or obsolete output-path argument.
-var ErrExportUsage = errors.New("Usage: /export [pretty|raw] (output filenames are generated automatically)")
+var ErrExportUsage = remoteview.ErrExportUsage
 
 // ExportDocument is shared by workspace saves and browser downloads.
-type ExportDocument struct {
-	Filename string
-	Data     []byte
-}
+type ExportDocument = remoteview.ExportDocument
 
 func exportMode(argument string) (string, error) {
 	switch strings.TrimSpace(argument) {

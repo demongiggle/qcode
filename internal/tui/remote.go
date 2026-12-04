@@ -9,11 +9,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"qcode/internal/prompt"
 	"qcode/internal/question"
 	"qcode/internal/redaction"
+	"qcode/internal/remoteview"
 	"qcode/internal/session"
 	qtheme "qcode/internal/theme"
 )
@@ -23,130 +23,39 @@ const (
 	webStatusWorkspaceColor = "\x1b[38;2;128;184;255m"
 )
 
-// RemoteCompactRow references the corresponding detailed line. Label replaces
-// the line for a collapsed action and otherwise the browser reuses its text.
-type RemoteCompactRow struct {
-	Index int    `json:"index"`
-	Label string `json:"label,omitempty"`
-	Tone  string `json:"tone,omitempty"`
-}
-
-// RemoteAgentView is a transport-safe snapshot of one agent tab.
-type RemoteAgentView struct {
-	Cwd           string                 `json:"cwd,omitempty"`
-	StatusBar     string                 `json:"status_bar,omitempty"`
-	ID            string                 `json:"id"`
-	Name          string                 `json:"name"`
-	Provider      string                 `json:"provider,omitempty"`
-	Model         string                 `json:"model,omitempty"`
-	Status        string                 `json:"status"`
-	Lines         []string               `json:"lines"`
-	BaseID        uint64                 `json:"base_id,omitempty"`
-	CompactRows   *[]RemoteCompactRow    `json:"compact_rows,omitempty"`
-	LiveAction    string                 `json:"live_action,omitempty"`
-	LiveTone      string                 `json:"live_tone,omitempty"`
-	QueuedPrompts []session.QueuedPrompt `json:"queued_prompts,omitempty"`
-	LatestPrompt  string                 `json:"latest_prompt,omitempty"`
-}
-
-type RemotePresentation struct {
-	PendingInputs    map[string][]session.QueuedPrompt `json:"pending_inputs,omitempty"`
-	SteeringEvents   []session.SteeringEvent           `json:"steering_events,omitempty"`
-	Sequence         uint64                            `json:"sequence"`
-	Active           string                            `json:"active"`
-	StatusBar        string                            `json:"status_bar"`
-	PromptColor      string                            `json:"prompt_color,omitempty"`
-	PromptMarker     string                            `json:"prompt_marker,omitempty"`
-	PromptBackground string                            `json:"prompt_background,omitempty"`
-	Views            []RemoteAgentView                 `json:"views"`
-	Agents           []session.Summary                 `json:"agents"`
-	Interactions     []session.Interaction             `json:"interactions,omitempty"`
-}
-
-// RemoteCatalog contains the read-only selector data needed by the browser UI.
-// It deliberately mirrors existing TUI runtime state without changing it.
-type RemoteCatalog struct {
-	DeferredThinking bool                           `json:"deferred_thinking,omitempty"`
-	Models           []string                       `json:"models"`
-	Thinking         map[string]RemoteThinkingState `json:"thinking"`
-	Tools            []RemoteToolState              `json:"tools"`
-	Skills           []RemoteSkillState             `json:"skills"`
-	Sessions         []RemoteSessionState           `json:"sessions"`
-}
-
-type RemoteToolState struct {
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-}
-
-// RemoteThinkingState contains the selectable thinking levels for one model.
-// Models without an adjustable thinking capability are omitted.
-type RemoteThinkingState struct {
-	Levels  []string `json:"levels"`
-	Current string   `json:"current,omitempty"`
-}
-
-type RemoteSkillState struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Selected    bool   `json:"selected"`
-	Always      bool   `json:"always,omitempty"`
-	Autoload    bool   `json:"autoload,omitempty"`
-	SizeBytes   int    `json:"size_bytes,omitempty"`
-}
-
-// RemoteSessionState exposes every saved session in the same order as the TUI.
-type RemoteSessionState struct {
-	ID         string    `json:"id"`
-	Preview    string    `json:"preview"`
-	Created    time.Time `json:"created,omitempty"`
-	Saved      time.Time `json:"saved,omitempty"`
-	Left       time.Time `json:"left,omitempty"`
-	Recency    time.Time `json:"recency,omitempty"`
-	Current    bool      `json:"current,omitempty"`
-	Busy       bool      `json:"busy,omitempty"`
-	Problem    string    `json:"problem,omitempty"`
-	AgentCount int       `json:"agent_count"`
-}
-
-type RemoteLogin struct {
-	URL        string
-	ExpiresAt  time.Time
-	OpenAccess bool
-}
-
-// RemoteMode selects how the browser-facing listener is exposed.
-type RemoteMode string
-
-const (
-	RemoteModePureWeb     RemoteMode = "pure-web"
-	RemoteModePureWebOpen RemoteMode = "pure-web-open"
-	RemoteModeTailscale   RemoteMode = "tailscale"
+// Compile-time checks ensuring UI satisfies the neutral remoteview contracts
+// mirrored by internal/remote.
+var (
+	_ remoteview.Provider              = (*UI)(nil)
+	_ remoteview.AgentSettingsProvider = (*UI)(nil)
+	_ remoteview.PromptProvider        = (*UI)(nil)
+	_ remoteview.ActiveCanceller       = (*UI)(nil)
+	_ remoteview.ConnectionLogger      = (*UI)(nil)
+	_ remoteview.RequestLogger         = (*UI)(nil)
+	_ remoteview.Redactor              = (*UI)(nil)
 )
 
-// RemoteStatus is the current browser remote-control lifecycle state.
-type RemoteStatus struct {
-	Running     bool
-	Mode        RemoteMode
-	URL         string
-	Connections int
-}
+type (
+	RemoteCompactRow    = remoteview.CompactRow
+	RemoteAgentView     = remoteview.AgentView
+	RemotePresentation  = remoteview.Presentation
+	RemoteCatalog       = remoteview.Catalog
+	RemoteToolState     = remoteview.ToolState
+	RemoteThinkingState = remoteview.ThinkingState
+	RemoteSkillState    = remoteview.SkillState
+	RemoteSessionState  = remoteview.SessionState
+	RemoteLogin         = remoteview.Login
+	RemoteMode          = remoteview.Mode
+	RemoteStatus        = remoteview.Status
+	RemoteNetwork       = remoteview.Network
+	RemoteService       = remoteview.Service
+)
 
-// RemoteNetwork is a LAN IPv4 address available for a Pure Web listener.
-type RemoteNetwork struct {
-	Name    string
-	Address string
-	Subnet  string
-}
-
-type RemoteService interface {
-	Networks() ([]RemoteNetwork, error)
-	Start(context.Context, RemoteMode, string) (RemoteStatus, error)
-	IssueLogin(context.Context) (RemoteLogin, error)
-	LoginState() string
-	Stop() error
-	Status() RemoteStatus
-}
+const (
+	RemoteModePureWeb     = remoteview.ModePureWeb
+	RemoteModePureWebOpen = remoteview.ModePureWebOpen
+	RemoteModeTailscale   = remoteview.ModeTailscale
+)
 
 type interactionController interface {
 	BeginInteraction(session.Interaction) (session.InteractionWaiter, error)

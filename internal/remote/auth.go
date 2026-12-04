@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"qcode/internal/tui"
+	"qcode/internal/remoteview"
 )
 
 const loginLifetime = 3 * time.Minute
@@ -22,7 +22,7 @@ const loginLifetime = 3 * time.Minute
 // cancels authenticated requests, including long-lived event streams.
 type authStore struct {
 	mu       sync.Mutex
-	mode     tui.RemoteMode
+	mode     remoteview.Mode
 	now      func() time.Time
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -33,9 +33,9 @@ type authStore struct {
 	sessions map[[32]byte]string
 }
 
-func newAuthStore(mode ...tui.RemoteMode) *authStore {
+func newAuthStore(mode ...remoteview.Mode) *authStore {
 	ctx, cancel := context.WithCancel(context.Background())
-	selectedMode := tui.RemoteModeTailscale
+	selectedMode := remoteview.ModeTailscale
 	if len(mode) > 0 {
 		selectedMode = mode[0]
 	}
@@ -50,28 +50,28 @@ func newCredential() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(data[:]), nil
 }
 
-func (a *authStore) issue(baseURL string) (tui.RemoteLogin, error) {
+func (a *authStore) issue(baseURL string) (remoteview.Login, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
-		return tui.RemoteLogin{}, errors.New("remote control is off")
+		return remoteview.Login{}, errors.New("remote control is off")
 	}
-	if a.mode == tui.RemoteModePureWebOpen {
-		return tui.RemoteLogin{URL: baseURL, OpenAccess: true}, nil
+	if a.mode == remoteview.ModePureWebOpen {
+		return remoteview.Login{URL: baseURL, OpenAccess: true}, nil
 	}
 	token, err := newCredential()
 	if err != nil {
-		return tui.RemoteLogin{}, err
+		return remoteview.Login{}, err
 	}
 	a.login, a.expires, a.used = sha256.Sum256([]byte(token)), a.now().Add(loginLifetime), false
-	return tui.RemoteLogin{URL: baseURL + "#login=" + token, ExpiresAt: a.expires}, nil
+	return remoteview.Login{URL: baseURL + "#login=" + token, ExpiresAt: a.expires}, nil
 }
 
 func (a *authStore) state() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
-	case a.mode == tui.RemoteModePureWebOpen:
+	case a.mode == remoteview.ModePureWebOpen:
 		return "open"
 	case a.closed || a.expires.IsZero():
 		return "none"
@@ -151,14 +151,14 @@ func (a *authStore) requireSession(m *Manager, next http.Handler) http.Handler {
 	})
 }
 
-func (m *Manager) IssueLogin(ctx context.Context) (tui.RemoteLogin, error) {
+func (m *Manager) IssueLogin(ctx context.Context) (remoteview.Login, error) {
 	if err := ctx.Err(); err != nil {
-		return tui.RemoteLogin{}, err
+		return remoteview.Login{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.server == nil || m.auth == nil {
-		return tui.RemoteLogin{}, errors.New("remote control is off")
+		return remoteview.Login{}, errors.New("remote control is off")
 	}
 	return m.auth.issue(m.url)
 }

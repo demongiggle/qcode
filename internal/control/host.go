@@ -1,3 +1,11 @@
+// Package control owns qcode's in-process application control plane.
+//
+// Host is the single runtime facade shared by local and remote control
+// surfaces: AgentManager executes agents, Host.Events() forwards lifecycle
+// events and flush barriers to the terminal UI, and InteractionBroker
+// arbitrates shared human-input requests. Browser remote control mirrors live
+// TUI presentation through internal/remoteview rather than subscribing to a
+// separate transport event bus.
 package control
 
 import (
@@ -9,24 +17,15 @@ import (
 	"qcode/internal/session"
 )
 
-const legacyEventBuffer = 32
-
-type Snapshot struct {
-	Sequence       uint64                            `json:"sequence"`
-	Agents         []session.Summary                 `json:"agents"`
-	Interactions   []Interaction                     `json:"interactions,omitempty"`
-	PendingInputs  map[string][]session.QueuedPrompt `json:"pending_inputs,omitempty"`
-	SteeringEvents []session.SteeringEvent           `json:"steering_events,omitempty"`
-}
+const eventBuffer = 32
 
 // Host is the single in-process application runtime shared by every control
 // surface. AgentManager remains responsible for agent execution; Host adds
-// transport-neutral snapshots, broadcast events, and human interactions.
+// close-reconciled lifecycle forwarding and shared human-interaction arbitration.
 type Host struct {
 	manager      *agent.AgentManager
-	events       *eventBus
 	interactions *InteractionBroker
-	legacyEvents chan session.Event
+	events       chan session.Event
 	done         chan struct{}
 	shutdownOnce sync.Once
 }
@@ -38,18 +37,10 @@ func NewHost(ctx context.Context, maxAgents int) *Host {
 	manager := agent.NewAgentManager(ctx, maxAgents)
 	host := &Host{
 		manager:      manager,
-		events:       newEventBus(defaultEventHistory),
-		legacyEvents: make(chan session.Event, legacyEventBuffer),
+		interactions: NewInteractionBroker(),
+		events:       make(chan session.Event, eventBuffer),
 		done:         make(chan struct{}),
 	}
-	host.interactions = newInteractionBroker(
-		func(interaction Interaction) {
-			host.events.publish(Event{Type: EventInteractionRequested, Interaction: &interaction})
-		},
-		func(resolution Resolution) {
-			host.events.publish(Event{Type: EventInteractionResolved, Resolution: &resolution})
-		},
-	)
 	manager.SetSteeringObserver(host.interactions.WithdrawTask)
 	manager.SetCloseObserver(host.interactions.WithdrawAgent)
 	go host.forwardEvents()
@@ -58,8 +49,7 @@ func NewHost(ctx context.Context, maxAgents int) *Host {
 
 func (h *Host) forwardEvents() {
 	defer close(h.done)
-	defer close(h.legacyEvents)
-	defer h.events.close()
+	defer close(h.events)
 	closed := make(map[string]bool)
 	reconcileClosed := func() {
 		for _, id := range h.manager.ClosedIDs() {
@@ -68,9 +58,8 @@ func (h *Host) forwardEvents() {
 			}
 			closed[id] = true
 			summary := session.Summary{ID: id, Status: session.StatusClosed}
-			h.events.publish(Event{Type: EventAgentClosed, Agent: &summary})
 			select {
-			case h.legacyEvents <- session.Event{Agent: summary, Closed: true}:
+			case h.events <- session.Event{Agent: summary, Closed: true}:
 			default:
 			}
 		}
@@ -78,51 +67,23 @@ func (h *Host) forwardEvents() {
 	for event := range h.manager.Events() {
 		reconcileClosed()
 		if event.Barrier != nil {
-			// Barriers belong to the one local presentation consumer. They are
-			// deliberately excluded from the broadcast transport contract.
-			h.legacyEvents <- event
+			h.events <- event
 			continue
 		}
 		if event.Closed || closed[event.Agent.ID] {
 			continue
 		}
-		eventType := EventAgentChanged
-		if event.Consultation {
-			eventType = EventConsultationChanged
-		}
-		summary := event.Agent
-		h.events.publish(Event{
-			Type: eventType, Agent: &summary, Duration: event.Duration,
-			Consultation: event.Consultation, Time: time.Now().UTC(),
-			DirectoryChanged: event.DirectoryChanged,
-		})
 		select {
-		case h.legacyEvents <- event:
+		case h.events <- event:
 		default:
 		}
 	}
 	reconcileClosed()
 }
 
-// Events preserves the current TUI presentation contract. New adapters should
-// use Subscribe so each client receives an independent cursor.
-func (h *Host) Events() <-chan session.Event { return h.legacyEvents }
-
-func (h *Host) Subscribe(ctx context.Context, after uint64) *Subscription {
-	return h.events.subscribe(ctx, after)
-}
-
-// Snapshot is intentionally sampled after the event cursor. Concurrent state
-// changes may therefore be replayed twice, but cannot be missed by a client
-// that subscribes after Sequence; applying agent snapshots is idempotent.
-func (h *Host) Snapshot() Snapshot {
-	sequence := h.events.sequence()
-	snapshot := Snapshot{Sequence: sequence, Agents: h.List(), Interactions: h.interactions.Pending(), PendingInputs: make(map[string][]session.QueuedPrompt), SteeringEvents: h.SteeringEvents(0)}
-	for _, summary := range snapshot.Agents {
-		snapshot.PendingInputs[summary.ID] = h.PendingInputs(summary.ID)
-	}
-	return snapshot
-}
+// Events delivers close-reconciled agent lifecycle notifications and
+// FlushEvents barriers to the live presentation consumer.
+func (h *Host) Events() <-chan session.Event { return h.events }
 
 func (h *Host) Interactions() *InteractionBroker { return h.interactions }
 
