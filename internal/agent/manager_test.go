@@ -727,7 +727,7 @@ func TestMainCanCreateAgentAndAssignTaskAsynchronously(t *testing.T) {
 func TestMainCreatedAgentInheritsCapabilities(t *testing.T) {
 	manager := newTestManager(t, 2)
 	main, _ := manager.Agent("main")
-	main.SetSkills([]prompt.SkillSummary{{Name: "review", Description: "Review code"}})
+	main.setSkillsWithContents([]prompt.SkillSummary{{Name: "review", Description: "Review code"}}, nil)
 	main.SetInteractiveMode(true)
 	main.SetMaxSteps(7)
 	mainTools := main.tools.(*managedToolset).base.(*managerToolset)

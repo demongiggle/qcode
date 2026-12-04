@@ -8,6 +8,7 @@ import (
 
 	"qcode/internal/prompt"
 	"qcode/internal/redaction"
+	"qcode/internal/session"
 )
 
 // Skill selector modes for the three-state Space cycle:
@@ -19,15 +20,16 @@ const (
 )
 
 func (u *UI) chooseSkills() {
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	u.printSystemMessage(u.skillLocationHint(ColorEnabled(u.out)))
 	if !u.ensureSkillCatalog() {
 		return
 	}
-	runner, ok := u.runner.(skillRunner)
-	if !ok || len(u.skills) == 0 {
+	runner := u.runner
+	if runner == nil || len(u.skills) == 0 {
 		u.printSystemMessage(dim + "No workspace skills are available." + reset)
 		return
 	}
@@ -92,28 +94,22 @@ func (u *UI) chooseSkills() {
 		alwaysNames = nil
 		bodies = nil
 	}
-	if !u.configureActive(func() error {
-		if u.onSkills != nil {
-			u.onSkills(names, alwaysNames)
-		}
-		setRunnerSkills(runner, summaries, bodies)
-		return nil
-	}) {
+	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
 	}
-	u.persistSkillsPreference(names, alwaysNames)
 	u.printSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.width, u.unicode, ColorEnabled(u.out), green))
 }
 
 func (u *UI) setSkillCommand(fields []string) {
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	if !u.ensureSkillCatalog() {
 		return
 	}
-	runner, ok := u.runner.(skillRunner)
-	if !ok {
+	runner := u.runner
+	if runner == nil {
 		u.printSystemMessage(dim + "Skill selection is unavailable." + reset)
 		return
 	}
@@ -136,16 +132,9 @@ func (u *UI) setSkillCommand(fields []string) {
 			names = append(names, summary.Name)
 		}
 	}
-	if !u.configureActive(func() error {
-		if u.onSkills != nil {
-			u.onSkills(names, alwaysNames)
-		}
-		setRunnerSkills(runner, summaries, bodies)
-		return nil
-	}) {
+	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
 	}
-	u.persistSkillsPreference(names, alwaysNames)
 	u.drawStatusBar()
 	u.printSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.width, u.unicode, ColorEnabled(u.out), green))
 }
@@ -216,12 +205,25 @@ func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, error) {
 	return loader(alwaysNames)
 }
 
-func setRunnerSkills(runner skillRunner, summaries []prompt.SkillSummary, bodies map[string]string) {
-	if alwaysRunner, ok := runner.(skillAlwaysRunner); ok {
-		alwaysRunner.SetSkillsWithContents(summaries, bodies)
-		return
-	}
-	runner.SetSkills(summaries)
+func (u *UI) applySkillSelection(target settingsTarget, runner Runner, names, always []string, summaries []prompt.SkillSummary, bodies map[string]string) bool {
+	u.screenMu.Lock()
+	onSkills := u.onSkills
+	u.screenMu.Unlock()
+	return u.applyActiveSettings(target, func(editor session.AgentSettings) error {
+		standalone, ok := runner.(interface{ SetSkills([]prompt.SkillSummary) })
+		if editor == nil && !ok {
+			return fmt.Errorf("skill selection is unavailable")
+		}
+		if onSkills != nil {
+			onSkills(names, always)
+		}
+		if editor != nil {
+			editor.SetSkills(summaries, bodies)
+		} else {
+			standalone.SetSkills(summaries)
+		}
+		return nil
+	}, func() { u.persistSkillsPreference(names, always) })
 }
 
 func (u *UI) persistSkillsPreference(selected, always []string) {
@@ -577,7 +579,7 @@ func skillLazyTokens(skill prompt.SkillSummary) int {
 // runner. Other (conversation/tools/learning) is derived as used - (sys +
 // current must + current lazy) so toggling in the picker moves free, not
 // other.
-func skillContextSourceFromRunner(runner skillRunner, skills []prompt.SkillSummary) skillContextSource {
+func skillContextSourceFromRunner(runner any, skills []prompt.SkillSummary) skillContextSource {
 	sys := skillSysTokens()
 	type capacityProvider interface{ ContextCapacity() (int, bool) }
 	type remainingProvider interface{ ContextRemaining() (int, bool, bool) }

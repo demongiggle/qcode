@@ -291,20 +291,9 @@ func (a *Agent) RefreshContext(ctx context.Context) {
 	a.publishContext()
 }
 
-// PrepareContextRefresh discovers the model's context window without touching
-// live state. Invoke the returned update, if any, in the same synchronized
-// settings change as SetModel after checking the current configuration revision.
-func (a *Agent) PrepareContextRefresh(ctx context.Context, model string) func() {
-	limit, ok := discoverContextWindow(ctx, a.backendSnapshot.Load().provider, model)
-	if !ok {
-		return nil
-	}
-	return func() {
-		if a.model == model && a.contextOverride == 0 {
-			a.contextWindow = limit
-			a.publishContext()
-		}
-	}
+// DiscoverContextWindow reads capacity without changing live agent settings.
+func (a *Agent) DiscoverContextWindow(ctx context.Context, model string) (int, bool) {
+	return discoverContextWindow(ctx, a.backendSnapshot.Load().provider, model)
 }
 
 func discoverContextWindow(ctx context.Context, provider llm.Provider, model string) (int, bool) {

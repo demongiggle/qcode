@@ -57,7 +57,7 @@ func TestWorkingDirectoryCreationInheritanceAndExplicitCwd(t *testing.T) {
 	main, _ := m.Agent("main")
 	directoryCall(t, main, "sub")
 	main.ToggleTool("write", false)
-	main.SetSkills([]prompt.SkillSummary{{Name: "review"}})
+	main.setSkillsWithContents([]prompt.SkillSummary{{Name: "review"}}, nil)
 	main.SetMaxSteps(11)
 	for _, tc := range []struct{ cwd, want string }{{"", sub}, {"nested", nested}, {t.TempDir(), ""}} {
 		if tc.want == "" {

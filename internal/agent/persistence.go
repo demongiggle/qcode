@@ -260,9 +260,9 @@ func restoreContextUsage(saved *llm.Usage, version int) *llm.Usage {
 }
 
 func (a *Agent) setRestoredThinking(level string) error {
-	if err := a.SetThinking(level); err != nil {
+	if err := a.setThinking(level); err != nil {
 		if llm.Kind(a.provider) == llm.OllamaCloudKind {
-			return a.SetThinking("")
+			return a.setThinking("")
 		}
 		return err
 	}

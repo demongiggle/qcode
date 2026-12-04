@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"qcode/internal/session"
 )
 
 // toolStatus describes a single tool's enabled/disabled state for display.
@@ -13,7 +15,8 @@ type toolStatus struct {
 }
 
 func (u *UI) chooseTools() {
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	runner, ok := u.runner.(toolRunner)
@@ -33,23 +36,27 @@ func (u *UI) chooseTools() {
 		u.endRawSelector()
 	}()
 	visible := min(12, max(3, u.height-6))
-	accepted, err := selectTools(u.input, u.themedSelectorWriter(), names, scopedToolRunner{UI: u, toolRunner: runner}, visible, u.width, ColorEnabled(u.out))
+	selection, err := selectTools(u.input, u.themedSelectorWriter(), names, runner, visible, u.width, ColorEnabled(u.out))
 	if err != nil {
 		return
 	}
-	if !accepted {
+	if selection == nil {
 		u.printSystemMessage(dim + "Tool selection cancelled." + reset)
 		return
 	}
-	if !u.activeAgentConfigurable() {
-		return
-	}
-	// Count enabled tools.
 	enabled := 0
-	for _, name := range names {
-		if runner.ToolEnabled(name) {
-			enabled++
+	if !u.applyActiveSettings(target, func(session.AgentSettings) error {
+		for _, tool := range selection {
+			if runner.ToolEnabled(tool.name) != tool.enabled {
+				runner.ToggleTool(tool.name, tool.enabled)
+			}
+			if runner.ToolEnabled(tool.name) {
+				enabled++
+			}
 		}
+		return nil
+	}, nil) {
+		return
 	}
 	u.printSystemMessage(fmt.Sprintf("%sTools enabled: %d of %d%s", green, enabled, len(names), reset))
 }
@@ -59,7 +66,8 @@ func (u *UI) setToolCommand(fields []string) {
 		u.printSystemMessage(yellow + "Usage: /tool <name> <on|off>" + reset)
 		return
 	}
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	runner, ok := u.runner.(toolRunner)
@@ -79,18 +87,21 @@ func (u *UI) setToolCommand(fields []string) {
 		return
 	}
 	want := fields[2] == "on"
-	if runner.ToolEnabled(fields[1]) != want {
-		if !u.configureActive(func() error { runner.ToggleTool(fields[1], want); return nil }) {
-			return
+	if !u.applyActiveSettings(target, func(session.AgentSettings) error {
+		if runner.ToolEnabled(fields[1]) != want {
+			runner.ToggleTool(fields[1], want)
 		}
+		return nil
+	}, nil) {
+		return
 	}
 	u.drawStatusBar()
 	u.printSystemMessage(fmt.Sprintf("%sTool %s: %s%s", green, sanitizeDiffLine(fields[1], "<ESC>"), fields[2], reset))
 }
 
-func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner, visible, width int, color bool) (bool, error) {
+func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner, visible, width int, color bool) ([]toolStatus, error) {
 	if len(names) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	visible = selectorVisible(len(names), visible)
 	current := 0
@@ -107,18 +118,15 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 		key, err := readSelectorKey(in)
 		if err != nil {
 			clearSelector(out, rows)
-			return false, err
+			return nil, err
 		}
 		switch key {
 		case string([]byte{ctrlC}), "\x1b":
 			clearSelector(out, rows)
-			return false, nil
+			return nil, nil
 		case "\r", "\n":
 			clearSelector(out, rows)
-			for _, status := range statuses {
-				runner.ToggleTool(status.name, status.enabled)
-			}
-			return true, nil
+			return statuses, nil
 		case " ":
 			if len(matches) == 0 {
 				continue
@@ -223,14 +231,4 @@ func renderToolLine(tool toolStatus, current bool, width int, color bool) string
 		line = cyan + line + reset
 	}
 	return line
-}
-
-// scopedToolRunner revalidates selector changes after the user accepts them.
-type scopedToolRunner struct {
-	*UI
-	toolRunner
-}
-
-func (r scopedToolRunner) ToggleTool(name string, enabled bool) {
-	r.configureActive(func() error { r.toolRunner.ToggleTool(name, enabled); return nil })
 }

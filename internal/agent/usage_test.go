@@ -24,7 +24,9 @@ func TestSessionUsageAccumulationIsolationAndReset(t *testing.T) {
 	if got := a.SessionUsage(); got != want {
 		t.Fatalf("usage = %+v", got)
 	}
-	a.SetModel("other")
+	if err := (settingsEditor{a}).SetModel("other", "", 0); err != nil {
+		t.Fatal(err)
+	}
 	if a.SessionUsage() != want {
 		t.Fatal("model change lost session totals")
 	}

@@ -10,6 +10,7 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
+	"qcode/internal/session"
 	"qcode/internal/trace"
 )
 
@@ -29,7 +30,7 @@ func TestSwitchBackendPreservesStateAndInvalidatesContext(t *testing.T) {
 	if _, err := m.SubmitAndWait(context.Background(), "main", "hello"); err != nil {
 		t.Fatal(err)
 	}
-	a.SetSkillsWithContents([]prompt.SkillSummary{{Name: "skill"}}, map[string]string{"skill": "body"})
+	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "skill"}}, map[string]string{"skill": "body"})
 	a.SetPlanMode(true)
 	a.contextWindow, a.contextOverride = 4000, 9000
 	a.contextUsage, a.contextMessages = &llm.Usage{InputTokens: llm.IntPtr(100)}, len(a.messages)
@@ -92,29 +93,43 @@ func mustJSON(t *testing.T, v any) []byte {
 	return b
 }
 
+func TestApplySettingsRejectsInvalidThinkingWithoutChangingModel(t *testing.T) {
+	m := newTestManager(t, 3)
+	a, _ := m.Agent("main")
+	revision, err := m.ConfigurationRevision("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]byte(nil), (*a.checkpoint.Load())...)
+	if err := m.ApplySettings("main", revision, func(editor session.AgentSettings) error {
+		return editor.SetModel("different-model", "unsupported", 32000)
+	}); err == nil {
+		t.Fatal("accepted unsupported thinking")
+	}
+	after, err := m.ConfigurationRevision("main")
+	if err != nil || after != revision || !reflect.DeepEqual(before, []byte(*a.checkpoint.Load())) {
+		t.Fatalf("failed update changed model settings or revision: %d -> %d (%v)", revision, after, err)
+	}
+}
+
 func TestSwitchBackendRejectsStaleAndInvalidThinking(t *testing.T) {
-	for _, setting := range []string{"model", "thinking", "endpoint", "summary"} {
+	for _, setting := range []string{"model", "thinking", "endpoint"} {
 		t.Run(setting, func(t *testing.T) {
 			m := newTestManager(t, 3)
 			a, _ := m.Agent("main")
 			rev, _ := m.ConfigurationRevision("main")
-			if err := m.Configure("main", func() error {
+			if err := m.ApplySettings("main", rev, func(editor session.AgentSettings) error {
 				switch setting {
 				case "model":
-					a.SetModel("remote")
+					return editor.SetModel("remote", "", 0)
 				case "thinking":
-					return a.SetThinking("")
+					return a.setThinking("")
 				case "endpoint":
 					a.SetEndpoint("remote")
 				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)
-			}
-			if setting == "summary" {
-				if err := m.UpdateModel("main", "remote"); err != nil {
-					t.Fatal(err)
-				}
 			}
 			before := append([]byte(nil), (*a.checkpoint.Load())...)
 			if err := m.SwitchBackend("main", rev, BackendSwitch{Provider: &switchProvider{}, Model: "new"}); !errors.Is(err, ErrStaleConfiguration) {
@@ -172,7 +187,7 @@ func TestSwitchBackendDiscoveryRaces(t *testing.T) {
 func TestProviderAwareCreationAndInheritance(t *testing.T) {
 	m := newTestManager(t, 5)
 	parent, _ := m.Agent("main")
-	parent.SetSkills([]prompt.SkillSummary{{Name: "inherited"}})
+	parent.setSkillsWithContents([]prompt.SkillSummary{{Name: "inherited"}}, nil)
 	parent.SetMaxSteps(11)
 	rev, _ := m.ConfigurationRevision("main")
 	if err := m.SwitchBackend("main", rev, BackendSwitch{Provider: &switchProvider{}, Model: "parent-model", Endpoint: "https://parent.example"}); err != nil {

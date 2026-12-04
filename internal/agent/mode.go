@@ -93,15 +93,16 @@ func (a *Agent) SetInteractiveAvailable(available bool) {
 	a.updateModeSystem()
 }
 
-// AutoreviewEnabled reports whether the automatic code-review suffix is
-// advertised to this agent. Only main uses it; sub-agents never inherit it.
-func (a *Agent) AutoreviewEnabled() bool { return a.autoreviewEnabled.Load() }
-
-// SetAutoreviewEnabled toggles the review-decision suffix in normal mode.
-// Plan and Skill Plan modes stay read-only and never advertise review.
+// SetAutoreviewEnabled schedules the review-decision suffix for the next run.
 func (a *Agent) SetAutoreviewEnabled(enabled bool) {
-	a.autoreviewEnabled.Store(enabled)
-	a.updateModeSystem()
+	a.requestedAutoreview.Store(enabled)
+}
+
+func (a *Agent) applyRequestedAutoreview() {
+	if enabled := a.requestedAutoreview.Load(); enabled != a.autoreviewEnabled {
+		a.autoreviewEnabled = enabled
+		a.updateModeSystem()
+	}
 }
 
 func (a *Agent) modeSystem(skills []prompt.SkillSummary) string {
@@ -118,7 +119,7 @@ func (a *Agent) modeSystem(skills []prompt.SkillSummary) string {
 	if !a.PlanMode() && !a.SkillPlanMode() && a.nonInteractiveNotice.Load() {
 		base += prompt.NonInteractiveSuffix
 	}
-	if !a.PlanMode() && !a.SkillPlanMode() && a.autoreviewEnabled.Load() {
+	if !a.PlanMode() && !a.SkillPlanMode() && a.autoreviewEnabled {
 		base += prompt.AutoreviewSuffix
 	}
 	return base

@@ -88,17 +88,16 @@ func (u *UI) SetAutoreview(enabled bool, provider, model string, runs int) {
 	u.syncAutoreviewToMain()
 }
 
-// syncAutoreviewToMain advertises the toggle to main's system prompt so the
-// agent knows when it decides review eligibility. Best-effort: main may not
-// exist yet at startup or during restore.
+// syncAutoreviewToMain schedules the prompt change for main's next run.
+// Main may not exist yet at startup or during restore.
 func (u *UI) syncAutoreviewToMain() {
-	if u.manager == nil {
+	u.screenMu.Lock()
+	manager, enabled := u.manager, u.autoreviewEnabled
+	u.screenMu.Unlock()
+	if manager == nil {
 		return
 	}
-	u.screenMu.Lock()
-	enabled := u.autoreviewEnabled
-	u.screenMu.Unlock()
-	value, ok := u.manager.Runner("main")
+	value, ok := manager.Runner("main")
 	if !ok {
 		return
 	}

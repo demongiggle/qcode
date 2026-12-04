@@ -164,6 +164,14 @@ func (r *runtimePreferenceRecorder) PersistAllowedAgentModels(entries []config.A
 	return r.allowedErr
 }
 
+type interactiveTestManager struct{ *layoutManager }
+
+func (*interactiveTestManager) ConfigurationRevision(string) (uint64, error) { return 0, nil }
+
+func (*interactiveTestManager) ApplySettings(_ string, _ uint64, update func(session.AgentSettings) error) error {
+	return update(nil)
+}
+
 func TestInteractiveCommandPersistsFromEveryTab(t *testing.T) {
 	for _, id := range []string{"main", "agent-1"} {
 		t.Run(id, func(t *testing.T) {
@@ -172,7 +180,7 @@ func TestInteractiveCommandPersistsFromEveryTab(t *testing.T) {
 			recorder := &runtimePreferenceRecorder{}
 			u := &UI{
 				runner: runner, display: newHistoryWriter(&output),
-				manager:     &layoutManager{states: map[string]session.Status{id: session.StatusIdle}},
+				manager:     &interactiveTestManager{&layoutManager{states: map[string]session.Status{id: session.StatusIdle}}},
 				activeAgent: id, runtimePreferences: recorder,
 			}
 			u.handleInteractiveCommand([]string{"/interactive", "on"})
@@ -188,7 +196,7 @@ func TestInteractiveCommandPersistsFromEveryTab(t *testing.T) {
 			if recorder.interactiveCalls != 2 || runner.enabled {
 				t.Fatal("query or invalid command changed the interactive preference")
 			}
-			u.manager.(*layoutManager).states[id] = session.StatusRunning
+			u.manager.(*interactiveTestManager).states[id] = session.StatusRunning
 			u.handleInteractiveCommand([]string{"/interactive", "on"})
 			if recorder.interactiveCalls != 2 || runner.enabled {
 				t.Fatal("busy agent changed or persisted the interactive preference")

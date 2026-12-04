@@ -449,7 +449,9 @@ func TestAgentListsAndChangesProviderModel(t *testing.T) {
 	if strings.Join(models, ",") != "alpha,zeta" {
 		t.Fatalf("models = %v", models)
 	}
-	runner.SetModel("alpha")
+	if err := (settingsEditor{runner}).SetModel("alpha", "", 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := runner.Run(context.Background(), "use it"); err != nil {
 		t.Fatal(err)
 	}

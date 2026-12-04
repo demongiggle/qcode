@@ -232,7 +232,9 @@ func TestSessionUsageModelSwitchPreservesAndAgentsIsolated(t *testing.T) {
 	a := New(&usageProvider{}, "test", &skillToolset{}, trace.New(io.Discard, false), io.Discard, 3)
 	a.recordUsage(llm.NewUsage(llm.IntPtr(1000), llm.IntPtr(100), nil, nil, nil, nil), nil)
 	before := a.SessionUsage()
-	a.SetModel("other")
+	if err := (settingsEditor{a}).SetModel("other", "", 0); err != nil {
+		t.Fatal(err)
+	}
 	if a.SessionUsage() != before {
 		t.Fatal("model switch lost session totals")
 	}

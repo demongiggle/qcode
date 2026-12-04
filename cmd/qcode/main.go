@@ -556,7 +556,18 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			logger := trace.NewAnimated(display, opts.jsonEvents)
 			logger.SetColor(tui.ColorEnabled(stdout))
 			logger.SetWidth(tui.OutputWidth(stdout))
-			runner := agent.NewWithSystem(currentProvider, model, wrappedTools, logger, response, opts.maxSteps, system)
+			var initial agent.InitialSettings
+			if saved == nil {
+				initial.Skills, initial.AlwaysContents = autoloadSkills, autoloadAlwaysBodies
+				if isMain && selected == nil {
+					initial.Thinking = opts.thinking
+				}
+			}
+			runner, err := agent.NewConfigured(currentProvider, model, wrappedTools, logger, response, opts.maxSteps, system, initial)
+			if err != nil {
+				views.RemoveAgentView(id)
+				return nil, err
+			}
 			runner.SetCreationRollback(func() { views.RemoveAgentView(id) })
 			runner.SetRedaction(policy)
 			runner.SetInteractiveAvailable(questionsAvailable)
@@ -568,7 +579,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			}
 			if saved == nil && len(autoloadSkills) > 0 {
 				currentSelection.SetSelection(skillNames(autoloadSkills), skillAlwaysNames(autoloadSkills))
-				runner.SetSkillsWithContents(autoloadSkills, autoloadAlwaysBodies)
 			}
 			runner.SetVerbose(ui.VerboseEnabled())
 			runner.SetQuestioner(ui.AgentQuestioner(id))
@@ -576,9 +586,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			runner.SetLearning(learningStore, opts.learningBudget)
 			if isMain && saved == nil && selected == nil {
 				runner.SetContextWindow(opts.contextWindow)
-				if err := runner.SetThinking(opts.thinking); err != nil {
-					return nil, err
-				}
 			}
 			runner.SetAutoCompact(!opts.disableAutoCompact, opts.autoCompactThreshold)
 			runner.SetEndpoint(currentEndpoint)
@@ -664,15 +671,13 @@ func runOneShot(ctx context.Context, promptText string, provider llm.Provider, m
 		logger := newTraceLogger(stderr, jsonEvents, verbose)
 		responseWriter := newResponseWriter(stdout)
 		responseWriter.SetRedaction(policy)
-		runner := agent.NewWithSystem(provider, model, toolset, logger, responseWriter, maxSteps, system)
-		runner.SetRedaction(policy)
-		runner.SetInteractiveAvailable(false)
-		if len(autoloadSkills) > 0 {
-			runner.SetSkillsWithContents(autoloadSkills, autoloadAlwaysBodies)
-		}
-		if err := runner.SetThinking(thinking); err != nil {
+		initial := agent.InitialSettings{Thinking: thinking, Skills: autoloadSkills, AlwaysContents: autoloadAlwaysBodies}
+		runner, err := agent.NewConfigured(provider, model, toolset, logger, responseWriter, maxSteps, system, initial)
+		if err != nil {
 			return nil, err
 		}
+		runner.SetRedaction(policy)
+		runner.SetInteractiveAvailable(false)
 		runner.SetLearning(learningStore, learningBudget)
 		return runner, nil
 	})

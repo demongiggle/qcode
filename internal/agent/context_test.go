@@ -89,7 +89,9 @@ func TestContextTracksLatestRequestAndReset(t *testing.T) {
 	if left, _, _ := a.ContextRemaining(); left != 0 {
 		t.Fatalf("overflow=%d", left)
 	}
-	a.SetModel("other")
+	if err := (settingsEditor{a}).SetModel("other", "", 0); err != nil {
+		t.Fatal(err)
+	}
 	if _, known, _ := a.ContextRemaining(); known {
 		t.Fatal("model switch retained old capacity")
 	}
@@ -117,7 +119,7 @@ func TestContextMissingUsageAndChangedSettings(t *testing.T) {
 	if left, _, _ := a.ContextRemaining(); left != 71 {
 		t.Fatalf("rounding=%d", left)
 	}
-	a.SetSkills(nil)
+	a.setSkillsWithContents(nil, nil)
 	if _, known, estimated := a.ContextRemaining(); !known || !estimated {
 		t.Fatal("skill change retained measured usage")
 	}

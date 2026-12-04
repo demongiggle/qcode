@@ -72,7 +72,11 @@ func newProviderUI(t *testing.T, keys string) (*UI, *control.Host, *runtimePrefe
 		t.Fatal(err)
 	}
 	a, _ := h.Agent("main")
-	if err := a.SetThinking("high"); err != nil {
+	revision, err := h.ConfigurationRevision("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplySettings("main", revision, func(editor session.AgentSettings) error { return editor.SetModel("shared", "high", 0) }); err != nil {
 		t.Fatal(err)
 	}
 	u.SetRunner(a)

@@ -45,7 +45,11 @@ func (m *AgentManager) CreateConfigured(ctx context.Context, model, thinking str
 		return AgentSummary{}, err
 	}
 	return m.createNew(model, func(child *Agent) error {
-		return child.configureCreationThinking(ctx, thinking)
+		if err := child.configureCreationThinking(ctx, thinking); err != nil {
+			return err
+		}
+		child.RefreshContext(ctx)
+		return ctx.Err()
 	}, backend...)
 }
 
@@ -61,7 +65,7 @@ func (a *Agent) configureCreationThinking(ctx context.Context, level string) err
 		return err
 	}
 	if level != "" {
-		return a.SetThinking(level)
+		return a.setThinking(level)
 	}
 	return nil
 }
@@ -71,8 +75,7 @@ func (a *Agent) configureCreationThinking(ctx context.Context, level string) err
 // Provider thinking capabilities must already be available locally.
 type BackendSwitch = session.BackendSwitch
 
-// ConfigurationRevision is the optimistic concurrency token for backend pickers.
-// Legacy setters also advance it; live callers must serialize setters via Configure.
+// ConfigurationRevision is the optimistic concurrency token for settings changes.
 func (m *AgentManager) ConfigurationRevision(id string) (uint64, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -93,23 +96,11 @@ func (m *AgentManager) ConfigurationRevision(id string) (uint64, error) {
 func (m *AgentManager) SwitchBackend(id string, expectedRevision uint64, next BackendSwitch) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.shutdown {
-		return ErrManagerClosed
-	}
-	s := m.sessions[id]
-	if _, closed := m.closed[id]; closed || s != nil && s.summary.Status == StatusClosing {
-		return fmt.Errorf("%w %q", ErrClosedAgent, id)
-	}
-	if s == nil {
-		return fmt.Errorf("%w %q", ErrUnknownAgent, id)
-	}
-	if s.active != nil || len(s.queue) != 0 || s.summary.Status == StatusRunning || s.summary.Status == StatusWaitingForApproval {
-		return fmt.Errorf("agent %q is not idle", id)
+	s, err := m.settingsTargetLocked(id, expectedRevision)
+	if err != nil {
+		return err
 	}
 	a := s.runner
-	if a.configurationRevision.Load() != expectedRevision {
-		return ErrStaleConfiguration
-	}
 	if next.Provider == nil || strings.TrimSpace(next.Model) == "" || next.ContextCapacity < 0 {
 		return fmt.Errorf("invalid backend settings")
 	}

@@ -457,6 +457,7 @@ func TestAutoreviewSuffixAdvertisedOnlyInNormalMode(t *testing.T) {
 		t.Fatal("autoreview suffix must be off by default")
 	}
 	a.SetAutoreviewEnabled(true)
+	a.applyRequestedAutoreview()
 	if !strings.Contains(a.system, "Automatic code review is enabled") {
 		t.Fatalf("autoreview suffix missing: %q", a.system)
 	}
@@ -474,7 +475,41 @@ func TestAutoreviewSuffixAdvertisedOnlyInNormalMode(t *testing.T) {
 	}
 	a.SetSkillPlanMode(false)
 	a.SetAutoreviewEnabled(false)
+	a.applyRequestedAutoreview()
 	if strings.Contains(a.system, "Automatic code review is enabled") {
 		t.Fatal("disabling autoreview must remove suffix")
+	}
+}
+
+type autoreviewToggleProvider struct {
+	toggle  func()
+	prompts []string
+}
+
+func (*autoreviewToggleProvider) Name() string { return "autoreview-test" }
+
+func (p *autoreviewToggleProvider) Complete(_ context.Context, req llm.Request, _ llm.StreamCallback) (llm.Response, error) {
+	p.prompts = append(p.prompts, req.Messages[0].Content)
+	if len(p.prompts) == 1 {
+		p.toggle()
+		return llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "read-1", Name: "read", Arguments: json.RawMessage(`{"path":"file.go"}`)},
+		}}}, nil
+	}
+	return llm.Response{Message: llm.Message{Role: "assistant", Content: "done"}}, nil
+}
+
+func TestAutoreviewToggleAppliesAtNextRun(t *testing.T) {
+	p := &autoreviewToggleProvider{}
+	a := New(p, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 3)
+	p.toggle = func() { a.SetAutoreviewEnabled(true) }
+	for _, task := range []string{"first task", "second task"} {
+		if err := a.Run(context.Background(), task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const suffix = "Automatic code review is enabled"
+	if len(p.prompts) != 3 || strings.Contains(p.prompts[0], suffix) || strings.Contains(p.prompts[1], suffix) || !strings.Contains(p.prompts[2], suffix) {
+		t.Fatalf("autoreview settings changed at the wrong turn boundary (%d model requests)", len(p.prompts))
 	}
 }
