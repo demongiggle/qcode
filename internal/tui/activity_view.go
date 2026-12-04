@@ -209,6 +209,9 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 			}
 		}
 		if !details && marked {
+			if isTodoActivityOperation(mark.Operation) {
+				continue
+			}
 			if mark.Label != "" {
 				addAction(line.id, mark.Operation, mark.Label, false)
 			}
@@ -224,7 +227,7 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		result.lines = append(result.lines, line)
 	}
 	nextID := raw.lines[len(raw.lines)-1].id + 1
-	if live := d.live; live != nil && live.label != "" {
+	if live := d.live; live != nil && live.label != "" && !isTodoActivityOperation(live.operation) {
 		if len(result.lines) > 0 && result.lines[len(result.lines)-1].text == "" {
 			result.lines = result.lines[:len(result.lines)-1]
 		}
@@ -237,6 +240,15 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 	}
 	finishAction(hint)
 	return result
+}
+
+func isTodoActivityOperation(operation string) bool {
+	switch operation {
+	case "todo_add", "todo_update", "todo_done":
+		return true
+	default:
+		return false
+	}
 }
 
 func activityTone(operation string) string {

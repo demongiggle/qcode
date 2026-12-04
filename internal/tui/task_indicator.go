@@ -208,6 +208,9 @@ func (u *UI) activityRowLocked(now time.Time, status session.Status) string {
 	if !ok || d.live == nil {
 		return ""
 	}
+	if isTodoActivityOperation(d.live.operation) {
+		return ""
+	}
 	frame, hint := "", ""
 	if status == session.StatusRunning {
 		frame = activityFrame(u.unicode, now)

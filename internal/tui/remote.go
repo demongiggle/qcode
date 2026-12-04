@@ -285,7 +285,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 		baseID := d.history.baseID
 		var compactRows *[]RemoteCompactRow
 		var liveAction, liveTone string
-		if d.live != nil {
+		if d.live != nil && !isTodoActivityOperation(d.live.operation) {
 			liveAction = d.live.label
 			liveTone = activityTone(d.live.operation)
 		}
