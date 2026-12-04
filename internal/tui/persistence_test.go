@@ -38,15 +38,15 @@ func TestSessionCheckpointRequestKeepsTabSwitchResponsive(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := u.persistence.Current().ID
-	u.drafts["main"] = "keep this draft"
-	u.pendingTab = 1
+	u.inputController.drafts["main"] = "keep this draft"
+	u.inputController.pendingTab = 1
 	// Simulate an existing checkpoint holding the saver lock. UI work must
 	// finish while it is held, and the queued request must capture the new tab.
 	u.persistence.Lock()
 	stop := u.watchSessions()
 	done := make(chan struct{})
 	go func() {
-		u.handlePendingTabSwitch()
+		u.inputCtrl().HandlePendingTabSwitch()
 		u.requestSessionSave()
 		u.requestSessionSave() // Coalesce repeated UI wakeups while saving.
 		close(done)
@@ -126,8 +126,8 @@ func TestSessionPollingSkipsUnchangedIdleConversation(t *testing.T) {
 	}
 	for _, change := range []func(){
 		func() { u.views["main"].display.AddLine("new transcript output") },
-		func() { u.renderInput(inputPrompt, "unfinished draft", 3) },
-		func() { u.rememberDraft("") },
+		func() { u.termView().RenderInput(inputPrompt, "unfinished draft", 3) },
+		func() { u.inputCtrl().RememberDraft("") },
 	} {
 		before := manager.captures
 		change()
@@ -323,7 +323,7 @@ func TestPresentationRoundTripAndConcurrentOutput(t *testing.T) {
 	u, _ := persistenceUI(t)
 	u.activeAgent = "agent-1"
 	u.verbose = true
-	u.drafts["main"] = "unfinished prompt"
+	u.inputController.drafts["main"] = "unfinished prompt"
 	for _, v := range u.views {
 		fmt.Fprint(v.display, "\x1b[31merror: example\x1b[0m\nReading file\npartial\rX")
 		v.response.diffList = []string{"--- a/file\n+++ b/file\n-old\n+new"}
@@ -339,7 +339,7 @@ func TestPresentationRoundTripAndConcurrentOutput(t *testing.T) {
 	if err := v.RestorePresentation(data); err != nil {
 		t.Fatal(err)
 	}
-	if v.activeAgent != u.activeAgent || !reflect.DeepEqual(v.drafts, u.drafts) || !v.verbose {
+	if v.activeAgent != u.activeAgent || !reflect.DeepEqual(v.inputController.drafts, u.inputController.drafts) || !v.verbose {
 		t.Fatal("lost UI state")
 	}
 	for id, original := range u.views {
@@ -370,8 +370,8 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 	}
 	target, _ := persistenceUI(t)
 	target.activeAgent = "agent-1"
-	target.steeringCursor = 2
-	u.steeringCursor = 9
+	target.cursors.steering = 2
+	u.cursors.steering = 9
 	target.views["main"].display.AddLine("saved event and error")
 	snap, err := store.New()
 	if err != nil {
@@ -390,7 +390,7 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldID := u.persistence.Current().ID
-	u.input.data <- '\r'
+	u.inputController.input.data <- '\r'
 	u.resumeSession()
 	defer func() { u.shutdownAgentManager(); u.closeSession() }()
 	if u.persistence.Current().ID != snap.ID || u.activeAgent != "agent-1" {
@@ -405,8 +405,8 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 	if saved, err := store.Load(snap.ID); err != nil || !saved.Recency.Equal(snap.Left) {
 		t.Fatalf("resume checkpoint changed legacy recency: %+v, %v", saved, err)
 	}
-	if u.steeringCursor != target.steeringCursor {
-		t.Fatalf("steering cursor = %d, want restored cursor %d", u.steeringCursor, target.steeringCursor)
+	if u.cursors.steering != target.cursors.steering {
+		t.Fatalf("steering cursor = %d, want restored cursor %d", u.cursors.steering, target.cursors.steering)
 	}
 	if !strings.Contains(strings.Join(u.views["main"].display.Lines(), "\n"), "saved event and error") {
 		t.Fatal("lost transcript")
@@ -431,7 +431,7 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 	assertSessions(oldID)
 	manager := u.manager
 	u.resumeSessionID(oldID)
-	u.input.data <- '\r'
+	u.inputController.input.data <- '\r'
 	u.resumeSession()
 	if u.manager != manager {
 		t.Fatal("selecting the current session reloaded it")
@@ -489,7 +489,7 @@ func TestSessionOrderChangesOnlyAfterAcceptedUserPrompt(t *testing.T) {
 					assertOrder(newer.ID, currentID)
 					// Drafts, output, settings, and departure still checkpoint without
 					// moving the session ahead of more recently prompted sessions.
-					u.drafts["main"] = "unfinished draft"
+					u.inputController.drafts["main"] = "unfinished draft"
 					u.views["main"].display.AddLine("passive output")
 					u.verbose = true
 					m.work = &session.WorkHistory{Records: []session.WorkRecord{{
@@ -508,7 +508,7 @@ func TestSessionOrderChangesOnlyAfterAcceptedUserPrompt(t *testing.T) {
 					if source == "browser" {
 						_, err = u.SubmitRemotePrompt("test-browser", session.PromptSubmission{AgentID: u.activeAgent, Prompt: "continue the task", Intent: intent})
 					} else {
-						u.submissionIntent = intent
+						u.inputController.submissionIntent = intent
 						err = u.runActiveTask(context.Background(), "continue the task")
 					}
 					if !errors.Is(err, m.submitErr) {
@@ -534,8 +534,8 @@ func TestSessionPickerRetriesUnavailableEntries(t *testing.T) {
 		{Snapshot: session.Snapshot{ID: strings.Repeat("b", 32)}, Problem: "unreadable snapshot"},
 	} {
 		u, _ := persistenceUI(t)
-		u.input.data <- '\r'
-		u.input.data <- ctrlC
+		u.inputController.input.data <- '\r'
+		u.inputController.input.data <- ctrlC
 		id, accepted, err := u.selectSession([]session.Entry{entry})
 		if err != nil || !accepted || id != entry.ID {
 			t.Fatalf("Enter did not request a fresh restore attempt: id=%q accepted=%v err=%v", id, accepted, err)
@@ -564,13 +564,13 @@ func TestResumeBuildFailureKeepsPickerAndCurrentSession(t *testing.T) {
 	}
 	defer u.closeSession()
 	currentID := u.persistence.Current().ID
-	u.input.data <- '\r'
-	u.input.data <- ctrlC
+	u.inputController.input.data <- '\r'
+	u.inputController.input.data <- ctrlC
 	u.resumeSession()
 	if u.persistence.Current().ID != currentID {
 		t.Fatal("failed restore replaced current session")
 	}
-	output, _ := os.ReadFile(u.out.Name())
+	output, _ := os.ReadFile(u.view.out.Name())
 	if !strings.Contains(string(output), "invalid restored state") {
 		t.Fatal("restore error not shown inside picker")
 	}
@@ -598,7 +598,7 @@ func TestResumeExplicitIDDoesNotInspectOtherSessions(t *testing.T) {
 		if s.ID == broken.ID {
 			t.Error("explicit resume inspected an unrelated session")
 		}
-		return FilterSnapshot(u.redaction, s)
+		return FilterSnapshot(u.view.redaction, s)
 	})
 	if err := u.EnableSessions(store, SessionBuilders{Restore: restoredPersistenceManager}); err != nil {
 		t.Fatal(err)
@@ -637,8 +637,8 @@ func TestExitMessageReflectsFinalSave(t *testing.T) {
 				})
 			}
 			u.closeSession()
-			u.printExitMessage()
-			output, err := os.ReadFile(u.out.Name())
+			u.termView().PrintExitMessage()
+			output, err := os.ReadFile(u.view.out.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -733,7 +733,7 @@ func TestSessionWithoutUserPromptNotSaved(t *testing.T) {
 			u.views["main"].display.AddLine("> /resume")
 		}},
 		{"unsent draft", func(u *UI, _ *persistenceManager) {
-			u.drafts["main"] = "unfinished prompt"
+			u.inputController.drafts["main"] = "unfinished prompt"
 		}},
 		{"idle agent tabs", func(_ *UI, _ *persistenceManager) {}},
 		{"settings", func(u *UI, _ *persistenceManager) {
@@ -812,7 +812,7 @@ func TestSessionConversationAndWorkSaved(t *testing.T) {
 				t.Fatal(err)
 			}
 			scenario.setup(u, m)
-			u.drafts["main"] = "next draft"
+			u.inputController.drafts["main"] = "next draft"
 			if err := u.saveSession(false); err != nil {
 				t.Fatal(err)
 			}
@@ -920,7 +920,7 @@ func TestResumeSaveFailureDiscardsStagedViewsAndManager(t *testing.T) {
 	}
 	current := u.persistence.Current().ID
 	oldView := u.views["main"]
-	u.drafts["main"] = "current draft"
+	u.inputController.drafts["main"] = "current draft"
 	store.SetSnapshotFilter(func(s session.Snapshot) (session.Snapshot, error) {
 		if s.ID == current {
 			return session.Snapshot{}, errors.New("checkpoint blocked")
@@ -931,7 +931,7 @@ func TestResumeSaveFailureDiscardsStagedViewsAndManager(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cannot save current session: checkpoint blocked") {
 		t.Fatalf("resume error = %v", err)
 	}
-	if u.persistence.Current().ID != current || u.manager != original || u.views["main"] != oldView || u.drafts["main"] != "current draft" {
+	if u.persistence.Current().ID != current || u.manager != original || u.views["main"] != oldView || u.inputController.drafts["main"] != "current draft" {
 		t.Fatal("failed resume changed the current session")
 	}
 	select {
@@ -939,7 +939,7 @@ func TestResumeSaveFailureDiscardsStagedViewsAndManager(t *testing.T) {
 	default:
 		t.Fatal("staged manager did not shut down")
 	}
-	output, err := os.ReadFile(u.out.Name())
+	output, err := os.ReadFile(u.view.out.Name())
 	if err != nil || strings.Contains(string(output), "staged output") {
 		t.Fatalf("staged output reached the terminal: %q, %v", output, err)
 	}

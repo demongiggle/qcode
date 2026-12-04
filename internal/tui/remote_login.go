@@ -16,63 +16,63 @@ func (u *UI) showRemoteLogin(login RemoteLogin) {
 	qr, err := qrcode.New(login.URL, qrcode.Medium)
 	var rows []string
 	if err == nil {
-		rows = terminalQRWithUnicode(qr.Bitmap(), u.unicode)
+		rows = terminalQRWithUnicode(qr.Bitmap(), u.view.unicode)
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.remoteLoginTimer != nil {
-		u.remoteLoginTimer.Stop()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.remote.loginTimer != nil {
+		u.remote.loginTimer.Stop()
 	}
 	u.detachRemoteQRFileLocked()
-	u.remoteLogin, u.remoteQR = &login, rows
+	u.remote.login, u.remote.qr = &login, rows
 	if login.OpenAccess {
-		if u.fixedInput {
-			u.paintFixedLocked(0)
+		if u.view.fixedInput {
+			u.termView().PaintFixedLocked(0)
 		}
 		return
 	}
-	u.remoteLoginTimer = time.AfterFunc(time.Until(login.ExpiresAt), func() {
-		u.screenMu.Lock()
-		defer u.screenMu.Unlock()
-		if u.remoteLogin != &login {
+	u.remote.loginTimer = time.AfterFunc(time.Until(login.ExpiresAt), func() {
+		u.view.mu.Lock()
+		defer u.view.mu.Unlock()
+		if u.remote.login != &login {
 			return
 		}
 		// Drop the raw token as soon as its display expires. The saved PNG,
 		// if any, is kept on disk.
-		u.remoteLogin.URL, u.remoteQR = "", nil
+		u.remote.login.URL, u.remote.qr = "", nil
 		u.detachRemoteQRFileLocked()
-		if u.fixedInput {
-			u.paintFixedLocked(0)
-		} else if u.out != nil {
-			fmt.Fprintln(u.out, "\r\nLogin link expired. Run /remote for a new link.\r")
+		if u.view.fixedInput {
+			u.termView().PaintFixedLocked(0)
+		} else if u.view.out != nil {
+			fmt.Fprintln(u.view.out, "\r\nLogin link expired. Run /remote for a new link.\r")
 		}
 	})
-	if u.fixedInput {
-		u.paintFixedLocked(0)
-	} else if u.out != nil {
-		for i, row := range u.remoteLoginRows(max(1, u.width), max(1, u.height-4)) {
+	if u.view.fixedInput {
+		u.termView().PaintFixedLocked(0)
+	} else if u.view.out != nil {
+		for i, row := range u.remoteLoginRows(max(1, u.view.width), max(1, u.view.height-4)) {
 			if i == 0 {
 				row = u.remoteLoginHeading(row)
 			}
-			fmt.Fprintf(u.out, "%s\r\n", row)
+			fmt.Fprintf(u.view.out, "%s\r\n", row)
 		}
 	}
 }
 
 func (u *UI) clearRemoteLogin() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.remoteLoginTimer != nil {
-		u.remoteLoginTimer.Stop()
-		u.remoteLoginTimer = nil
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.remote.loginTimer != nil {
+		u.remote.loginTimer.Stop()
+		u.remote.loginTimer = nil
 	}
 	u.detachRemoteQRFileLocked()
-	if u.remoteLogin == nil {
+	if u.remote.login == nil {
 		return
 	}
-	u.remoteLogin, u.remoteQR = nil, nil
-	if u.fixedInput {
-		u.paintFixedLocked(0)
+	u.remote.login, u.remote.qr = nil, nil
+	if u.view.fixedInput {
+		u.termView().PaintFixedLocked(0)
 	}
 }
 
@@ -80,15 +80,15 @@ func (u *UI) clearRemoteLogin() {
 // The file is kept on disk so a saved copy remains after the login expires,
 // is replaced, or the panel is dismissed.
 func (u *UI) saveRemoteQR() (string, error) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.remoteLogin == nil || u.remoteLogin.URL == "" || (!u.remoteLogin.OpenAccess && !time.Now().Before(u.remoteLogin.ExpiresAt)) {
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.remote.login == nil || u.remote.login.URL == "" || (!u.remote.login.OpenAccess && !time.Now().Before(u.remote.login.ExpiresAt)) {
 		return "", errors.New("login link expired; run /remote for a new link")
 	}
-	if u.remoteQRFile != "" {
-		return u.remoteQRFile, nil
+	if u.remote.qrFile != "" {
+		return u.remote.qrFile, nil
 	}
-	image, err := qrcode.Encode(u.remoteLogin.URL, qrcode.Medium, 512)
+	image, err := qrcode.Encode(u.remote.login.URL, qrcode.Medium, 512)
 	if err != nil {
 		return "", fmt.Errorf("generate QR PNG: %w", err)
 	}
@@ -106,32 +106,32 @@ func (u *UI) saveRemoteQR() (string, error) {
 		_ = os.Remove(path)
 		return "", fmt.Errorf("close QR PNG: %w", err)
 	}
-	u.remoteQRFile = path
+	u.remote.qrFile = path
 	return path, nil
 }
 
 // Caller holds screenMu. Detaching forgets the saved path without deleting
 // the file so the user's saved QR PNG remains on disk.
 func (u *UI) detachRemoteQRFileLocked() {
-	u.remoteQRFile = ""
+	u.remote.qrFile = ""
 }
 
 // Caller holds screenMu. The QR is either displayed intact or omitted.
 func (u *UI) remoteLoginRows(width, height int) []string {
-	if u.remoteLogin == nil || width < 1 || height < 1 {
+	if u.remote.login == nil || width < 1 || height < 1 {
 		return nil
 	}
-	login := u.remoteLogin
+	login := u.remote.login
 	if login.OpenAccess {
-		rows := []string{"Remote link (NO AUTH" + interfaceGlyph(u.unicode, " — ", " - ") + "anyone with this URL can control qcode)"}
+		rows := []string{"Remote link (NO AUTH" + interfaceGlyph(u.view.unicode, " — ", " - ") + "anyone with this URL can control qcode)"}
 		for remaining := login.URL; len(remaining) > 0; {
 			n := min(len(remaining), width)
 			rows = append(rows, remaining[:n])
 			remaining = remaining[n:]
 		}
 		rows = append(rows, "")
-		if len(u.remoteQR) > 0 && visibleWidth(u.remoteQR[0]) <= width && len(rows)+len(u.remoteQR) <= height {
-			rows = append(rows, u.remoteQR...)
+		if len(u.remote.qr) > 0 && visibleWidth(u.remote.qr[0]) <= width && len(rows)+len(u.remote.qr) <= height {
+			rows = append(rows, u.remote.qr...)
 		} else {
 			rows = append(rows, "Enlarge the terminal or select Save QR as PNG.")
 		}
@@ -139,7 +139,7 @@ func (u *UI) remoteLoginRows(width, height int) []string {
 			return []string{truncateDiffLine("Enlarge the terminal or select Save QR as PNG.", width, false)}
 		}
 		for i := range rows {
-			rows[i] = truncateDiffLine(rows[i], width, u.unicode)
+			rows[i] = truncateDiffLine(rows[i], width, u.view.unicode)
 		}
 		return rows
 	}
@@ -155,8 +155,8 @@ func (u *UI) remoteLoginRows(width, height int) []string {
 		remaining = remaining[n:]
 	}
 	rows = append(rows, "")
-	if len(u.remoteQR) > 0 && visibleWidth(u.remoteQR[0]) <= width && len(rows)+len(u.remoteQR) <= height {
-		rows = append(rows, u.remoteQR...)
+	if len(u.remote.qr) > 0 && visibleWidth(u.remote.qr[0]) <= width && len(rows)+len(u.remote.qr) <= height {
+		rows = append(rows, u.remote.qr...)
 	} else {
 		rows = append(rows, "Enlarge the terminal or select Save QR as PNG.")
 	}
@@ -164,7 +164,7 @@ func (u *UI) remoteLoginRows(width, height int) []string {
 		return []string{truncateDiffLine("Enlarge the terminal or select Save QR as PNG.", width, false)}
 	}
 	for i := range rows {
-		rows[i] = truncateDiffLine(rows[i], width, u.unicode)
+		rows[i] = truncateDiffLine(rows[i], width, u.view.unicode)
 	}
 	return rows
 }
@@ -172,10 +172,10 @@ func (u *UI) remoteLoginRows(width, height int) []string {
 // OSC 8 keeps the complete target clickable even when the displayed URL wraps.
 // Add it after layout so the secret target never affects measured row widths.
 func (u *UI) remoteLoginHeading(row string) string {
-	if u.remoteLogin == nil || u.remoteLogin.URL == "" || (!u.remoteLogin.OpenAccess && !time.Now().Before(u.remoteLogin.ExpiresAt)) {
+	if u.remote.login == nil || u.remote.login.URL == "" || (!u.remote.login.OpenAccess && !time.Now().Before(u.remote.login.ExpiresAt)) {
 		return row
 	}
-	return terminalLink(row, u.remoteLogin.URL)
+	return terminalLink(row, u.remote.login.URL)
 }
 
 func terminalLink(label, target string) string {

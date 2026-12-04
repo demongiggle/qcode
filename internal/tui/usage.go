@@ -8,7 +8,7 @@ import (
 )
 
 func (u *UI) usageLabel() string {
-	return usageLabelFor(u.runner, u.unicode)
+	return usageLabelFor(u.runner, u.view.unicode)
 }
 
 func usageLabelFor(value Runner, unicode bool) string {
@@ -160,12 +160,12 @@ func formatUsageReport(s llm.SessionUsage) string {
 // to run while that agent is working.
 func (u *UI) handleUsageCommand(fields []string) {
 	if len(fields) != 1 {
-		u.printSystemMessage(yellow + "Usage: /usage" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /usage" + reset)
 		return
 	}
 	runner, ok := u.runner.(interface{ SessionUsage() llm.SessionUsage })
 	if !ok {
-		u.printSystemMessage(yellow + "Usage is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Usage is unavailable." + reset)
 		return
 	}
 	report := formatUsageReport(runner.SessionUsage())
@@ -177,7 +177,7 @@ func (u *UI) handleUsageCommand(fields []string) {
 			report += "\n  Last cache comparison: " + summary
 		}
 	}
-	u.printSystemMessage(report)
+	u.view.PrintSystemMessage(report)
 }
 
 func compactTokenUnit(tokens, unit int, suffix string) string {

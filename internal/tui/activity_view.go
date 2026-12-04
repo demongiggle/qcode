@@ -22,8 +22,8 @@ func (d *agentDisplay) NewDetailGroup(inline bool) io.Writer {
 
 func (g *outputGroup) StartAction(operation, label, summary string) {
 	d := g.display
-	d.ui.screenMu.Lock()
-	defer d.ui.screenMu.Unlock()
+	d.ui.view.Lock()
+	defer d.ui.view.Unlock()
 	g.operation = operation
 	if operation == "thinking" {
 		g.started = time.Now()
@@ -39,8 +39,8 @@ func (g *outputGroup) StartAction(operation, label, summary string) {
 
 func (g *outputGroup) EndAction(completed string) {
 	d := g.display
-	d.ui.screenMu.Lock()
-	defer d.ui.screenMu.Unlock()
+	d.ui.view.Lock()
+	defer d.ui.view.Unlock()
 	g.clearPreviewLocked()
 	if g.operation == "thinking" && !g.started.IsZero() {
 		duration := time.Since(g.started)
@@ -77,15 +77,15 @@ func (g *outputGroup) EndAction(completed string) {
 // tool header. It is replaced by the normal formatted write at the boundary.
 func (g *outputGroup) SetPreview(text string, partial bool) {
 	d := g.display
-	d.ui.screenMu.Lock()
-	defer d.ui.screenMu.Unlock()
+	d.ui.view.Lock()
+	defer d.ui.view.Unlock()
 	if text == g.preview {
 		return
 	}
 	g.clearPreviewLocked()
 	if text != "" {
 		g.partial = partial
-		g.preview = sanitizeDiffLine(d.ui.redaction.Text(redaction.Terminal, text), "<ESC>")
+		g.preview = sanitizeDiffLine(d.ui.view.redaction.Text(redaction.Terminal, text), "<ESC>")
 		d.preview = g
 	}
 	d.activityChangedLocked()
@@ -99,7 +99,7 @@ func (g *outputGroup) clearPreviewLocked() {
 }
 
 func (d *agentDisplay) actionLabel(text string) string {
-	return strings.Join(strings.Fields(sanitizeDiffLine(d.ui.redaction.Text(redaction.Terminal, text), "<ESC>")), " ")
+	return strings.Join(strings.Fields(sanitizeDiffLine(d.ui.view.redaction.Text(redaction.Terminal, text), "<ESC>")), " ")
 }
 
 func (d *agentDisplay) activityChangedLocked() {
@@ -107,27 +107,27 @@ func (d *agentDisplay) activityChangedLocked() {
 		return
 	}
 	d.ui.signalPresentation()
-	if d.ui.fixedInput && d.ui.activeAgent == d.id {
-		d.ui.paintFixedLocked(0)
+	if d.ui.view.fixedInput && d.ui.activeAgent == d.id {
+		d.ui.termView().PaintFixedLocked(0)
 	}
 }
 
-func (u *UI) toggleActivityDetails() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if d, ok := u.display.(*agentDisplay); ok {
+func (v *TerminalView) ToggleActivityDetails() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if d, ok := v.display.(*agentDisplay); ok {
 		d.details = !d.details
-		u.repaintActiveLocked(0)
+		v.RepaintActiveLocked(0)
 	}
 }
 
-func (u *UI) displaySnapshotLocked(processing bool) historySnapshot {
-	if d, ok := u.display.(*agentDisplay); ok && u.fixedInput {
+func (v *TerminalView) DisplaySnapshotLocked(processing bool) historySnapshot {
+	if d, ok := v.display.(*agentDisplay); ok && v.fixedInput {
 		d.history.mu.Lock()
 		defer d.history.mu.Unlock()
-		return d.projectLocked(d.rawViewLocked(true), d.details, u.width, processing)
+		return d.projectLocked(d.rawViewLocked(true), d.details, v.width, processing)
 	}
-	return u.display.Snapshot()
+	return v.display.Snapshot()
 }
 
 // The final logical line can still be in the Markdown renderer. Overlay its
@@ -156,11 +156,11 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 	lastAction := ""
 	actionIndex := -1
 	var commands []string
-	color := width > 0 && d.ui.out != nil && ColorEnabled(d.ui.out)
+	color := width > 0 && d.ui.view.ColorEnabled()
 	finishAction := func(hint string) {
 		if actionIndex >= 0 && width > 0 {
 			line := &result.lines[actionIndex]
-			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.unicode, color)
+			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.view.unicode, color)
 		}
 		actionIndex = -1
 	}

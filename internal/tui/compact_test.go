@@ -83,8 +83,8 @@ func TestTabSwitchDuringManualCompaction(t *testing.T) {
 	if !manager.submitted {
 		t.Fatal("compaction was not submitted to the agent queue")
 	}
-	u.input.route([]byte(altNextTab))
-	u.handlePendingTabSwitch()
+	u.inputController.input.route([]byte(altNextTab))
+	u.inputCtrl().HandlePendingTabSwitch()
 	if u.activeAgent != "agent-1" {
 		t.Fatalf("tab switch during compaction selected %s", u.activeAgent)
 	}

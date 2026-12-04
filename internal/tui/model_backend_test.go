@@ -34,11 +34,11 @@ func TestSetModelCommandWarnsOnBackendChange(t *testing.T) {
 		models: []string{"minimax-m3", "muse-spark-1.3-contributor"},
 	}
 	u := &UI{
-		runner:   runner,
-		display:  newHistoryWriter(&output),
-		input:    newInterruptReader(strings.NewReader("")),
-		provider: "opencode-go",
-		model:    "minimax-m3",
+		runner:          runner,
+		inputController: InputController{input: newInterruptReader(strings.NewReader(""))},
+		provider:        "opencode-go",
+		model:           "minimax-m3",
+		view:            TerminalView{display: newHistoryWriter(&output)},
 	}
 	u.setModelCommand(context.Background(), []string{"/model", "muse-spark-1.3-contributor"})
 	if !strings.Contains(output.String(), "History kept. This model uses a different backend") {
@@ -58,11 +58,11 @@ func TestSetModelCommandQuietOnSameBackend(t *testing.T) {
 		models: []string{"minimax-m3", "minimax-m2.7"},
 	}
 	u := &UI{
-		runner:   runner,
-		display:  newHistoryWriter(&output),
-		input:    newInterruptReader(strings.NewReader("")),
-		provider: "opencode-go",
-		model:    "minimax-m3",
+		runner:          runner,
+		inputController: InputController{input: newInterruptReader(strings.NewReader(""))},
+		provider:        "opencode-go",
+		model:           "minimax-m3",
+		view:            TerminalView{display: newHistoryWriter(&output)},
 	}
 	u.setModelCommand(context.Background(), []string{"/model", "minimax-m2.7"})
 	if strings.Contains(output.String(), "History kept.") {

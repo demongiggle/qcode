@@ -9,11 +9,8 @@ import (
 	qtheme "qcode/internal/theme"
 )
 
-type latestPromptReader interface {
+type latestPromptController interface {
 	LatestPrompt(string) string
-}
-
-type latestPromptClearer interface {
 	ClearLatestPrompt(string)
 }
 
@@ -21,26 +18,26 @@ func latestPromptMarker(unicode bool) string { return interfaceGlyph(unicode, "â
 
 // The region uses up to three prompt rows. On small screens it gives space
 // back to the transcript and composer.
-func (u *UI) latestPromptRegionRowsLocked(available int) []string {
-	return u.latestPromptRowsLocked(min(3, available))
+func (v *TerminalView) LatestPromptRegionRowsLocked(available int) []string {
+	return v.LatestPromptRowsLocked(min(3, available))
 }
 
-// latestPromptRows keeps literal user text out of the markdown and ANSI parsers.
+// LatestPromptRowsLocked keeps literal user text out of the markdown and ANSI parsers.
 // Filtering happens before wrapping so secrets spanning rows remain protected.
-func (u *UI) latestPromptRowsLocked(limit int) []string {
-	if u.commandViewActive {
+func (v *TerminalView) LatestPromptRowsLocked(limit int) []string {
+	if v.commandViewActive {
 		return nil
 	}
-	source, ok := u.manager.(latestPromptReader)
+	source, ok := v.manager().(latestPromptController)
 	if !ok || limit <= 0 {
 		return nil
 	}
-	text := u.redaction.Text(redaction.Terminal, source.LatestPrompt(u.activeAgent))
-	color := u.out != nil && ColorEnabled(u.out)
-	rows := latestPromptRows(text, u.width, limit, u.unicode, color)
+	text := v.redaction.Text(redaction.Terminal, source.LatestPrompt(v.activeAgentID()))
+	color := v.ColorEnabled()
+	rows := latestPromptRows(text, v.width, limit, v.unicode, color)
 	if color {
 		for i, row := range rows {
-			rows[i] = paintLatestPromptBackground(row, u.width, u.currentTheme())
+			rows[i] = paintLatestPromptBackground(row, v.width, v.CurrentTheme())
 		}
 	}
 	return rows
@@ -111,8 +108,8 @@ func latestPromptRows(text string, width, limit int, unicode, color bool) []stri
 	return rows
 }
 
-// Caller holds screenMu. The same boundary is used by transcript paging and
+// Caller holds TerminalView.mu. The same boundary is used by transcript paging and
 // selectors that draw absolute rows, including plan and history viewers.
-func (u *UI) latestPromptStartLocked() int {
-	return 2 + len(u.latestPromptRegionRowsLocked(u.height-u.statusLinesLocked()-5))
+func (v *TerminalView) LatestPromptStartLocked() int {
+	return 2 + len(v.LatestPromptRegionRowsLocked(v.height-v.StatusLinesLocked()-5))
 }

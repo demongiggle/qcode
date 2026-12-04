@@ -24,7 +24,7 @@ func (s *SavedSessionSelection) Input() io.Reader { return s.input }
 
 func (s *SavedSessionSelection) NewUI(in, out *os.File, provider, model string) *UI {
 	u := newUI(in, out, s.input, nil, provider, model, s.Workspace)
-	u.startupSessionID = s.id
+	u.startup.sessionID = s.id
 	return u
 }
 

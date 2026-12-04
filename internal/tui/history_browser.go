@@ -304,47 +304,42 @@ type historyViewWriter struct {
 func (w historyViewWriter) firstOutputRow() int { return max(2, w.start) }
 
 func (w historyViewWriter) Write(data []byte) (int, error) {
-	w.ui.screenMu.Lock()
-	defer w.ui.screenMu.Unlock()
-	return w.ui.out.Write(data)
+	w.ui.view.mu.Lock()
+	defer w.ui.view.mu.Unlock()
+	return w.ui.view.out.Write(data)
 }
 
 func (u *UI) showHistory(ctx context.Context) {
 	reader, ok := u.manager.(workHistoryReader)
 	if u.manager == nil || !ok {
-		u.printSystemMessage(yellow + "History is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "History is unavailable." + reset)
 		return
 	}
-	if u.input == nil || u.out == nil || !u.fixedInput {
-		u.printSystemMessage(yellow + "History requires an interactive terminal." + reset)
+	if u.inputController.Reader() == nil || u.view.out == nil || !u.view.fixedInput {
+		u.view.PrintSystemMessage(yellow + "History requires an interactive terminal." + reset)
 		return
 	}
 
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	agentID := u.activeAgent
-	u.screenMu.Unlock()
-	records := completedAgentHistory(redaction.Copy(u.redaction, redaction.Terminal, reader.WorkRecords()), agentID)
+	u.view.mu.Unlock()
+	records := completedAgentHistory(redaction.Copy(u.view.redaction, redaction.Terminal, reader.WorkRecords()), agentID)
 	if len(records) == 0 {
-		u.printSystemMessage(dim + "No completed prompts for the active agent." + reset)
+		u.view.PrintSystemMessage(dim + "No completed prompts for the active agent." + reset)
 		return
 	}
 	agentName := agentID
 	if summary, err := u.manager.Summary(agentID); err == nil && summary.Name != "" {
-		agentName = u.redaction.Text(redaction.Terminal, summary.Name)
+		agentName = u.view.redaction.Text(redaction.Terminal, summary.Name)
 	}
 
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-
-	u.screenMu.Lock()
-	width, start, visible := u.width, u.latestPromptStartLocked(), u.commandViewHeightLocked()
-	u.screenMu.Unlock()
-	err := showHistoryBrowser(u.input, historyViewWriter{ui: u, start: start}, records, agentName, width, max(2, visible), ColorEnabled(u.out), u.unicode)
+	err := u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		width, start, visible := u.view.width, u.termView().LatestPromptStartLocked(), u.termView().CommandViewHeightLocked()
+		u.view.mu.Unlock()
+		return showHistoryBrowser(in, historyViewWriter{ui: u, start: start}, records, agentName, width, max(2, visible), ColorEnabled(u.view.out), u.view.unicode)
+	})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
-		u.printSystemMessage(yellow + "Unable to show history: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to show history: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }

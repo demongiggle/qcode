@@ -41,10 +41,10 @@ func TestTerminalRemoteExportsAndClearRedactIndependentCopies(t *testing.T) {
 	u.SetRedaction(policy)
 	manager := &redactionManager{persistenceManager: base, records: []session.WorkRecord{{AgentID: "main", RequestID: "request-1", Prompt: tuiTestSecret, Response: "response " + tuiTestSecret, Status: "completed", Activities: []session.WorkActivity{{Summary: "shell " + tuiTestSecret}}}}, queued: []session.QueuedPrompt{{RequestID: "queue-1", Prompt: tuiTestSecret}}}
 	u.setTestAgentManager(manager)
-	fmt.Fprintln(u.display, "old output "+tuiTestSecret)
-	u.display.Clear()
-	fmt.Fprintln(u.display, "new output "+tuiTestSecret)
-	original := strings.Join(u.display.Lines(), "\n")
+	fmt.Fprintln(u.view.display, "old output "+tuiTestSecret)
+	u.view.display.Clear()
+	fmt.Fprintln(u.view.display, "new output "+tuiTestSecret)
+	original := strings.Join(u.view.display.Lines(), "\n")
 	for _, mode := range []string{"raw", "pretty"} {
 		document, err := u.GenerateExport(mode)
 		if err != nil {
@@ -62,15 +62,15 @@ func TestTerminalRemoteExportsAndClearRedactIndependentCopies(t *testing.T) {
 	if bytes.Contains(encoded, []byte(tuiTestSecret)) || presentation.Views[1].QueuedPrompts[0].RequestID != "queue-1" {
 		t.Fatal("remote leaked or routing changed")
 	}
-	if strings.Join(u.display.Lines(), "\n") != original || manager.records[0].Prompt != tuiTestSecret || manager.queued[0].Prompt != tuiTestSecret {
+	if strings.Join(u.view.display.Lines(), "\n") != original || manager.records[0].Prompt != tuiTestSecret || manager.queued[0].Prompt != tuiTestSecret {
 		t.Fatal("boundary changed live state")
 	}
 	// Terminal defaults also filter submitted history and system messages.
 	enabled, _ := redaction.New(redaction.Config{}, []string{tuiTestSecret})
 	u.SetRedaction(enabled)
-	u.display.AddLine("> " + tuiTestSecret)
-	u.printSystemMessage("provider failed: " + tuiTestSecret)
-	lines := u.display.Lines()
+	u.view.display.AddLine("> " + tuiTestSecret)
+	u.view.PrintSystemMessage("provider failed: " + tuiTestSecret)
+	lines := u.view.display.Lines()
 	if strings.Contains(strings.Join(lines[len(lines)-4:], "\n"), tuiTestSecret) {
 		t.Fatal("submitted text leaked")
 	}

@@ -49,12 +49,12 @@ func TestFixedRowDiffOverwritesChangedSpan(t *testing.T) {
 
 func TestFixedScreenDoesNotWriteUnchangedVisibleRows(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.renderInput(inputPrompt, "draft", 3)
-	before, _ := u.out.Stat()
-	rows := append([]string(nil), u.inputScreenRows...)
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	before, _ := u.view.out.Stat()
+	rows := append([]string(nil), u.view.inputScreenRows...)
 	rows[2] = reset // Same blank row, with a redundant trailing reset.
-	u.writeFixedScreenLocked(rows, u.inputCursorRow, u.inputCursorColumn)
-	after, _ := u.out.Stat()
+	u.termView().WriteFixedScreenLocked(rows, u.view.inputCursorRow, u.view.inputCursorColumn)
+	after, _ := u.view.out.Stat()
 	if before.Size() != after.Size() {
 		t.Fatal("invisible style change caused terminal output")
 	}
@@ -65,16 +65,16 @@ func TestFixedScreenProgressKeepsTranscriptAndCursor(t *testing.T) {
 	now := time.Now()
 	u.manager = &indicatorManager{layoutManager: u.manager.(*layoutManager),
 		progress: &session.Progress{Summary: "Waiting for model response", StartedAt: now}}
-	_, _ = io.WriteString(u.display, "unchanged transcript\n\rRunning shell (|)")
-	u.renderInput(inputPrompt, "draft", 3)
-	u.drawFixedTaskIndicatorLocked(now)
-	before, _ := u.out.Stat()
+	_, _ = io.WriteString(u.view.display, "unchanged transcript\n\rRunning shell (|)")
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	u.termView().DrawFixedTaskIndicatorLocked(now)
+	before, _ := u.view.out.Stat()
 	for i := 1; i < 10; i++ {
-		_, _ = fmt.Fprintf(u.display, "\rRunning shell (%s)", []string{"|", "/", "-", "\\"}[i%4])
-		u.drawFixedTaskIndicatorLocked(now.Add(time.Duration(i) * 100 * time.Millisecond))
+		_, _ = fmt.Fprintf(u.view.display, "\rRunning shell (%s)", []string{"|", "/", "-", "\\"}[i%4])
+		u.termView().DrawFixedTaskIndicatorLocked(now.Add(time.Duration(i) * 100 * time.Millisecond))
 	}
-	_, _ = io.WriteString(u.display, "\r\x1b[2KDone\n")
-	data, err := os.ReadFile(u.out.Name())
+	_, _ = io.WriteString(u.view.display, "\r\x1b[2KDone\n")
+	data, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,16 +84,16 @@ func TestFixedScreenProgressKeepsTranscriptAndCursor(t *testing.T) {
 			t.Fatalf("progress disturbed unchanged content with %q: %q", unwanted, update)
 		}
 	}
-	screen := newFixedScreen(u.width, u.height)
+	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
-	for row := 1; row <= u.height; row++ {
+	for row := 1; row <= u.view.height; row++ {
 		got := strings.TrimRight(string(screen.rows[row-1]), " ")
-		want := strings.TrimRight(plainHistoryText(u.inputScreenRows[row]), " ")
+		want := strings.TrimRight(plainHistoryText(u.view.inputScreenRows[row]), " ")
 		if got != want {
 			t.Fatalf("row %d = %q, want %q", row, got, want)
 		}
 	}
-	if screen.y+1 != u.inputCursorRow || screen.x+1 != u.inputCursorColumn {
+	if screen.y+1 != u.view.inputCursorRow || screen.x+1 != u.view.inputCursorColumn {
 		t.Fatal("progress moved the input cursor")
 	}
 }

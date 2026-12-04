@@ -33,8 +33,8 @@ func (d *agentDisplay) NewOutputGroup() io.Writer {
 }
 
 func (g *outputGroup) Write(data []byte) (int, error) {
-	g.display.ui.screenMu.Lock()
-	defer g.display.ui.screenMu.Unlock()
+	g.display.ui.view.Lock()
+	defer g.display.ui.view.Unlock()
 	return g.writeLocked(data)
 }
 
@@ -55,7 +55,7 @@ func (g *outputGroup) writeLocked(data []byte) (int, error) {
 
 func (g *outputGroup) prepareLocked(data []byte) []byte {
 	d := g.display
-	data = []byte(d.ui.redaction.Text(redaction.Terminal, string(data)))
+	data = []byte(d.ui.view.redaction.Text(redaction.Terminal, string(data)))
 	if !g.visible {
 		g.pending = append(g.pending, data...)
 		if !visibleGroupText(g.pending) {
@@ -154,8 +154,8 @@ func (w *historyWriter) groupPadding(clearCurrent bool) int {
 }
 
 func (d *agentDisplay) WriteNotice(message string) {
-	d.ui.screenMu.Lock()
-	defer d.ui.screenMu.Unlock()
+	d.ui.view.mu.Lock()
+	defer d.ui.view.mu.Unlock()
 	d.writeEventLocked(message, nil)
 }
 
@@ -163,8 +163,8 @@ func (d *agentDisplay) WriteNotice(message string) {
 // view, and a labelled mark collapses it into a single compact row there.
 func (d *agentDisplay) writeEventLocked(message string, mark *actionMark) {
 	g := &outputGroup{display: d, mark: mark}
-	message = d.ui.redaction.Text(redaction.Terminal, message)
-	formatted := formatNotice(message, d.ui.unicode, d.ui.out != nil && ColorEnabled(d.ui.out))
+	message = d.ui.view.redaction.Text(redaction.Terminal, message)
+	formatted := formatNotice(message, d.ui.view.unicode, d.ui.view.out != nil && ColorEnabled(d.ui.view.out))
 	_, _ = g.writeLocked([]byte(formatted + "\n"))
 }
 

@@ -77,47 +77,47 @@ func TestPinnedPromptPreservesHistoryAndComposer(t *testing.T) {
 	u, frame := layoutFixture(t)
 	m := u.manager.(*layoutManager)
 	m.latest = map[string]string{"main": "first\nsecond\nthird\nfourth", "agent-1": "other tab"}
-	u.unicode = true
+	u.view.unicode = true
 	for i := 0; i < 80; i++ {
-		u.display.AddLine(fmt.Sprintf("history %d", i))
+		u.view.display.AddLine(fmt.Sprintf("history %d", i))
 	}
-	u.renderInput(inputPrompt, "draft 界", 3)
-	cursorRow, cursorCol := u.inputCursorRow, u.inputCursorColumn
-	if u.inputScreenRows[2] != "✦ first" || u.inputScreenRows[4] != "third…" || !strings.Contains(frame(), "history 79") {
+	u.termView().RenderInput(inputPrompt, "draft 界", 3)
+	cursorRow, cursorCol := u.view.inputCursorRow, u.view.inputCursorColumn
+	if u.view.inputScreenRows[2] != "✦ first" || u.view.inputScreenRows[4] != "third…" || !strings.Contains(frame(), "history 79") {
 		t.Fatalf("prompt is not above transcript: %q", frame())
 	}
-	u.showPage(1)
-	anchor := u.activeViewportLocked().anchor
+	u.termView().ShowPage(1)
+	anchor := u.termView().ActiveViewportLocked().anchor
 	m.latest["main"] = "a delivered steer with a different height"
-	_, _ = io.WriteString(u.display, "streamed output\n")
-	if u.activeViewportLocked().anchor != anchor || !u.activeViewportLocked().browsing {
+	_, _ = io.WriteString(u.view.display, "streamed output\n")
+	if u.termView().ActiveViewportLocked().anchor != anchor || !u.termView().ActiveViewportLocked().browsing {
 		t.Fatal("prompt update or streaming moved the reading anchor")
 	}
-	if u.inputCursorRow != cursorRow || u.inputCursorColumn != cursorCol || u.inputText != "draft 界" {
+	if u.view.inputCursorRow != cursorRow || u.view.inputCursorColumn != cursorCol || u.view.inputText != "draft 界" {
 		t.Fatal("prompt update or streaming moved the composer")
 	}
-	u.width = 30
-	u.repaintActive()
-	if u.activeViewportLocked().anchor != anchor || !u.activeViewportLocked().browsing {
+	u.view.width = 30
+	u.termView().RepaintActive()
+	if u.termView().ActiveViewportLocked().anchor != anchor || !u.termView().ActiveViewportLocked().browsing {
 		t.Fatal("resize moved the reading anchor")
 	}
-	u.showPage(-1)
-	u.showHistoryBoundary(false)
-	if !strings.Contains(frame(), "streamed output") || u.activeViewportLocked().browsing {
+	u.termView().ShowPage(-1)
+	u.termView().ShowHistoryBoundary(false)
+	if !strings.Contains(frame(), "streamed output") || u.termView().ActiveViewportLocked().browsing {
 		t.Fatal("paging did not return to live output")
 	}
 	u.activeAgent = "agent-1"
-	u.renderInput(inputPrompt, "other draft", 2)
-	if u.inputScreenRows[2] != "✦ other tab" {
+	u.termView().RenderInput(inputPrompt, "other draft", 2)
+	if u.view.inputScreenRows[2] != "✦ other tab" {
 		t.Fatal("tab switch retained the other agent's prompt")
 	}
-	u.display.Clear()
-	u.repaintActive()
-	if u.inputScreenRows[2] != "✦ other tab" {
+	u.view.display.Clear()
+	u.termView().RepaintActive()
+	if u.view.inputScreenRows[2] != "✦ other tab" {
 		t.Fatal("clearing output removed the pin")
 	}
 	m.latest["agent-1"] = ""
-	u.repaintActive()
+	u.termView().RepaintActive()
 	if strings.Contains(frame(), "✦") {
 		t.Fatal("empty prompt left a pinned region")
 	}
@@ -144,8 +144,8 @@ func TestPinnedPromptBackgroundFillsEveryColumn(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	u, _ := layoutFixture(t)
 	u.manager.(*layoutManager).latest = map[string]string{"main": "hello"}
-	u.renderInput(inputPrompt, "", 0)
-	if u.inputScreenRows[2] != "* hello" {
+	u.termView().RenderInput(inputPrompt, "", 0)
+	if u.view.inputScreenRows[2] != "* hello" {
 		t.Fatal("NO_COLOR decorated the prompt")
 	}
 }
@@ -155,13 +155,13 @@ func TestPinnedPromptYieldsSpaceOnCrampedScreens(t *testing.T) {
 	u.manager.(*layoutManager).latest = map[string]string{"main": strings.Repeat("界 long prompt\n", 100)}
 	for _, height := range []int{1, 2, 3, 4, 5, 6, 7, 8, 10, 24} {
 		for _, width := range []int{1, 8, 40} {
-			u.height, u.width = height, width
-			u.renderInput(inputPrompt, strings.Repeat("draft", 50), 120)
-			if u.inputCursorRow < 1 || u.inputCursorRow > height || u.inputCursorColumn < 1 || u.inputCursorColumn > width {
-				t.Fatalf("%dx%d cursor = %d,%d", width, height, u.inputCursorRow, u.inputCursorColumn)
+			u.view.height, u.view.width = height, width
+			u.termView().RenderInput(inputPrompt, strings.Repeat("draft", 50), 120)
+			if u.view.inputCursorRow < 1 || u.view.inputCursorRow > height || u.view.inputCursorColumn < 1 || u.view.inputCursorColumn > width {
+				t.Fatalf("%dx%d cursor = %d,%d", width, height, u.view.inputCursorRow, u.view.inputCursorColumn)
 			}
-			if height >= 8 && u.activeViewportLocked().visibleRows < 2 {
-				t.Fatalf("%dx%d has only %d output rows", width, height, u.activeViewportLocked().visibleRows)
+			if height >= 8 && u.termView().ActiveViewportLocked().visibleRows < 2 {
+				t.Fatalf("%dx%d has only %d output rows", width, height, u.termView().ActiveViewportLocked().visibleRows)
 			}
 		}
 	}
@@ -170,44 +170,44 @@ func TestPinnedPromptYieldsSpaceOnCrampedScreens(t *testing.T) {
 func TestPinnedPromptHidesInCommandViewsAndReturnsAfterwards(t *testing.T) {
 	u, _ := layoutFixture(t)
 	u.manager.(*layoutManager).latest = map[string]string{"main": "one\ntwo\nthree"}
-	u.renderInput(inputPrompt, "draft", 3)
-	before := fileSize(t, u.out)
-	u.beginRawSelector()
-	data, _ := os.ReadFile(u.out.Name())
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	before := fileSize(t, u.view.out)
+	u.termView().BeginRawSelector()
+	data, _ := os.ReadFile(u.view.out.Name())
 	if !strings.Contains(string(data[before:]), "\x1b[2;22r\x1b[2;1H") || !strings.Contains(string(data[before:]), "\x1b[2;1H\x1b[2K") {
 		t.Fatal("command view did not hide the pinned prompt")
 	}
-	for _, writer := range []io.Writer{planViewWriter{ui: u, start: u.latestPromptStartLocked()}, historyViewWriter{ui: u, start: u.latestPromptStartLocked()}} {
-		before = fileSize(t, u.out)
+	for _, writer := range []io.Writer{planViewWriter{ui: u, start: u.termView().LatestPromptStartLocked()}, historyViewWriter{ui: u, start: u.termView().LatestPromptStartLocked()}} {
+		before = fileSize(t, u.view.out)
 		renderPlanPager(writer, newPlanPager("plan", 80), 80, 2, false)
-		data, _ = os.ReadFile(u.out.Name())
+		data, _ = os.ReadFile(u.view.out.Name())
 		if !strings.Contains(string(data[before:]), "\x1b[2;1H") {
 			t.Fatal("pager did not use space freed by the pinned prompt")
 		}
 	}
-	u.endRawSelector()
+	u.termView().EndRawSelector()
 	u.showRemoteLogin(RemoteLogin{URL: "https://example.test/#login=secret", ExpiresAt: time.Now().Add(time.Minute)})
 	t.Cleanup(u.clearRemoteLogin)
-	if u.inputScreenRows[2] != "* one" || strings.TrimSpace(u.inputScreenRows[5]) != "" || !strings.Contains(u.inputScreenRows[6], "Remote login") {
+	if u.view.inputScreenRows[2] != "* one" || strings.TrimSpace(u.view.inputScreenRows[5]) != "" || !strings.Contains(u.view.inputScreenRows[6], "Remote login") {
 		t.Fatal("login view overwrote the pinned prompt")
 	}
 }
 
 func TestLatestPromptRedactionAndRemoteThemeUpdates(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.redaction, _ = redaction.New(redaction.Config{}, []string{tuiTestSecret})
+	u.view.redaction, _ = redaction.New(redaction.Config{}, []string{tuiTestSecret})
 	u.manager.(*layoutManager).latest = map[string]string{"main": "literal <b>\n" + tuiTestSecret}
-	u.views["main"] = &agentView{id: "main", display: u.display.(*agentDisplay)}
-	u.width = 12
-	u.renderInput(inputPrompt, "", 0)
-	if strings.Contains(strings.Join(u.inputScreenRows, ""), tuiTestSecret) {
+	u.views["main"] = &agentView{id: "main", display: u.view.display.(*agentDisplay)}
+	u.view.width = 12
+	u.termView().RenderInput(inputPrompt, "", 0)
+	if strings.Contains(strings.Join(u.view.inputScreenRows, ""), tuiTestSecret) {
 		t.Fatal("terminal prompt disclosed a secret split across rows")
 	}
 	p := u.RemotePresentation()
 	if p.Views[0].LatestPrompt != "literal <b>\n"+redaction.Marker || p.PromptColor != "#d58cff" || p.PromptMarker != "*" || p.PromptBackground != "#372846" {
 		t.Fatalf("remote prompt = %+v", p)
 	}
-	u.presentationSubs = map[uint64]chan struct{}{}
+	u.remote.presentationSubs = map[uint64]chan struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	updates := u.SubscribePresentation(ctx)
@@ -225,17 +225,17 @@ func TestLatestPromptRedactionAndRemoteThemeUpdates(t *testing.T) {
 	if p := u.RemotePresentation(); p.PromptBackground == "#372846" || p.PromptBackground == "" {
 		t.Fatalf("theme change retained the default prompt background: %q", p.PromptBackground)
 	}
-	u.unicode = true
+	u.view.unicode = true
 	if p := u.RemotePresentation(); p.PromptMarker != "✦" {
 		t.Fatalf("remote Unicode marker = %q", p.PromptMarker)
 	}
-	snap, err := FilterSnapshot(u.redaction, session.Snapshot{Agents: []session.SavedAgent{{LatestPrompt: tuiTestSecret}}})
+	snap, err := FilterSnapshot(u.view.redaction, session.Snapshot{Agents: []session.SavedAgent{{LatestPrompt: tuiTestSecret}}})
 	if err != nil || snap.Agents[0].LatestPrompt != redaction.Marker {
 		t.Fatalf("persisted prompt = %+v, %v", snap, err)
 	}
 	disabled := false
 	policy, _ := redaction.New(redaction.Config{Terminal: &disabled, Remote: &disabled, Persistence: &disabled}, nil)
-	u.redaction = policy
+	u.view.redaction = policy
 	if u.RemotePresentation().Views[0].LatestPrompt != "literal <b>\n"+tuiTestSecret {
 		t.Fatal("disabled remote policy still redacted the prompt")
 	}

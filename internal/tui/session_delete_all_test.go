@@ -101,7 +101,7 @@ func TestDeleteAllSavedSessionsStartsFreshAndDeletesOtherEntries(t *testing.T) {
 		}
 	}
 	for _, key := range []byte("\x04" + arrowDownSequence + "\r") {
-		u.input.data <- key
+		u.inputController.input.data <- key
 	}
 	u.resumeSession()
 	defer u.shutdownAgentManager()
@@ -117,7 +117,7 @@ func TestDeleteAllSavedSessionsStartsFreshAndDeletesOtherEntries(t *testing.T) {
 			t.Fatal("metadata remains", metadata, err)
 		}
 	}
-	output, _ := os.ReadFile(u.out.Name())
+	output, _ := os.ReadFile(u.view.out.Name())
 	if !strings.Contains(string(output), "All tabs, drafts, and conversation history will be cleared.") {
 		t.Fatal("bulk confirmation did not warn about current session")
 	}

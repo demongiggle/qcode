@@ -50,11 +50,11 @@ func newProviderUI(t *testing.T, keys string) (*UI, *control.Host, *runtimePrefe
 	}
 	t.Cleanup(func() { out.Close() })
 	u := New(nil, out, nil, "ollama", "shared", t.TempDir())
-	u.input = newInterruptReader(strings.NewReader(""))
+	u.inputController.input = newInterruptReader(strings.NewReader(""))
 	for _, key := range []byte(keys) {
-		u.input.data <- key
+		u.inputController.input.data <- key
 	}
-	close(u.input.data)
+	close(u.inputController.input.data)
 	h := control.NewHost(context.Background(), 5)
 	u.SetAgentManager(h)
 	create := func(id, name, model string, main bool, backend session.CreationBackend) (*agent.Agent, error) {
@@ -152,7 +152,7 @@ func TestProviderSwitchKeepsModelHistoryAndOtherTabs(t *testing.T) {
 	if _, err := h.SubmitAndWait(context.Background(), "main", "keep history"); err != nil {
 		t.Fatal(err)
 	}
-	u.drafts[child.ID] = "unfinished draft"
+	u.inputController.drafts[child.ID] = "unfinished draft"
 	before := providerState(t, h, "main")
 	u.handleProviderCommand(context.Background(), []string{"/provider", "openai"})
 	after := providerState(t, h, "main")
@@ -165,7 +165,7 @@ func TestProviderSwitchKeepsModelHistoryAndOtherTabs(t *testing.T) {
 	if u.provider != "openai" || u.views["main"].provider != "openai" || recorder.providerCalls != 1 || recorder.provider != "openai" {
 		t.Fatalf("presentation/default mismatch: %+v", recorder)
 	}
-	if providerState(t, h, child.ID).Provider != "ollama" || u.drafts[child.ID] != "unfinished draft" {
+	if providerState(t, h, child.ID).Provider != "ollama" || u.inputController.drafts[child.ID] != "unfinished draft" {
 		t.Fatal("other tab changed")
 	}
 	if !strings.Contains(providerOutput(u, "main"), "History kept.") {
@@ -275,9 +275,9 @@ func TestProviderSwitchPrefersRememberedOverSharedModelName(t *testing.T) {
 		t.Fatalf("shared model not kept: %+v", got)
 	}
 	// Simulate /model other on openai, then switch back and forth.
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	u.model = "other"
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	u.RememberProviderModel("openai", "other", "")
 	u.handleProviderCommand(context.Background(), []string{"/provider", "ollama"})
 	if got := providerState(t, h, "main"); got.Model != "shared" {
@@ -432,8 +432,8 @@ func TestMixedProviderPresentationResumesEachTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.handleProviderCommand(context.Background(), []string{"/provider", "chatgpt"})
-	u.drafts["main"] = "main draft"
-	u.drafts[child.ID] = "worker draft"
+	u.inputController.drafts["main"] = "main draft"
+	u.inputController.drafts[child.ID] = "worker draft"
 	agents, next := h.SaveAgents()
 	store, err := session.Open(t.TempDir(), u.root)
 	if err != nil {
@@ -482,7 +482,7 @@ func TestMixedProviderPresentationResumesEachTab(t *testing.T) {
 	if u.views["main"].provider != "openai" || u.views[child.ID].provider != "chatgpt" || u.provider != "chatgpt" {
 		t.Fatal("resume reused launch provider")
 	}
-	if u.drafts["main"] != "main draft" || u.drafts[child.ID] != "worker draft" {
+	if u.inputController.drafts["main"] != "main draft" || u.inputController.drafts[child.ID] != "worker draft" {
 		t.Fatal("resume lost drafts")
 	}
 	if err := u.SubmitRemote("browser", "/provider openai"); err == nil {
@@ -492,9 +492,9 @@ func TestMixedProviderPresentationResumesEachTab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	_, hasView := u.views[created.ID]
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if !hasView {
 		t.Fatal("new agent was missing its live view after resume")
 	}

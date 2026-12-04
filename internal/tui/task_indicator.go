@@ -8,9 +8,9 @@ import (
 	"qcode/internal/session"
 )
 
-// watchTaskIndicator refreshes the status bar and shared task indicator for
+// WatchTaskIndicator refreshes the status bar and shared task indicator for
 // whichever tab is active, including while input or a tool is blocking.
-func (u *UI) watchTaskIndicator() func() {
+func (v *TerminalView) WatchTaskIndicator() func() {
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -22,9 +22,9 @@ func (u *UI) watchTaskIndicator() func() {
 		for {
 			select {
 			case <-statusTicker.C:
-				u.refreshStatusBar()
+				v.RefreshStatusBar()
 			case <-indicatorTicker.C:
-				u.drawTaskIndicator()
+				v.DrawTaskIndicator()
 			case <-done:
 				return
 			}
@@ -56,10 +56,10 @@ func (u *UI) waitForAgentEvent(ctx context.Context) error {
 }
 
 func (u *UI) activeAgentRunning() bool {
-	u.screenMu.Lock()
+	u.view.Lock()
 	id := u.activeAgent
 	manager := u.manager
-	u.screenMu.Unlock()
+	u.view.Unlock()
 	if manager == nil {
 		return false
 	}
@@ -67,17 +67,18 @@ func (u *UI) activeAgentRunning() bool {
 	return err == nil && summary.Status == session.StatusRunning
 }
 
-func (u *UI) drawTaskIndicator() {
-	if u.fixedInput {
-		u.screenMu.Lock()
-		u.drawFixedTaskIndicatorLocked(time.Now())
-		u.screenMu.Unlock()
+func (v *TerminalView) DrawTaskIndicator() {
+	if v.fixedInput {
+		v.mu.Lock()
+		v.DrawFixedTaskIndicatorLocked(time.Now())
+		v.mu.Unlock()
 		return
 	}
-	u.screenMu.Lock()
-	id, height, active := u.activeAgent, u.height, u.statusActive
-	manager := u.manager
-	u.screenMu.Unlock()
+	v.mu.Lock()
+	id, height, active := v.activeAgentID(), v.height, v.statusActive
+	manager := v.manager()
+	unicode := v.unicode
+	v.mu.Unlock()
 	if manager == nil || !active || height < 4 {
 		return
 	}
@@ -85,27 +86,27 @@ func (u *UI) drawTaskIndicator() {
 	if err != nil {
 		return
 	}
-	message := taskIndicatorMessage(summary, u.unicode, time.Now())
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.manager != manager || u.activeAgent != id || !u.statusActive || u.height < 4 {
+	message := taskIndicatorMessage(summary, unicode, time.Now())
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.manager() != manager || v.activeAgentID() != id || !v.statusActive || v.height < 4 {
 		return
 	}
-	if u.activeViewportLocked().browsing {
-		message = truncateDiffLine("History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes", u.width, u.unicode)
+	if v.ActiveViewportLocked().browsing {
+		message = truncateDiffLine("History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes", v.width, v.unicode)
 		if summary.Status == session.StatusRunning {
-			message = truncateDiffLine("Running | History paused | Up/Down PgUp/PgDn | Ctrl+C cancel", u.width, u.unicode)
+			message = truncateDiffLine("Running | History paused | Up/Down PgUp/PgDn | Ctrl+C cancel", v.width, v.unicode)
 		}
 	}
-	if u.taskIndicatorText == message {
+	if v.taskIndicatorText == message {
 		return
 	}
-	u.taskIndicatorText = message
-	fmt.Fprintf(u.out, "\x1b[s\x1b[?7l\x1b[%d;1H\x1b[2K%s\x1b[?7h\x1b[u", u.statusTaskRowLocked(), renderThemeStatusBarLine(message, u.width, u.outputTheme(), true))
+	v.taskIndicatorText = message
+	fmt.Fprintf(v.out, "\x1b[s\x1b[?7l\x1b[%d;1H\x1b[2K%s\x1b[?7h\x1b[u", v.StatusTaskRowLocked(), renderThemeStatusBarLine(message, v.width, v.OutputTheme(), true))
 }
 
-func (u *UI) fixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
-	if d, ok := u.display.(*agentDisplay); ok && !d.details && summary.Progress != nil {
+func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
+	if d, ok := v.display.(*agentDisplay); ok && !d.details && summary.Progress != nil {
 		progress := *summary.Progress
 		switch progress.Summary {
 		case "Waiting for model response", "Receiving model thinking", "Receiving model response":
@@ -113,52 +114,47 @@ func (u *UI) fixedTaskIndicatorMessageLocked(summary session.Summary, now time.T
 			summary.Progress = &progress
 		}
 	}
-	message := taskIndicatorMessage(summary, u.unicode, now)
-	if u.activeViewportLocked().browsing {
+	message := taskIndicatorMessage(summary, v.unicode, now)
+	if v.ActiveViewportLocked().browsing {
 		message = "History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes"
 	}
-	return truncateDiffLine(message, u.width, u.unicode)
+	return truncateDiffLine(message, v.width, v.unicode)
 }
 
 // Timer ticks update only the indicator row. Rebuilding the transcript here
 // makes idle CPU and every spinner frame grow with the conversation history.
-func (u *UI) drawFixedTaskIndicatorLocked(now time.Time) {
-	if u.commandViewActive {
+func (v *TerminalView) DrawFixedTaskIndicatorLocked(now time.Time) {
+	if v.commandViewActive {
 		return
 	}
-	if u.input != nil {
-		u.input.mu.Lock()
-		raw := u.input.raw
-		u.input.mu.Unlock()
-		if raw {
-			return
-		}
-	}
-	if u.inputFrame == "" || len(u.inputScreenRows) != u.height+1 {
-		u.paintFixedLocked(0)
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.IsRaw() {
 		return
 	}
-	if u.inputTaskRow <= 0 {
+	if v.inputFrame == "" || len(v.inputScreenRows) != v.height+1 {
+		v.PaintFixedLocked(0)
+		return
+	}
+	if v.inputTaskRow <= 0 {
 		return
 	}
 	var summary session.Summary
-	if u.manager != nil {
-		summary, _ = u.manager.Summary(u.activeAgent)
+	if manager := v.manager(); manager != nil {
+		summary, _ = manager.Summary(v.activeAgentID())
 	}
-	message := u.fixedTaskIndicatorMessageLocked(summary, now)
+	message := v.FixedTaskIndicatorMessageLocked(summary, now)
 	activity := ""
-	if u.inputActivityRow > 0 {
-		activity = u.activityRowLocked(now, summary.Status)
+	if v.inputActivityRow > 0 {
+		activity = v.ActivityRowLocked(now, summary.Status)
 	}
-	if message == u.inputScreenRows[u.inputTaskRow] && (u.inputActivityRow == 0 || activity == u.inputScreenRows[u.inputActivityRow]) {
+	if message == v.inputScreenRows[v.inputTaskRow] && (v.inputActivityRow == 0 || activity == v.inputScreenRows[v.inputActivityRow]) {
 		return
 	}
-	rows := append([]string(nil), u.inputScreenRows...)
-	rows[u.inputTaskRow] = message
-	if u.inputActivityRow > 0 {
-		rows[u.inputActivityRow] = activity
+	rows := append([]string(nil), v.inputScreenRows...)
+	rows[v.inputTaskRow] = message
+	if v.inputActivityRow > 0 {
+		rows[v.inputActivityRow] = activity
 	}
-	u.writeFixedScreenLocked(rows, u.inputCursorRow, u.inputCursorColumn)
+	v.WriteFixedScreenLocked(rows, v.inputCursorRow, v.inputCursorColumn)
 }
 
 func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time.Time) string {
@@ -203,8 +199,8 @@ func activityFrame(unicodeEnabled bool, now time.Time) string {
 	return frames[int(now.UnixMilli()/100)%len(frames)]
 }
 
-func (u *UI) activityRowLocked(now time.Time, status session.Status) string {
-	d, ok := u.display.(*agentDisplay)
+func (v *TerminalView) ActivityRowLocked(now time.Time, status session.Status) string {
+	d, ok := v.display.(*agentDisplay)
 	if !ok || d.live == nil {
 		return ""
 	}
@@ -213,11 +209,11 @@ func (u *UI) activityRowLocked(now time.Time, status session.Status) string {
 	}
 	frame, hint := "", ""
 	if status == session.StatusRunning {
-		frame = activityFrame(u.unicode, now)
+		frame = activityFrame(v.unicode, now)
 		hint = "ctrl+o details"
 		if d.details {
 			hint = "ctrl+o collapse"
 		}
 	}
-	return formatActivityRow(d.live.operation, d.live.label, frame, hint, u.width, u.unicode, u.out != nil && ColorEnabled(u.out))
+	return formatActivityRow(d.live.operation, d.live.label, frame, hint, v.width, v.unicode, v.ColorEnabled())
 }

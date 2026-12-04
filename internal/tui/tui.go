@@ -21,6 +21,7 @@ import (
 
 	"qcode/internal/config"
 	"qcode/internal/prompt"
+	"qcode/internal/question"
 	"qcode/internal/session"
 	"qcode/internal/skills"
 	qtheme "qcode/internal/theme"
@@ -98,10 +99,6 @@ type verboseRunner interface {
 	SetVerbose(bool)
 }
 
-type unicodeRunner interface {
-	SetUnicode(bool)
-}
-
 type modelRunner interface {
 	ListModels(context.Context) ([]string, error)
 }
@@ -117,20 +114,9 @@ type contextRunner interface {
 	RefreshContext(context.Context)
 }
 
-type compactionRunner interface {
-	Compact(context.Context) (string, error)
-}
-
-type sessionRunner interface {
-	ResetSession()
-}
-
-type maxStepsRunner interface {
-	SetMaxSteps(int)
-}
-
-type maxStepsReader interface {
+type maxStepsController interface {
 	MaxSteps() int
+	SetMaxSteps(int)
 }
 
 // RuntimePreferenceWriter persists preferences changed by the TUI. Provider,
@@ -157,17 +143,11 @@ type planController interface {
 	ClearLatestPlan()
 }
 
-type todoController interface {
-	LatestTodoText() (string, bool)
-}
-
 type interactiveController interface {
 	InteractiveMode() bool
 	InteractiveAvailable() bool
 	SetInteractiveMode(bool)
 }
-
-type autoreviewController interface{ SetAutoreviewEnabled(bool) }
 
 type skillPlanController interface {
 	SkillPlanMode() bool
@@ -232,159 +212,118 @@ type AgentController interface {
 	Shutdown()
 }
 
-type UI struct {
-	settingsChangeMu     sync.Mutex
-	redaction            *redaction.Policy
-	observedTaskID       string
-	composerReading      bool
-	deferredInteractions map[string]bool
-	submissionIntent     session.SubmissionIntent
-	fixedInput           bool
-	inputText            string
-	inputLabel           string
-	inputPosition        int
-	inputDisplay         string
-	inputDisplayPosition int
-	inputFrame           string
-	inputScreenRows      []string
-	inputCursorRow       int
-	inputCursorColumn    int
-	inputTaskRow         int
-	inputActivityRow     int
-	terminal             *lineedit.Terminal
-	display              historyDisplay
-	responseWriter       *MarkdownWriter
-	commandMenu          slashCommandMenu
-	input                *interruptReader
-	in                   *os.File
-	out                  *os.File
-	runner               Runner
-	providerNames        []string
-	providerKinds        map[string]string
-	providerFactory      ProviderFactory
-	providerAvailable    ProviderAvailability
-	provider             string
-	model                string
-	providerModels       map[string]string
-	providerThinking     map[string]string
-	root                 string
-	verbose              bool
-	width                int
-	height               int
-	unicode              bool
-	viewport             viewport
-	rowCache             historyRowCache
-	queue                queuePanel
-	todo                 todoPanel
-	todoArchiving        bool
-	statusActive         bool
-	statusBarText        string
-	startupNotice        string
-	startupChoice        bool
-	startupSessionID     string
-	skills               []prompt.SkillSummary
-	skillLocations       []string
-	skillCatalogLoader   skillCatalogLoader
-	skillBodyLoader      skillBodyLoader
-	onSkills             skillChangeFunc
-	consultationCursor   uint64
-	delegationCursor     uint64
-	steeringCursor       uint64 // Guarded by screenMu; persisted with the transcript.
-	manager              AgentController
-	activeAgent          string
-	views                map[string]*agentView
-	screenMu             sync.Mutex
-	drafts               map[string]string
-	approvalMu           sync.Mutex
-	approvals            map[string][]*approvalRequest
-	questionMu           sync.Mutex
-	questions            []*questionRequest
-	questionnaireActive  bool           // Guarded by screenMu; blocks queue while answering inline.
-	questionPanel        *questionPanel // Guarded by screenMu; sticky multi-question status.
-	questionNav          int            // Guarded by screenMu; pending Alt+Left/Right direction.
-	modeDecisionMu       sync.Mutex
-	modeDecisions        []*modeDecisionRequest
-	tabMu                sync.Mutex
-	pendingTab           int
-	pendingClosures      map[string]bool // Guarded by tabMu; applied by the UI goroutine.
-	agentEventsDone      chan struct{}
-	uiEvents             chan struct{}
+type providerCatalog struct {
+	names     []string
+	kinds     map[string]string
+	factory   ProviderFactory
+	available ProviderAvailability
+	models    map[string]string
+	thinking  map[string]string
+}
+
+type skillCatalog struct {
+	items         []prompt.SkillSummary
+	locations     []string
+	catalogLoader skillCatalogLoader
+	bodyLoader    skillBodyLoader
+	onSkills      skillChangeFunc
+}
+
+type startupConfig struct {
+	notice    string
+	choice    bool
+	sessionID string
+}
+
+type eventCursors struct {
+	consultation uint64
+	delegation   uint64
+	steering     uint64 // Guarded by view.mu; persisted with the transcript.
+}
+
+type remoteMirror struct {
+	service              RemoteService
+	login                *RemoteLogin
+	qr                   []string
+	qrFile               string
+	loginTimer           *time.Timer
+	menuMu               sync.Mutex
+	menuActive           bool
+	menuWake             bool
 	presentationMu       sync.Mutex
 	presentationSubs     map[uint64]chan struct{}
 	nextPresentationSub  uint64
 	presentationSequence uint64
-	taskIndicatorText    string
-	demoPrompts          []string
-	demoPromptDelay      time.Duration
-	demoQueueDelay       time.Duration
-	runtimePreferences   RuntimePreferenceWriter
-	memoStore            memoStore
-	persistence          *sessionPersistence
-	statuslineHidden     []string
-	autoreviewEnabled    bool   // Guarded by screenMu; AR badge when true.
-	autoreviewProvider   string // Guarded by screenMu; reviewer backend.
-	autoreviewModel      string // Guarded by screenMu; reviewer model.
-	autoreviewReviewerID string // Guarded by screenMu; reusable reviewer tab.
-	autoreviewRuns       int    // Guarded by screenMu; max reviewer passes per change. Zero means use the default.
-	autoreviewRound      int    // Guarded by screenMu; 0 idle, N means reviewer pass N is in flight.
-	themeMu              sync.RWMutex
-	themePalette         qtheme.Palette
-	remoteService        RemoteService
-	remoteLogin          *RemoteLogin
-	remoteQR             []string
-	remoteQRFile         string
-	remoteLoginTimer     *time.Timer
-	remoteMenuMu         sync.Mutex
-	remoteMenuActive     bool
-	remoteMenuWake       bool
+}
 
-	commandViewActive     bool // Guarded by screenMu; modal command owns the transcript area.
-	commandViewStatusRows int  // Keep the modal footer stable while agent status changes.
+type UI struct {
+	settingsChangeMu   sync.Mutex
+	view               TerminalView
+	inputController    InputController
+	autoreview         AutoreviewController
+	providers          providerCatalog
+	skills             skillCatalog
+	remote             remoteMirror
+	startup            startupConfig
+	cursors            eventCursors
+	runner             Runner
+	manager            AgentController
+	activeAgent        string
+	views              map[string]*agentView
+	provider           string
+	model              string
+	root               string
+	verbose            bool
+	agentEventsDone    chan struct{}
+	uiEvents           chan struct{}
+	runtimePreferences RuntimePreferenceWriter
+	memoStore          memoStore
+	persistence        *sessionPersistence
 }
 
 // SetSkillCatalog configures the optional /skill selector.
 func (u *UI) SetSkillCatalog(skills []prompt.SkillSummary, onChange skillChangeFunc) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.skills = append([]prompt.SkillSummary(nil), skills...)
-	u.onSkills = onChange
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	u.skills.items = append([]prompt.SkillSummary(nil), skills...)
+	u.skills.onSkills = onChange
 }
 
 // SetSkillLocations configures the directories shown by /skill before its
 // selector. Missing directories are intentionally retained in this list.
 func (u *UI) SetSkillLocations(locations []string) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.skillLocations = append([]string(nil), locations...)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	u.skills.locations = append([]string(nil), locations...)
 }
 
 // SetSkillCatalogLoader defers skill discovery until /skill needs the catalog.
 // The loader may refresh the catalog on each command invocation.
 func (u *UI) SetSkillCatalogLoader(loader skillCatalogLoader) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.skillCatalogLoader = loader
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	u.skills.catalogLoader = loader
 }
 
 // SetSkillBodyLoader provides full SKILL.md bodies for always-load skills.
 // It is consulted when the user promotes a skill to always-load.
 func (u *UI) SetSkillBodyLoader(loader skillBodyLoader) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.skillBodyLoader = loader
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	u.skills.bodyLoader = loader
 }
 
 func (u *UI) ensureSkillCatalog() bool {
-	u.screenMu.Lock()
-	loader := u.skillCatalogLoader
-	onSkills := u.onSkills
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	loader := u.skills.catalogLoader
+	onSkills := u.skills.onSkills
+	u.view.mu.Unlock()
 	if loader == nil {
 		return true
 	}
 	summaries, err := loader()
 	if err != nil {
-		u.printSystemMessage(yellow + "Cannot discover skills: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Cannot discover skills: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return false
 	}
 	u.SetSkillCatalog(summaries, onSkills)
@@ -406,79 +345,67 @@ func newUI(in, out *os.File, input *interruptReader, runner Runner, provider, mo
 	responseWriter.SetUnicode(unicodeEnabled)
 	responseWriter.EnableDiffs()
 	u := &UI{
-		terminal:         t,
-		display:          display,
-		responseWriter:   responseWriter,
-		commandMenu:      slashCommandMenu{out: t, color: ColorEnabled(out), width: width},
-		input:            input,
-		in:               in,
-		out:              out,
-		runner:           runner,
-		provider:         provider,
-		model:            model,
-		providerModels:   map[string]string{provider: model},
-		providerThinking: make(map[string]string),
-		root:             root,
-		width:            width,
-		height:           height,
-		unicode:          unicodeEnabled,
-		themePalette:     qtheme.Default(),
-		views:            make(map[string]*agentView),
-		drafts:           make(map[string]string),
-		approvals:        make(map[string][]*approvalRequest),
-		uiEvents:         make(chan struct{}, 1),
-		presentationSubs: make(map[uint64]chan struct{}),
+		view: TerminalView{
+			out:            out,
+			width:          width,
+			height:         height,
+			unicode:        unicodeEnabled,
+			display:        display,
+			responseWriter: responseWriter,
+			commandMenu:    slashCommandMenu{out: t, color: ColorEnabled(out), width: width},
+			themePalette:   qtheme.Default(),
+		},
+		inputController: InputController{
+			in:                   in,
+			terminal:             t,
+			input:                input,
+			drafts:               make(map[string]string),
+			deferredInteractions: make(map[string]bool),
+			approvals:            make(map[string][]*approvalRequest),
+		},
+		providers: providerCatalog{
+			models:   map[string]string{provider: model},
+			thinking: make(map[string]string),
+		},
+		remote: remoteMirror{
+			presentationSubs: make(map[uint64]chan struct{}),
+		},
+		runner:   runner,
+		provider: provider,
+		model:    model,
+		root:     root,
+		views:    make(map[string]*agentView),
+		uiEvents: make(chan struct{}, 1),
 	}
+	u.view.SetHost(uiTerminalViewHost{u})
+	u.autoreview.SetHost(uiAutoreviewHost{u})
+	u.inputController.SetHost(uiInputHost{u})
 	display.history.onChange = u.signalPresentation
 	display.ui = u
-	t.AutoCompleteCallback = u.completeSlashCommand
-	input.setPageHandler(u.showPage)
-	input.setScrollHandler(u.showScroll)
-	input.setHistoryBoundaryHandler(u.showHistoryBoundary)
-	u.terminal.SubmitOnTab = func(line string) bool {
-		u.observeComposerTask()
-		return u.composerReading && u.observedTaskID != "" && strings.TrimSpace(line) != "" && !strings.HasPrefix(strings.TrimSpace(line), "/")
-	}
-	u.deferredInteractions = make(map[string]bool)
-	u.terminal.SubmitOnEscape = func() bool { return true }
-	u.terminal.KeyHandler = func(key rune) bool {
-		if key == '\x0f' { // Ctrl+O
-			u.toggleActivityDetails()
-			return true
-		}
-		u.observeComposerTask()
-		return u.handlePendingPanelKey(key)
-	}
-	input.setQueueHandler(u.toggleQueuePanel)
-	input.setTodoHandler(u.toggleTodoPanel)
-	input.setTabHandler(u.requestTabSwitch)
+	u.inputController.InstallHooks()
 	u.SetRunner(runner)
 	return u
 }
 
-func (u *UI) Writer() io.Writer { return u.display }
+func (u *UI) Writer() io.Writer { return u.view.Display() }
 
-func (u *UI) ResponseWriter() io.Writer { return u.responseWriter }
+func (u *UI) ResponseWriter() io.Writer { return u.view.ResponseWriter() }
 
-func (u *UI) readLine() (string, error) {
-	return u.terminal.ReadLine()
+// ApproveDirectory implements the interactive callback used by sandboxed file
+// tools and request_directory_access.
+func (u *UI) ApproveDirectory(ctx context.Context, requested, proposed string) (string, bool, error) {
+	return u.inputCtrl().ApproveDirectory(ctx, requested, proposed)
 }
 
-func (u *UI) printExitMessage() {
-	p := u.persistence
-	if p == nil {
-		return
-	}
-	failed, saved := p.SaveStatus()
-	if failed {
-		fmt.Fprint(u.out, "\r\nSession save failed. See the error above.\r\n")
-		return
-	}
-	if !saved {
-		fmt.Fprint(u.out, "\r\nNo new conversation to save.\r\n")
-		return
-	}
-	fmt.Fprint(u.out, u.themeOutput(exitMessage(ColorEnabled(u.out))))
+// AgentDirectoryApprover suspends background approval requests until their tab
+// is active, keeping all terminal reads on the UI goroutine.
+func (u *UI) AgentDirectoryApprover(id string) func(context.Context, string, string) (string, bool, error) {
+	return u.inputCtrl().AgentDirectoryApprover(id)
+}
+
+// AgentQuestioner returns the UI bridge for agent questions.
+func (u *UI) AgentQuestioner(id string) question.Questioner {
+	return u.inputCtrl().AgentQuestioner(id)
 }
 
 func exitMessage(color bool) string {
@@ -504,8 +431,8 @@ type AgentViewTarget interface {
 
 // AddAgentView creates an isolated output/history buffer for an agent.
 func (u *UI) AddAgentView(id, provider, model string) (io.Writer, io.Writer) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	view := u.newAgentViewLocked(id, provider, model, false)
 	u.views[id] = view
 	if u.activeAgent == "" || id == "main" {
@@ -521,74 +448,40 @@ func (u *UI) newAgentViewLocked(id, provider, model string, staged bool) *agentV
 		history.onChange = u.signalPresentation
 	}
 	display := &agentDisplay{ui: u, id: id, history: history, staged: staged}
-	response := NewMarkdownWriter(display, ColorEnabled(u.out), u.width)
-	response.SetRedaction(u.redaction)
-	response.SetUnicode(u.unicode)
+	response := NewMarkdownWriter(display, u.view.ColorEnabled(), u.view.width)
+	response.SetRedaction(u.view.redaction)
+	response.SetUnicode(u.view.unicode)
 	response.EnableDiffs()
 	return &agentView{id: id, provider: provider, model: model, display: display, response: response}
 }
 
 func (u *UI) SetAgentSkillHandler(id string, onChange func(names, always []string)) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	if view := u.views[id]; view != nil {
 		view.onSkills = onChange
 		if id == u.activeAgent {
-			u.onSkills = onChange
+			u.skills.onSkills = onChange
 		}
 	}
 }
 
 func (u *UI) RemoveAgentView(id string) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	delete(u.views, id)
-	delete(u.drafts, id)
-	u.screenMu.Unlock()
-	u.approvalMu.Lock()
-	for _, request := range u.approvals[id] {
-		select {
-		case request.result <- approvalResult{err: context.Canceled}:
-		default:
-		}
-	}
-	delete(u.approvals, id)
-	u.approvalMu.Unlock()
-	u.questionMu.Lock()
-	keptQuestions := u.questions[:0]
-	for _, request := range u.questions {
-		if request.agentID == id {
-			select {
-			case request.result <- questionResult{err: context.Canceled}:
-			default:
-			}
-		} else {
-			keptQuestions = append(keptQuestions, request)
-		}
-	}
-	u.questions = keptQuestions
-	u.questionMu.Unlock()
-	u.modeDecisionMu.Lock()
-	keptDecisions := u.modeDecisions[:0]
-	for _, request := range u.modeDecisions {
-		if request.agentID != id {
-			keptDecisions = append(keptDecisions, request)
-		}
-	}
-	u.modeDecisions = keptDecisions
-	u.modeDecisionMu.Unlock()
+	u.view.mu.Unlock()
+	u.inputCtrl().ClearAgentState(id)
 }
 
 func (u *UI) SetAgentManager(manager AgentController) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	u.manager = manager
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	u.startAgentEvents(manager)
 }
 
 func (u *UI) startAgentEvents(manager AgentController) {
-	u.tabMu.Lock()
-	u.pendingClosures = nil
-	u.tabMu.Unlock()
+	u.inputController.ClearPendingClosures()
 	if manager == nil {
 		return
 	}
@@ -612,35 +505,33 @@ func (u *UI) shutdownAgentManager() {
 }
 
 func (u *UI) SetRunner(runner Runner) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	label := u.setRunnerLocked(runner)
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	u.applyRunnerPresentation(runner, label)
 }
 
 func (u *UI) setRunnerLocked(runner Runner) string {
 	u.runner = runner
 	if controller, ok := runner.(skillPlanController); ok && controller.SkillPlanMode() {
-		u.inputLabel = skillPlanInputPrompt
+		u.view.inputLabel = skillPlanInputPrompt
 	} else if controller, ok := runner.(planController); ok && controller.PlanMode() {
-		u.inputLabel = planInputPrompt
+		u.view.inputLabel = planInputPrompt
 	} else {
-		u.inputLabel = inputPrompt
+		u.view.inputLabel = inputPrompt
 	}
-	return u.inputLabel
+	return u.view.inputLabel
 }
 
 func (u *UI) applyRunnerPresentation(runner Runner, label string) {
-	if u.terminal != nil {
-		u.terminal.SetPrompt(label)
-	}
-	u.screenMu.Lock()
-	verbose, unicode := u.verbose, u.unicode
-	u.screenMu.Unlock()
+	u.inputController.SetPrompt(label)
+	u.view.Lock()
+	verbose, unicode := u.verbose, u.view.unicode
+	u.view.Unlock()
 	if configurable, ok := runner.(verboseRunner); ok {
 		configurable.SetVerbose(verbose)
 	}
-	if configurable, ok := runner.(unicodeRunner); ok {
+	if configurable, ok := runner.(interface{ SetUnicode(bool) }); ok {
 		configurable.SetUnicode(unicode)
 	}
 }
@@ -648,8 +539,8 @@ func (u *UI) applyRunnerPresentation(runner Runner, label string) {
 // VerboseEnabled reports whether detailed action traces are enabled. Agent
 // factories use it so agents created after startup mirror the current setting.
 func (u *UI) VerboseEnabled() bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	return u.verbose
 }
 
@@ -657,11 +548,11 @@ func (u *UI) VerboseEnabled() bool {
 // Without this, background agents keep the trace logger's verbose default and
 // print raw start/finish spans even when /verbose is off.
 func (u *UI) applyVerbose() {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	verbose := u.verbose
 	manager := u.manager
 	runner := u.runner
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if manager != nil {
 		for _, summary := range manager.List() {
 			configurable, ok := manager.Runner(summary.ID)
@@ -681,66 +572,21 @@ func (u *UI) applyVerbose() {
 // SetStartupNotice displays sandbox status between the banner and first user
 // prompt. requireChoice offers Continue or Leave before the session starts.
 func (u *UI) SetStartupNotice(message string, requireChoice bool) {
-	u.startupNotice = message
-	u.startupChoice = requireChoice
+	u.startup.notice = message
+	u.startup.choice = requireChoice
 }
 
 // SetRuntimePreferenceWriter enables persistence for interactive preferences.
 func (u *UI) SetRuntimePreferenceWriter(writer RuntimePreferenceWriter) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	u.runtimePreferences = writer
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 }
 
 // SetTheme selects a terminal palette without persisting it. Startup uses the
 // configured value; the /theme command applies and saves interactive choices.
 func (u *UI) SetTheme(id string) error {
-	palette, ok := qtheme.Lookup(id)
-	if !ok {
-		return fmt.Errorf("unknown theme %q", id)
-	}
-	u.setThemePalette(palette)
-	return nil
-}
-
-func (u *UI) setThemePalette(palette qtheme.Palette) {
-	u.themeMu.Lock()
-	u.themePalette = palette
-	u.themeMu.Unlock()
-	u.screenMu.Lock()
-	u.statusBarText = ""
-	u.inputFrame = ""
-	if u.fixedInput {
-		u.paintFixedLocked(0)
-	} else if u.statusActive {
-		u.repaintActiveLocked(0)
-		u.drawStatusBarLocked()
-	}
-	u.screenMu.Unlock()
-	u.signalPresentation()
-}
-
-func (u *UI) currentTheme() qtheme.Palette {
-	u.themeMu.RLock()
-	defer u.themeMu.RUnlock()
-	if u.themePalette.ID == "" {
-		return qtheme.Default()
-	}
-	return u.themePalette
-}
-
-func (u *UI) outputTheme() qtheme.Palette {
-	if u.out == nil || !ColorEnabled(u.out) {
-		return qtheme.Default()
-	}
-	return u.currentTheme()
-}
-
-func (u *UI) themeOutput(text string) string {
-	if u.out == nil || !ColorEnabled(u.out) {
-		return text
-	}
-	return qtheme.TransformANSI(text, u.currentTheme())
+	return u.termView().SetTheme(id)
 }
 
 type themeWriter struct {
@@ -771,206 +617,214 @@ func (w themeWriter) paintRow(line string) string {
 	return qtheme.PaintRow(line, w.width, w.palette)
 }
 
-func (u *UI) themedSelectorWriter() io.Writer {
-	return themeWriter{out: u.terminal, palette: u.currentTheme(), color: u.out != nil && ColorEnabled(u.out), width: u.width}
-}
-
 // SetDemoPromptScript configures prompts that are injected into the line
 // editor after the interactive UI starts. It is used only by --demo to make
 // the asynchronous prompt queue visible in a deterministic recording.
 func (u *UI) SetDemoPromptScript(prompts []string, firstDelay, queueDelay time.Duration) {
-	u.demoPrompts = append([]string(nil), prompts...)
-	u.demoPromptDelay = firstDelay
-	u.demoQueueDelay = queueDelay
+	u.inputController.SetDemoPromptScript(prompts, firstDelay, queueDelay)
 }
 
 func (u *UI) Run(ctx context.Context) error {
 	defer u.clearRemoteLogin()
-	if u.runner == nil {
-		return fmt.Errorf("terminal UI has no agent runner")
-	}
-	if !term.IsTerminal(int(u.in.Fd())) || !term.IsTerminal(int(u.out.Fd())) {
-		u.shutdownAgentManager()
-		return fmt.Errorf("interactive mode requires a terminal. Use `qcode prompt` for one-shot mode")
-	}
-	if runner, ok := u.runner.(contextRunner); ok {
-		runner.RefreshContext(ctx)
-	}
-	state, err := term.MakeRaw(int(u.in.Fd()))
+	teardown, err := u.beginTerminalSession(ctx)
 	if err != nil {
-		u.shutdownAgentManager()
-		return fmt.Errorf("enable terminal mode: %w", err)
+		return err
 	}
-	defer func() {
-		u.terminal.SetBracketedPasteMode(false)
-		u.teardownStatusBar()
-		_ = term.Restore(int(u.in.Fd()), state)
-		u.printExitMessage()
-	}()
-	u.terminal.SetBracketedPasteMode(true)
-	if u.manager != nil {
-		defer func() { u.shutdownAgentManager(); u.closeSession() }()
+	defer teardown()
+	if cont, err := u.runStartupSequence(); err != nil || !cont {
+		return err
 	}
-	u.input.start()
-	u.fixedInput = true
-	u.inputLabel = u.currentInputPrompt()
-	u.terminal.SetPrompt(u.inputLabel)
-	u.terminal.RenderInput = u.renderInput
-	u.setupStatusBar()
-	stopResize := u.watchResize()
-	defer stopResize()
-	stopTaskIndicator := u.watchTaskIndicator()
-	defer stopTaskIndicator()
-	stopSessions := u.watchSessions()
-	defer stopSessions()
-
-	u.printHeader()
-	if u.startupNotice != "" {
-		u.printSystemMessage(yellow + u.startupNotice + reset)
-	}
-	if u.startupChoice {
-		continued, choiceErr := u.readChoice("[c] Continue without sandbox  [l] Leave > ")
-		if choiceErr != nil {
-			if choiceErr == io.EOF {
-				return nil
-			}
-			return choiceErr
-		}
-		if !continued {
-			return nil
-		}
-	}
-	if id := u.startupSessionID; id != "" {
-		if err := u.restoreSession(id); err != nil {
-			return fmt.Errorf("cannot resume saved session: %w", err)
-		}
-		u.activateRestoredTab()
-		if _, err := u.persistence.store.LoadMetadata(id); err != nil {
-			u.printSystemMessage("Session metadata: " + err.Error())
-		}
-	}
-	stopDemoScript := u.startDemoPromptScript(ctx)
+	stopDemoScript := u.inputCtrl().StartDemoPromptScript(ctx)
 	defer stopDemoScript()
 	for {
-		u.handlePendingAgentClosures()
-		u.handlePendingTabSwitch()
-		// Checkpoint on the existing saver; input and tab changes must not
-		// wait for serialization or a synchronous disk flush.
-		u.requestSessionSave()
-		u.handlePendingApproval(ctx)
-		if u.handlePendingQuestions(ctx) {
+		if u.processPendingInteractions(ctx) {
 			continue
 		}
-		u.handlePendingModeDecision(ctx)
-		u.observedTaskID = ""
-		if u.manager != nil {
-			if summary, err := u.manager.Summary(u.activeAgent); err == nil {
-				u.observedTaskID = summary.ActiveTaskID
-			}
-		}
-		u.composerReading = true
-		line, err := u.readLine()
-		u.composerReading = false
-		if u.terminal.SubmissionKey == 27 {
-			u.deferredInteractions[u.activeAgent] = false
-			u.rememberDraft(line)
+		line, escaped, err := u.inputCtrl().ReadComposerLine()
+		if escaped {
 			continue
 		}
-		u.submissionIntent = session.IntentAutomatic
-		if u.terminal.SubmissionKey == '\t' {
-			u.submissionIntent = session.IntentQueue
-		}
-		u.commandMenu.dismiss(u.out)
 		if err != nil {
 			if err == io.EOF {
 				return nil
 			}
 			return err
 		}
-		u.tabMu.Lock()
-		tabPending := u.pendingTab != 0
-		u.tabMu.Unlock()
-		trimmedMemo := strings.TrimSpace(line)
-		if trimmedMemo == "/memo" || strings.HasPrefix(trimmedMemo, "/memo ") || strings.HasPrefix(trimmedMemo, "/memo\t") {
-			u.handleMemoCommand(ctx, trimmedMemo)
-			continue
-		}
-		if !tabPending {
-			u.screenMu.Lock()
-			u.drafts[u.activeAgent] = ""
-			u.screenMu.Unlock()
-		}
-		fullLine := line
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		u.clearRemoteLogin()
-		if line == "/resume" || strings.HasPrefix(line, "/resume ") {
-			fields := strings.Fields(line)
-			if len(fields) > 2 {
-				u.printSystemMessage(yellow + "Usage: /resume [session-id]" + reset)
-			} else if len(fields) == 2 {
-				u.resumeSessionID(fields[1])
-			} else {
-				u.resumeSession()
-			}
-			continue
-		}
-		historyFields := strings.Fields(line)
-		if len(historyFields) > 0 && historyFields[0] == "/history" {
-			fields := historyFields
-			if len(fields) != 1 {
-				u.printSystemMessage(yellow + "Usage: /history" + reset)
-			} else {
-				u.showHistory(ctx)
-			}
-			continue
-		}
-		// Slash commands and the synchronous runner echo here. Manager
-		// prompts are echoed when the agent starts engaging with them, so
-		// steered and queued text stays out of the transcript while pending.
-		if u.manager == nil || strings.HasPrefix(line, "/") {
-			u.echoLine(u.activeAgent, fullLine)
-		}
-		u.resetPage()
-		switch u.dispatchCommand(ctx, line) {
-		case commandHandled:
-			continue
-		case commandExit:
+		if u.handleSubmittedLine(ctx, line) {
 			return nil
 		}
-		u.responseWriter.ResetDiffs()
-		started := time.Now()
+	}
+}
+
+func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
+	if u.runner == nil {
+		return nil, fmt.Errorf("terminal UI has no agent runner")
+	}
+	if !term.IsTerminal(int(u.inputController.In().Fd())) || !term.IsTerminal(int(u.view.out.Fd())) {
+		u.shutdownAgentManager()
+		return nil, fmt.Errorf("interactive mode requires a terminal. Use `qcode prompt` for one-shot mode")
+	}
+	if runner, ok := u.runner.(contextRunner); ok {
+		runner.RefreshContext(ctx)
+	}
+	state, err := term.MakeRaw(int(u.inputController.In().Fd()))
+	if err != nil {
+		u.shutdownAgentManager()
+		return nil, fmt.Errorf("enable terminal mode: %w", err)
+	}
+	u.inputController.SetBracketedPasteMode(true)
+	u.inputController.StartInput()
+	u.view.fixedInput = true
+	u.view.inputLabel = u.currentInputPrompt()
+	u.inputController.SetPrompt(u.view.inputLabel)
+	u.inputController.Terminal().RenderInput = u.termView().RenderInput
+	u.termView().SetupStatusBar()
+	stopResize := u.termView().WatchResize()
+	stopTaskIndicator := u.termView().WatchTaskIndicator()
+	stopSessions := u.watchSessions()
+	teardown := func() {
+		stopSessions()
+		stopTaskIndicator()
+		stopResize()
 		if u.manager != nil {
-			err = u.runActiveTask(ctx, fullLine)
-			if err != nil {
-				transcript.PrintNotice(u.display, formatAgentError(err.Error()))
+			u.shutdownAgentManager()
+			u.closeSession()
+		}
+		u.inputController.SetBracketedPasteMode(false)
+		u.termView().TeardownStatusBar()
+		_ = term.Restore(int(u.inputController.In().Fd()), state)
+		u.termView().PrintExitMessage()
+	}
+	return teardown, nil
+}
+
+func (u *UI) runStartupSequence() (bool, error) {
+	u.termView().PrintHeader()
+	if u.startup.notice != "" {
+		u.view.PrintSystemMessage(yellow + u.startup.notice + reset)
+	}
+	if u.startup.choice {
+		continued, err := u.inputCtrl().ReadChoice("[c] Continue without sandbox  [l] Leave > ")
+		if err != nil {
+			if err == io.EOF {
+				return false, nil
 			}
-			continue
+			return false, err
 		}
-		taskCtx, cancel := context.WithCancel(ctx)
-		u.input.setCancel(cancel)
-		var outputTokens *int
-		var modelDuration time.Duration
-		if runner, ok := u.runner.(interface {
-			RunWithUsage(context.Context, string) (*int, time.Duration, error)
-		}); ok {
-			outputTokens, modelDuration, err = runner.RunWithUsage(taskCtx, fullLine)
+		if !continued {
+			return false, nil
+		}
+	}
+	if id := u.startup.sessionID; id != "" {
+		if err := u.restoreSession(id); err != nil {
+			return false, fmt.Errorf("cannot resume saved session: %w", err)
+		}
+		u.activateRestoredTab()
+		if _, err := u.persistence.store.LoadMetadata(id); err != nil {
+			u.view.PrintSystemMessage("Session metadata: " + err.Error())
+		}
+	}
+	return true, nil
+}
+
+func (u *UI) processPendingInteractions(ctx context.Context) bool {
+	u.inputCtrl().HandlePendingAgentClosures()
+	u.inputCtrl().HandlePendingTabSwitch()
+	// Checkpoint on the existing saver; input and tab changes must not
+	// wait for serialization or a synchronous disk flush.
+	u.requestSessionSave()
+	u.inputCtrl().HandlePendingApproval(ctx)
+	if u.inputCtrl().HandlePendingQuestions(ctx) {
+		return true
+	}
+	u.inputCtrl().HandlePendingModeDecision(ctx)
+	return false
+}
+
+func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
+	tabPending := u.inputController.HasPendingTab()
+	trimmedMemo := strings.TrimSpace(line)
+	if trimmedMemo == "/memo" || strings.HasPrefix(trimmedMemo, "/memo ") || strings.HasPrefix(trimmedMemo, "/memo\t") {
+		u.handleMemoCommand(ctx, trimmedMemo)
+		return false
+	}
+	if !tabPending {
+		u.inputController.ClearDraft(u.activeAgent)
+	}
+	fullLine := line
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return false
+	}
+	u.clearRemoteLogin()
+	if line == "/resume" || strings.HasPrefix(line, "/resume ") {
+		fields := strings.Fields(line)
+		if len(fields) > 2 {
+			u.view.PrintSystemMessage(yellow + "Usage: /resume [session-id]" + reset)
+		} else if len(fields) == 2 {
+			u.resumeSessionID(fields[1])
 		} else {
-			err = u.runActiveTask(taskCtx, fullLine)
+			u.resumeSession()
 		}
-		u.input.setCancel(nil)
-		cancel()
-		u.drawStatusBar()
-		if errors.Is(err, context.Canceled) {
-			transcript.PrintNotice(u.display, "Cancelled")
-		} else if err != nil {
-			transcript.PrintNotice(u.display, formatAgentError(err.Error()))
+		return false
+	}
+	historyFields := strings.Fields(line)
+	if len(historyFields) > 0 && historyFields[0] == "/history" {
+		if len(historyFields) != 1 {
+			u.view.PrintSystemMessage(yellow + "Usage: /history" + reset)
 		} else {
-			completedAt := time.Now()
-			transcript.PrintNotice(u.display, formatCompletedMessage(completedAt.Sub(started), completedAt, outputTokens, modelDuration))
+			u.showHistory(ctx)
 		}
+		return false
+	}
+	// Slash commands and the synchronous runner echo here. Manager prompts are
+	// echoed when the agent starts engaging with them, so steered and queued
+	// text stays out of the transcript while pending.
+	if u.manager == nil || strings.HasPrefix(line, "/") {
+		u.echoLine(u.activeAgent, fullLine)
+	}
+	u.termView().ResetPage()
+	switch u.dispatchCommand(ctx, line) {
+	case commandHandled:
+		return false
+	case commandExit:
+		return true
+	}
+	u.view.responseWriter.ResetDiffs()
+	if u.manager != nil {
+		if err := u.runActiveTask(ctx, fullLine); err != nil {
+			transcript.PrintNotice(u.view.display, formatAgentError(err.Error()))
+		}
+		return false
+	}
+	u.runSyncTask(ctx, fullLine)
+	return false
+}
+
+func (u *UI) runSyncTask(ctx context.Context, fullLine string) {
+	started := time.Now()
+	taskCtx, cancel := context.WithCancel(ctx)
+	u.inputController.SetCancel(cancel)
+	var outputTokens *int
+	var modelDuration time.Duration
+	var err error
+	if runner, ok := u.runner.(interface {
+		RunWithUsage(context.Context, string) (*int, time.Duration, error)
+	}); ok {
+		outputTokens, modelDuration, err = runner.RunWithUsage(taskCtx, fullLine)
+	} else {
+		err = u.runActiveTask(taskCtx, fullLine)
+	}
+	u.inputController.SetCancel(nil)
+	cancel()
+	u.termView().DrawStatusBar()
+	if errors.Is(err, context.Canceled) {
+		transcript.PrintNotice(u.view.display, "Cancelled")
+	} else if err != nil {
+		transcript.PrintNotice(u.view.display, formatAgentError(err.Error()))
+	} else {
+		completedAt := time.Now()
+		transcript.PrintNotice(u.view.display, formatCompletedMessage(completedAt.Sub(started), completedAt, outputTokens, modelDuration))
 	}
 }
 
@@ -979,127 +833,6 @@ func formatAgentError(message string) string {
 		return message
 	}
 	return "error: " + message
-}
-
-func (u *UI) startDemoPromptScript(ctx context.Context) func() {
-	if len(u.demoPrompts) == 0 || u.input == nil {
-		return func() {}
-	}
-	done := make(chan struct{})
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		for index, prompt := range u.demoPrompts {
-			delay := u.demoQueueDelay
-			if index == 0 {
-				delay = u.demoPromptDelay
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-done:
-				timer.Stop()
-				return
-			}
-			key := "\r"
-			if index > 0 {
-				key = "\t"
-			}
-			u.input.inject([]byte(strings.TrimSpace(prompt) + key))
-		}
-	}()
-	return func() {
-		close(done)
-		<-stopped
-	}
-}
-
-func (u *UI) readChoice(prompt string) (bool, error) {
-	u.terminal.SetPrompt(yellow + prompt + reset)
-	defer u.terminal.SetPrompt(inputPrompt)
-	for {
-		line, err := u.readLine()
-		if err != nil {
-			return false, err
-		}
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "c", "continue", "y", "yes":
-			return true, nil
-		case "l", "leave", "n", "no", "":
-			return false, nil
-		default:
-			u.printSystemMessage(yellow + "Enter c to continue or l to leave." + reset)
-		}
-	}
-}
-
-// ApproveDirectory implements the interactive callback used by sandboxed file
-// tools and request_directory_access.
-func (u *UI) ApproveDirectory(ctx context.Context, requested, proposed string) (string, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	u.resetPage()
-	u.printSystemMessage(yellow + "Additional directory access requested: " + sanitizeDiffLine(requested, "<ESC>") + reset)
-	u.terminal.SetPrompt(yellow + "Directory to grant (Enter for " + sanitizeDiffLine(u.redaction.Text(redaction.Terminal, proposed), "<ESC>") + "): " + reset)
-	line, err := u.readLine()
-	u.terminal.SetPrompt(inputPrompt)
-	if u.terminal.SubmissionKey == 27 {
-		return "", false, errQuestionDeferred
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	selected := strings.TrimSpace(line)
-	if selected == "" {
-		selected = proposed
-	}
-	if !filepath.IsAbs(selected) {
-		u.screenMu.Lock()
-		cwd := u.workingDirectory()
-		u.screenMu.Unlock()
-		selected = filepath.Join(cwd, selected)
-	}
-	sensitive := false
-	if home, homeErr := os.UserHomeDir(); homeErr == nil && pathContainsForUI(selected, home) {
-		sensitive = true
-		u.printSystemMessage(yellow + bold + "Warning: this grant exposes your home directory or an ancestor containing it." + reset)
-	}
-	u.terminal.SetPrompt(yellow + "Grant read/write access to " + sanitizeDiffLine(selected, "<ESC>") + " for this session? [y/N] " + reset)
-	answer, err := u.readLine()
-	u.terminal.SetPrompt(inputPrompt)
-	if u.terminal.SubmissionKey == 27 {
-		return "", false, errQuestionDeferred
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	approved := strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
-	if approved && sensitive {
-		u.terminal.SetPrompt(yellow + bold + "Confirm broad home access by typing YES: " + reset)
-		confirmation, confirmErr := u.readLine()
-		u.terminal.SetPrompt(inputPrompt)
-		if u.terminal.SubmissionKey == 27 {
-			return "", false, errQuestionDeferred
-		}
-		if confirmErr != nil {
-			return "", false, confirmErr
-		}
-		if err := ctx.Err(); err != nil {
-			return "", false, err
-		}
-		approved = strings.TrimSpace(confirmation) == "YES"
-	}
-	return selected, approved, nil
 }
 
 func pathContainsForUI(parent, child string) bool {
@@ -1118,28 +851,28 @@ func pathContainsForUI(parent, child string) bool {
 func (u *UI) startNewSession() {
 	if u.manager != nil {
 		if err := u.manager.Reset(u.activeAgent); err != nil {
-			u.printSystemMessage(yellow + err.Error() + reset)
+			u.view.PrintSystemMessage(yellow + err.Error() + reset)
 			return
 		}
-		u.discardActiveTodo()
+		u.termView().DiscardActiveTodo()
 		u.setInputModePrompt(false)
-		u.drawTabBar()
-		u.drawStatusBar()
-		u.responseWriter.ResetDiffs()
-		u.printSystemMessage(green + "New session started; previous context cleared." + reset)
+		u.termView().DrawTabBar()
+		u.termView().DrawStatusBar()
+		u.view.responseWriter.ResetDiffs()
+		u.view.PrintSystemMessage(green + "New session started; previous context cleared." + reset)
 		return
 	}
-	resetter, ok := u.runner.(sessionRunner)
+	resetter, ok := u.runner.(interface{ ResetSession() })
 	if !ok {
-		u.printSystemMessage(yellow + "Starting a new session is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Starting a new session is unavailable." + reset)
 		return
 	}
 	resetter.ResetSession()
-	u.discardActiveTodo()
+	u.termView().DiscardActiveTodo()
 	u.setInputModePrompt(false)
-	u.drawStatusBar()
-	u.responseWriter.ResetDiffs()
-	u.printSystemMessage(green + "New session started; previous context cleared." + reset)
+	u.termView().DrawStatusBar()
+	u.view.responseWriter.ResetDiffs()
+	u.view.PrintSystemMessage(green + "New session started; previous context cleared." + reset)
 }
 
 const compactHint = "\nType /compact show to inspect the compacted context."
@@ -1148,29 +881,31 @@ func (u *UI) compactConversation(ctx context.Context) {
 	if u.manager != nil {
 		submission, err := u.manager.SubmitCompact(u.activeAgent)
 		if err != nil {
-			transcript.PrintNotice(u.display, "Conversation compaction failed: "+err.Error())
+			transcript.PrintNotice(u.view.display, "Conversation compaction failed: "+err.Error())
 			return
 		}
 		if submission.QueuePosition == 0 {
-			transcript.PrintNotice(u.display, "Compacting conversation...")
+			transcript.PrintNotice(u.view.display, "Compacting conversation...")
 		}
 		u.updateActiveCancellation()
-		u.drawTaskIndicator()
+		u.termView().DrawTaskIndicator()
 		return
 	}
-	runner, ok := u.runner.(compactionRunner)
+	runner, ok := u.runner.(interface {
+		Compact(context.Context) (string, error)
+	})
 	if !ok {
-		transcript.PrintNotice(u.display, "Conversation compaction is unavailable.")
+		transcript.PrintNotice(u.view.display, "Conversation compaction is unavailable.")
 		return
 	}
-	transcript.PrintNotice(u.display, "Compacting conversation...")
+	transcript.PrintNotice(u.view.display, "Compacting conversation...")
 	result, err := runner.Compact(ctx)
-	u.drawStatusBar()
+	u.termView().DrawStatusBar()
 	if err != nil {
-		transcript.PrintNotice(u.display, "Conversation compaction failed: "+err.Error())
+		transcript.PrintNotice(u.view.display, "Conversation compaction failed: "+err.Error())
 		return
 	}
-	transcript.PrintNotice(u.display, result+compactHint)
+	transcript.PrintNotice(u.view.display, result+compactHint)
 }
 
 // openCodeGoBackendChanged reports whether switching models crosses an
@@ -1187,8 +922,8 @@ func openCodeGoBackendChanged(provider, oldModel, newModel string) bool {
 }
 
 func (u *UI) currentModel() string {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	return u.model
 }
 
@@ -1199,29 +934,29 @@ func (u *UI) chooseModel(ctx context.Context) {
 	}
 	runner, ok := u.runner.(modelRunner)
 	if !ok {
-		u.printSystemMessage(yellow + "Model selection is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Model selection is unavailable." + reset)
 		return
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
-	u.input.setCancel(cancel)
-	u.showTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
+	u.inputController.SetCancel(cancel)
+	u.view.ShowTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
 	models, err := runner.ListModels(fetchCtx)
-	u.input.setCancel(nil)
+	u.inputController.SetCancel(nil)
 	cancel()
-	u.clearTransientStatus()
+	u.view.ClearTransientStatus()
 	if errors.Is(err, context.Canceled) {
-		u.printSystemMessage(yellow + "Model selection cancelled." + reset)
+		u.view.PrintSystemMessage(yellow + "Model selection cancelled." + reset)
 		return
 	}
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to list models: " + err.Error() + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to list models: " + err.Error() + reset)
 		return
 	}
 	if len(models) == 0 {
-		u.printSystemMessage(dim + "The provider returned no models." + reset)
+		u.view.PrintSystemMessage(dim + "The provider returned no models." + reset)
 		return
 	}
-	visible := u.height - 6
+	visible := u.view.height - 6
 	if visible > 12 {
 		visible = 12
 	}
@@ -1230,15 +965,14 @@ func (u *UI) chooseModel(ctx context.Context) {
 	}
 	var selected, level, modelQuery string
 	for {
-		u.input.setRaw(true)
-		u.beginRawSelector()
 		var result selectorResult
 		var selectErr error
-		selected, result, modelQuery, selectErr = selectModelWithQuery(u.input, u.themedSelectorWriter(), models, u.currentModel(), modelQuery, visible, u.width, ColorEnabled(u.out))
-		u.input.setRaw(false)
-		u.endRawSelector()
+		_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+			selected, result, modelQuery, selectErr = selectModelWithQuery(in, u.termView().ThemedSelectorWriter(), models, u.currentModel(), modelQuery, visible, u.view.width, ColorEnabled(u.view.out))
+			return nil
+		})
 		if selectErr != nil {
-			u.printSystemMessage(yellow + "Unable to select model: " + selectErr.Error() + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to select model: " + selectErr.Error() + reset)
 			return
 		}
 		if result != selectorAccepted {
@@ -1247,7 +981,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 		var selectedThinking, back bool
 		level, selectedThinking, back, err = u.selectThinkingLevelWithBack(ctx, runner, selected, visible)
 		if err != nil {
-			u.printSystemMessage(yellow + "Unable to select thinking level: " + err.Error() + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to select thinking level: " + err.Error() + reset)
 			return
 		}
 		if back {
@@ -1264,17 +998,17 @@ func (u *UI) chooseModel(ctx context.Context) {
 	}
 	message := fmt.Sprintf("%sModel: %s", green, selected)
 	if level != "" {
-		message += interfaceGlyph(u.unicode, " · thinking: ", " | thinking: ") + level
+		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + level
 	}
-	u.printSystemMessage(message + reset)
+	u.view.PrintSystemMessage(message + reset)
 	if openCodeGoBackendChanged(u.providerKind(provider), oldModel, selected) {
-		u.printSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
+		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }
 
 func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 	if len(fields) < 2 || len(fields) > 3 {
-		u.printSystemMessage(yellow + "Usage: /model <model> [thinking]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /model <model> [thinking]" + reset)
 		return
 	}
 	target, ok := u.beginActiveSettings()
@@ -1283,22 +1017,22 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 	}
 	runner, ok := u.runner.(modelRunner)
 	if !ok {
-		u.printSystemMessage(yellow + "Model selection is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Model selection is unavailable." + reset)
 		return
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
-	u.input.setCancel(cancel)
-	defer u.input.setCancel(nil)
+	u.inputController.SetCancel(cancel)
+	defer u.inputController.SetCancel(nil)
 	defer cancel()
-	u.showTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
+	u.view.ShowTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
 	models, err := runner.ListModels(fetchCtx)
-	u.clearTransientStatus()
+	u.view.ClearTransientStatus()
 	if errors.Is(err, context.Canceled) {
-		u.printSystemMessage(yellow + "Model selection cancelled." + reset)
+		u.view.PrintSystemMessage(yellow + "Model selection cancelled." + reset)
 		return
 	}
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to list models: " + err.Error() + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to list models: " + err.Error() + reset)
 		return
 	}
 	found := false
@@ -1309,14 +1043,14 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 		}
 	}
 	if !found {
-		u.printSystemMessage(yellow + "Unknown model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unknown model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
 		return
 	}
 	level := ""
 	if len(fields) == 3 {
 		thinking, ok := runner.(thinkingRunner)
 		if !ok {
-			u.printSystemMessage(yellow + "Thinking configuration is unavailable." + reset)
+			u.view.PrintSystemMessage(yellow + "Thinking configuration is unavailable." + reset)
 			return
 		}
 		if _, cancelled := u.refreshModelMetadata(fetchCtx, runner, fields[1]); cancelled {
@@ -1330,7 +1064,7 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 			}
 		}
 		if level == "" {
-			u.printSystemMessage(yellow + "Unsupported thinking level: " + sanitizeDiffLine(fields[2], "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unsupported thinking level: " + sanitizeDiffLine(fields[2], "<ESC>") + reset)
 			return
 		}
 	}
@@ -1338,9 +1072,9 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 	if !applied {
 		return
 	}
-	u.printSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
+	u.view.PrintSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
 	if openCodeGoBackendChanged(u.providerKind(provider), oldModel, fields[1]) {
-		u.printSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
+		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }
 
@@ -1365,9 +1099,9 @@ func (u *UI) refreshModelMetadata(ctx context.Context, runner any, model string)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if u.input != nil {
-		previous := u.input.swapCancel(cancel)
-		defer u.input.setCancel(previous)
+	if u.inputController.Reader() != nil {
+		previous := u.inputController.SwapCancel(cancel)
+		defer u.inputController.SetCancel(previous)
 	}
 	metadata.RefreshModelMetadata(ctx, model)
 	return true, ctx.Err() != nil
@@ -1394,8 +1128,6 @@ func (u *UI) selectThinkingLevelWithBack(ctx context.Context, runner modelRunner
 	if model == u.currentModel() {
 		current = thinking.ThinkingLevel()
 	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
 	levels := capability.Levels
 	if withDefault {
 		levels = append([]string{ModelDefaultThinking}, levels...)
@@ -1403,12 +1135,16 @@ func (u *UI) selectThinkingLevelWithBack(ctx context.Context, runner modelRunner
 			current = ModelDefaultThinking
 		}
 	}
-	selected, accepted, back, err := selectThinkingWithBack(u.input, u.themedSelectorWriter(), levels, current, visible, u.width, ColorEnabled(u.out))
+	var selected string
+	var accepted, back bool
+	var err error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		selected, accepted, back, err = selectThinkingWithBack(in, u.termView().ThemedSelectorWriter(), levels, current, visible, u.view.width, ColorEnabled(u.view.out))
+		return nil
+	})
 	if selected == ModelDefaultThinking {
 		selected = ""
 	}
-	u.input.setRaw(false)
-	u.endRawSelector()
 	if err != nil || !accepted {
 		return "", false, back, err
 	}
@@ -1417,63 +1153,63 @@ func (u *UI) selectThinkingLevelWithBack(ctx context.Context, runner modelRunner
 
 func (u *UI) expandDiff(fields []string) {
 	if len(fields) > 2 {
-		u.printSystemMessage(yellow + "Usage: /diff [number]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /diff [number]" + reset)
 		return
 	}
 	number := 0
 	if len(fields) == 2 {
 		parsed, err := strconv.Atoi(fields[1])
 		if err != nil || parsed < 1 {
-			u.printSystemMessage(yellow + "Usage: /diff [number]" + reset)
+			u.view.PrintSystemMessage(yellow + "Usage: /diff [number]" + reset)
 			return
 		}
 		number = parsed
 	}
-	requested, total, ok := u.responseWriter.WriteStoredDiff(number)
+	requested, total, ok := u.view.responseWriter.WriteStoredDiff(number)
 	if ok {
 		return
 	}
 	if total == 0 {
-		u.printSystemMessage(dim + "No diffs are available from the latest run." + reset)
+		u.view.PrintSystemMessage(dim + "No diffs are available from the latest run." + reset)
 		return
 	}
-	u.printSystemMessage(fmt.Sprintf("%sDiff %d not found; available diffs: 1-%d.%s", yellow, requested, total, reset))
+	u.view.PrintSystemMessage(fmt.Sprintf("%sDiff %d not found; available diffs: 1-%d.%s", yellow, requested, total, reset))
 }
 
 func (u *UI) updateMaxSteps(fields []string) {
 	if u.manager != nil {
 		if summary, err := u.manager.Summary(u.activeAgent); err == nil && summary.Status == session.StatusClosing {
-			u.printSystemMessage(yellow + "Agent is closing." + reset)
+			u.view.PrintSystemMessage(yellow + "Agent is closing." + reset)
 			return
 		}
 	}
 	if len(fields) == 1 {
-		if reader, ok := u.runner.(maxStepsReader); ok {
-			u.printSystemMessage(fmt.Sprintf("%sMax steps: %d%s", green, reader.MaxSteps(), reset))
+		if reader, ok := u.runner.(maxStepsController); ok {
+			u.view.PrintSystemMessage(fmt.Sprintf("%sMax steps: %d%s", green, reader.MaxSteps(), reset))
 			return
 		}
-		u.printSystemMessage(yellow + "Maximum model steps are unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Maximum model steps are unavailable." + reset)
 		return
 	}
 	if len(fields) != 2 {
-		u.printSystemMessage(yellow + "Usage: /maxsteps <positive integer>" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /maxsteps <positive integer>" + reset)
 		return
 	}
 	maxSteps, err := strconv.Atoi(fields[1])
 	if err != nil || maxSteps <= 0 {
-		u.printSystemMessage(yellow + "Usage: /maxsteps <positive integer>" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /maxsteps <positive integer>" + reset)
 		return
 	}
-	runner, ok := u.runner.(maxStepsRunner)
+	runner, ok := u.runner.(maxStepsController)
 	if !ok {
-		u.printSystemMessage(yellow + "Maximum model steps are unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Maximum model steps are unavailable." + reset)
 		return
 	}
 	if !u.configureActive(func() error { runner.SetMaxSteps(maxSteps); return nil }) {
 		return
 	}
 	u.persistMaxStepsPreference(maxSteps)
-	u.printSystemMessage(fmt.Sprintf("%sMax steps: %d%s", green, maxSteps, reset))
+	u.view.PrintSystemMessage(fmt.Sprintf("%sMax steps: %d%s", green, maxSteps, reset))
 }
 
 func (u *UI) persistModelPreference(provider, model, thinking string) {
@@ -1483,7 +1219,7 @@ func (u *UI) persistModelPreference(provider, model, thinking string) {
 		return
 	}
 	if err := writer.PersistModel(provider, model, thinking); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist model preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist model preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
@@ -1493,19 +1229,19 @@ func (u *UI) RememberProviderModel(provider, model, thinking string) {
 	if provider == "" || model == "" {
 		return
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.providerModels == nil {
-		u.providerModels = make(map[string]string)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.providers.models == nil {
+		u.providers.models = make(map[string]string)
 	}
-	if u.providerThinking == nil {
-		u.providerThinking = make(map[string]string)
+	if u.providers.thinking == nil {
+		u.providers.thinking = make(map[string]string)
 	}
-	u.providerModels[provider] = model
+	u.providers.models[provider] = model
 	if thinking == "" {
-		delete(u.providerThinking, provider)
+		delete(u.providers.thinking, provider)
 	} else {
-		u.providerThinking[provider] = thinking
+		u.providers.thinking[provider] = thinking
 	}
 }
 
@@ -1514,18 +1250,18 @@ func (u *UI) rememberProviderModel(provider, model, thinking string) {
 }
 
 func (u *UI) rememberedProviderModel(provider string) (string, string, bool) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.providerModels == nil {
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.providers.models == nil {
 		return "", "", false
 	}
-	model, ok := u.providerModels[provider]
+	model, ok := u.providers.models[provider]
 	if !ok || model == "" {
 		return "", "", false
 	}
 	thinking := ""
-	if u.providerThinking != nil {
-		thinking = u.providerThinking[provider]
+	if u.providers.thinking != nil {
+		thinking = u.providers.thinking[provider]
 	}
 	return model, thinking, true
 }
@@ -1538,13 +1274,13 @@ func (u *UI) SetRememberedProviderModels(models map[string]string, thinking map[
 	if len(models) == 0 && len(thinking) == 0 {
 		return
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.providerModels == nil {
-		u.providerModels = make(map[string]string)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.providers.models == nil {
+		u.providers.models = make(map[string]string)
 	}
-	if u.providerThinking == nil {
-		u.providerThinking = make(map[string]string)
+	if u.providers.thinking == nil {
+		u.providers.thinking = make(map[string]string)
 	}
 	activeProvider, activeModel := u.provider, u.model
 	for provider, model := range models {
@@ -1554,7 +1290,7 @@ func (u *UI) SetRememberedProviderModels(models map[string]string, thinking map[
 		if provider == activeProvider {
 			continue
 		}
-		u.providerModels[provider] = model
+		u.providers.models[provider] = model
 	}
 	for provider, level := range thinking {
 		if provider == "" {
@@ -1564,14 +1300,14 @@ func (u *UI) SetRememberedProviderModels(models map[string]string, thinking map[
 			continue
 		}
 		if level == "" {
-			delete(u.providerThinking, provider)
+			delete(u.providers.thinking, provider)
 		} else {
-			u.providerThinking[provider] = level
+			u.providers.thinking[provider] = level
 		}
 	}
 	if activeProvider != "" && activeModel != "" {
-		if _, ok := u.providerModels[activeProvider]; !ok {
-			u.providerModels[activeProvider] = activeModel
+		if _, ok := u.providers.models[activeProvider]; !ok {
+			u.providers.models[activeProvider] = activeModel
 		}
 	}
 }
@@ -1582,7 +1318,7 @@ func (u *UI) persistMaxStepsPreference(maxSteps int) {
 		return
 	}
 	if err := writer.PersistMaxSteps(maxSteps); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist max steps preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist max steps preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
@@ -1592,13 +1328,13 @@ func (u *UI) persistInteractivePreference(enabled bool) {
 		return
 	}
 	if err := writer.PersistInteractive(enabled); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist interactive preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist interactive preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
 func (u *UI) runtimePreferenceTarget() (RuntimePreferenceWriter, bool) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	// A UI without an agent manager is the legacy single/main-agent mode.
 	main := u.manager == nil || u.activeAgent == "main"
 	return u.runtimePreferences, main
@@ -1606,22 +1342,22 @@ func (u *UI) runtimePreferenceTarget() (RuntimePreferenceWriter, bool) {
 
 func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 	if len(fields) > 2 {
-		u.printSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
 		return
 	}
 	controller, ok := u.runner.(planController)
 	if !ok {
-		u.printSystemMessage(yellow + "Plan mode is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Plan mode is unavailable." + reset)
 		return
 	}
 	if len(fields) == 2 && fields[1] == "show" {
 		plan, exists := controller.LatestPlanText()
 		if !exists {
-			u.printSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
+			u.view.PrintSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
 			return
 		}
 		if err := u.showPlanView(ctx, plan); err != nil && !errors.Is(err, context.Canceled) {
-			u.printSystemMessage(yellow + "Unable to show plan: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to show plan: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		}
 		return
 	}
@@ -1631,7 +1367,7 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 	}
 	setPrompt := func(plan bool) {
 		u.setInputModePrompt(plan)
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 	}
 	switch {
 	case len(fields) == 1:
@@ -1645,21 +1381,21 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 			return
 		}
 		setPrompt(true)
-		u.printSystemMessage(green + "Plan mode enabled; workspace mutation tools are unavailable." + reset)
+		u.view.PrintSystemMessage(green + "Plan mode enabled; workspace mutation tools are unavailable." + reset)
 	case fields[1] == "off":
 		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
-		u.printSystemMessage(green + "Plan mode disabled." + reset)
+		u.view.PrintSystemMessage(green + "Plan mode disabled." + reset)
 	case fields[1] == "act":
 		plan, exists := controller.LatestPlanText()
 		if !exists {
-			u.printSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
+			u.view.PrintSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
 			return
 		}
 		if u.manager == nil {
-			u.printSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
+			u.view.PrintSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
 			return
 		}
 		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
@@ -1672,39 +1408,39 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 				return
 			}
 			setPrompt(true)
-			u.printSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.printSystemMessage(green + "Plan approved; implementation started." + reset)
+		u.view.PrintSystemMessage(green + "Plan approved; implementation started." + reset)
 	default:
-		u.printSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
 	}
 }
 
 func (u *UI) handleTodoCommand(ctx context.Context, fields []string) {
 	if len(fields) != 2 || fields[1] != "show" {
-		u.printSystemMessage(yellow + "Usage: /todo show" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /todo show" + reset)
 		return
 	}
-	controller, ok := u.runner.(todoController)
+	controller, ok := u.runner.(interface{ LatestTodoText() (string, bool) })
 	if !ok {
-		u.printSystemMessage(yellow + "Todo is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Todo is unavailable." + reset)
 		return
 	}
 	todo, exists := controller.LatestTodoText()
 	if !exists {
-		u.printSystemMessage(yellow + "No todo list yet. Ask qcode to track multi-step work with its todo tools first." + reset)
+		u.view.PrintSystemMessage(yellow + "No todo list yet. Ask qcode to track multi-step work with its todo tools first." + reset)
 		return
 	}
 	if err := u.showTodoView(ctx, todo); err != nil && !errors.Is(err, context.Canceled) {
-		u.printSystemMessage(yellow + "Unable to show todo: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to show todo: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
 func (u *UI) handleInteractiveCommand(fields []string) {
 	controller, ok := u.runner.(interactiveController)
 	if !ok {
-		u.printSystemMessage(yellow + "Interactive questions are unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Interactive questions are unavailable." + reset)
 		return
 	}
 	if len(fields) == 1 {
@@ -1715,11 +1451,11 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 				state += " (unavailable in this run)"
 			}
 		}
-		u.printSystemMessage("Interactive questions: " + state)
+		u.view.PrintSystemMessage("Interactive questions: " + state)
 		return
 	}
 	if len(fields) != 2 || fields[1] != "on" && fields[1] != "off" {
-		u.printSystemMessage(yellow + "Usage: /interactive [on|off]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /interactive [on|off]" + reset)
 		return
 	}
 	enabled := fields[1] == "on"
@@ -1727,28 +1463,28 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 		return
 	}
 	u.persistInteractivePreference(enabled)
-	u.drawStatusBar()
+	u.termView().DrawStatusBar()
 	message := "Interactive questions " + fields[1] + "."
 	if fields[1] == "on" && !controller.InteractiveAvailable() {
 		message += " Questions are unavailable in this run."
 	}
-	u.printSystemMessage(green + message + reset)
+	u.view.PrintSystemMessage(green + message + reset)
 }
 
 func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 	controller, ok := u.runner.(skillPlanController)
 	if !ok {
-		u.printSystemMessage(yellow + "Skill Plan mode is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Skill Plan mode is unavailable." + reset)
 		return
 	}
 	if len(fields) == 2 && fields[1] == "show" {
 		draft, exists := controller.LatestSkillDraftText()
 		if !exists {
-			u.printSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
+			u.view.PrintSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
 			return
 		}
 		if err := u.showSkillPlanView(ctx, draft); err != nil && !errors.Is(err, context.Canceled) {
-			u.printSystemMessage(yellow + "Unable to show skill draft: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to show skill draft: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		}
 		return
 	}
@@ -1758,7 +1494,7 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 	}
 	setPrompt := func(enabled bool) {
 		u.setSkillPlanInputPrompt(enabled)
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 	}
 	switch {
 	case len(fields) == 1:
@@ -1772,17 +1508,17 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 			return
 		}
 		setPrompt(true)
-		u.printSystemMessage(green + "Skill Plan mode enabled; describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
+		u.view.PrintSystemMessage(green + "Skill Plan mode enabled; describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
 	case len(fields) == 2 && fields[1] == "off":
 		if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
-		u.printSystemMessage(green + "Skill Plan mode disabled." + reset)
+		u.view.PrintSystemMessage(green + "Skill Plan mode disabled." + reset)
 	case len(fields) == 2 && fields[1] == "create":
 		name, location, content, exists := controller.LatestSkillDraftParts()
 		if !exists {
-			u.printSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
+			u.view.PrintSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
 			return
 		}
 		var path string
@@ -1798,13 +1534,13 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 			return
 		}
 		setPrompt(false)
-		u.screenMu.Lock()
-		u.skills = nil
-		u.screenMu.Unlock()
-		u.printSystemMessage(green + "Skill created at " + sanitizeDiffLine(path, "<ESC>") + ". Use /skill to refresh and enable it." + reset)
+		u.view.mu.Lock()
+		u.skills.items = nil
+		u.view.mu.Unlock()
+		u.view.PrintSystemMessage(green + "Skill created at " + sanitizeDiffLine(path, "<ESC>") + ". Use /skill to refresh and enable it." + reset)
 	case len(fields) >= 2 && fields[1] != "off" && fields[1] != "show" && fields[1] != "create":
 		if u.manager == nil {
-			u.printSystemMessage(yellow + "Starting a guided skill draft requires the interactive agent manager." + reset)
+			u.view.PrintSystemMessage(yellow + "Starting a guided skill draft requires the interactive agent manager." + reset)
 			return
 		}
 		if !u.configureTarget(&target, func() error {
@@ -1821,12 +1557,12 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 				return
 			}
 			setPrompt(false)
-			u.printSystemMessage(yellow + "Unable to start skill planning: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to start skill planning: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.printSystemMessage(green + "Skill Plan mode enabled; guided skill design started." + reset)
+		u.view.PrintSystemMessage(green + "Skill Plan mode enabled; guided skill design started." + reset)
 	default:
-		u.printSystemMessage(yellow + "Usage: /skillplan [off|show|create|<rough intention>]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /skillplan [off|show|create|<rough intention>]" + reset)
 	}
 }
 
@@ -1835,13 +1571,7 @@ func (u *UI) setInputModePrompt(plan bool) {
 	if plan {
 		label = planInputPrompt
 	}
-	if u.terminal != nil {
-		u.terminal.SetPrompt(label)
-	}
-	u.screenMu.Lock()
-	u.inputLabel = label
-	u.paintFixedLocked(0)
-	u.screenMu.Unlock()
+	u.termView().SetInputPromptLabel(label)
 }
 
 func (u *UI) setSkillPlanInputPrompt(enabled bool) {
@@ -1849,13 +1579,11 @@ func (u *UI) setSkillPlanInputPrompt(enabled bool) {
 	if enabled {
 		label = skillPlanInputPrompt
 	}
-	if u.terminal != nil {
-		u.terminal.SetPrompt(label)
-	}
-	u.screenMu.Lock()
-	u.inputLabel = label
-	u.paintFixedLocked(0)
-	u.screenMu.Unlock()
+	u.termView().SetInputPromptLabel(label)
+}
+
+func (u *UI) restorePlanPrompt() {
+	u.termView().SetInputPromptLabel(u.currentInputPrompt())
 }
 
 func (u *UI) currentInputPrompt() string {
@@ -1866,43 +1594,6 @@ func (u *UI) currentInputPrompt() string {
 		return planInputPrompt
 	}
 	return inputPrompt
-}
-
-// showTransientStatus writes a carriage-return-anchored line that history
-// treats as unfinished output, so it never becomes committed transcript.
-// It keeps fetch feedback visible without leaking into the output window.
-// Callers must clear it with clearTransientStatus before opening a raw
-// selector (which bypasses display history) or when no further display
-// write would clear it.
-func (u *UI) showTransientStatus(message string) {
-	if u.display == nil {
-		return
-	}
-	_, _ = io.WriteString(u.display, "\r"+message)
-}
-
-func (u *UI) clearTransientStatus() {
-	if u.display == nil {
-		return
-	}
-	_, _ = io.WriteString(u.display, "\r\x1b[2K")
-}
-
-// printSystemMessage separates status and command feedback from surrounding
-// conversation so it remains easy to scan in both the terminal and history.
-func (u *UI) printSystemMessage(message string) {
-	u.printMessage(transcript.NewGroup(u.display), message)
-}
-
-func (u *UI) printMessage(out io.Writer, message string) {
-	if !transcript.Grouped(u.display) {
-		fmt.Fprintf(out, "\n%s\n\n", message)
-		return
-	}
-	if !strings.HasSuffix(message, "\n") {
-		message += "\n"
-	}
-	fmt.Fprint(out, message)
 }
 
 func formatRunDuration(duration time.Duration) string {
@@ -1944,78 +1635,26 @@ func formatCompletedMessage(duration time.Duration, completedAt time.Time, outpu
 	return message
 }
 
-func (u *UI) completeSlashCommand(line string, pos int, key rune) (string, int, bool) {
-	if u.fixedInput {
-		if key == '\t' {
-			if completed, completedPos, ok := completeSlashSubcommand(line, pos); ok {
-				u.rememberDraft(completed)
-				return completed, completedPos, true
-			}
-			matches := matchingSlashCommands(line)
-			if len(matches) > 0 {
-				return matches[0].name, len(matches[0].name), true
-			}
-		}
-		return line, pos, false
-	}
-	if key == '\t' {
-		if completed, completedPos, ok := completeSlashSubcommand(line, pos); ok {
-			u.commandMenu.updateForLine(completed)
-			u.rememberDraft(completed)
-			return completed, completedPos, true
-		}
-		matches := matchingSlashCommands(line)
-		if len(matches) == 0 {
-			u.commandMenu.updateForLine(line)
-			return line, pos, false
-		}
-		completed := matches[0].name
-		u.commandMenu.updateForLine(completed)
-		u.rememberDraft(completed)
-		return completed, len(completed), true
-	}
-	if key < 32 || key >= 0xd800 || pos < 0 || pos > len(line) {
-		return line, pos, false
-	}
-	inserted := string(key)
-	newLine := line[:pos] + inserted + line[pos:]
-	u.commandMenu.updateForLine(newLine)
-	u.rememberDraft(newLine)
-	return newLine, pos + len(inserted), true
-}
-
-func (u *UI) rememberDraft(line string) {
-	if u.manager == nil {
-		return
-	}
-	u.screenMu.Lock()
-	if u.drafts[u.activeAgent] != line {
-		u.drafts[u.activeAgent] = line
-		u.signalPresentation()
-	}
-	u.screenMu.Unlock()
-}
-
 func (u *UI) printCommandHelp(arguments []string) {
-	color := u.out != nil && ColorEnabled(u.out)
+	color := u.view.out != nil && ColorEnabled(u.view.out)
 	if len(arguments) == 0 {
-		out := transcript.NewGroup(u.display)
+		out := transcript.NewGroup(u.view.display)
 		for _, command := range slashCommands {
 			line := fmt.Sprintf("%-8s %s", command.name, command.description)
 			if color {
 				line = fmt.Sprintf("%s%-8s%s %s%s%s", cyan, command.name, reset, dim, command.description, reset)
 			}
-			fmt.Fprintln(out, wrapANSI(line, u.width, "         "))
+			fmt.Fprintln(out, wrapANSI(line, u.view.width, "         "))
 		}
 		return
 	}
 	if len(arguments) != 1 {
-		u.printSystemMessage(yellow + "Usage: /help [command]" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /help [command]" + reset)
 		return
 	}
 	command, ok := findSlashCommand(arguments[0])
 	if !ok {
-		u.printSystemMessage(yellow + "Unknown command: " + sanitizeDiffLine(arguments[0], "<ESC>") + ". Use /help to list commands." + reset)
+		u.view.PrintSystemMessage(yellow + "Unknown command: " + sanitizeDiffLine(arguments[0], "<ESC>") + ". Use /help to list commands." + reset)
 		return
 	}
 
@@ -2048,26 +1687,9 @@ func (u *UI) printCommandHelp(arguments []string) {
 	}
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
-		wrapped = append(wrapped, wrapANSI(line, u.width, "  "))
+		wrapped = append(wrapped, wrapANSI(line, u.view.width, "  "))
 	}
-	u.printSystemMessage(strings.Join(wrapped, "\n"))
-}
-
-func (u *UI) printHeader() {
-	fmt.Fprint(u.display, "\r\n")
-	colorEnabled := ColorEnabled(u.out)
-	for _, line := range headerLogo(u.width, u.unicode) {
-		if colorEnabled {
-			fmt.Fprintf(u.display, "%s%s%s\r\n", bold, gradientLine(line), reset)
-		} else {
-			fmt.Fprintf(u.display, "%s\r\n", line)
-		}
-	}
-	fmt.Fprintf(u.display, "\r\n")
-	u.printTip()
-	if !u.statusActive {
-		fmt.Fprintf(u.display, "%s\r\n", u.statusBar())
-	}
+	u.view.PrintSystemMessage(strings.Join(wrapped, "\n"))
 }
 
 func displayRoot(root string) string {
@@ -2077,159 +1699,6 @@ func displayRoot(root string) string {
 		}
 	}
 	return root
-}
-
-func (u *UI) setupStatusBar() {
-	if u.height < 4 {
-		return
-	}
-	u.statusActive = true
-	// Start the full-screen layout from a clean viewport. CSI 2J clears the
-	// visible screen without erasing the terminal's scrollback history.
-	fmt.Fprint(u.out, "\x1b[2J\x1b[H")
-	u.resetStatusLayout()
-}
-
-func (u *UI) resetStatusLayout() {
-	if !u.statusActive {
-		return
-	}
-	// Reserve tabs and the latest prompt above the scrolling output.
-	u.screenMu.Lock()
-	start := u.latestPromptStartLocked()
-	fmt.Fprintf(u.out, "\x1b[%d;%dr\x1b[%d;1H", start, u.statusScrollBottomLocked(), start)
-	u.screenMu.Unlock()
-	u.drawTabBar()
-	u.drawStatusBar()
-}
-
-// clearVisibleTranscript clears the visible conversation and redraws the
-// header. The fixed renderer diffs against inputScreenRows, so the cached
-// frame must be invalidated; otherwise a raw 2J leaves unchanged rows blank
-// because later paints skip them. It also exits history browsing so a stale
-// anchor cannot leave the fresh view paused, and clears the pinned prompt for
-// the active agent.
-func (u *UI) clearVisibleTranscript() {
-	if u.display != nil {
-		u.display.Clear()
-	}
-	if u.responseWriter != nil {
-		u.responseWriter.ResetDiffs()
-	}
-	u.screenMu.Lock()
-	activeID := u.activeAgent
-	u.inputFrame = ""
-	if v := u.activeViewportLocked(); v != nil {
-		v.browsing = false
-		v.anchor = historyPosition{}
-	}
-	u.screenMu.Unlock()
-	if clearer, ok := u.manager.(latestPromptClearer); ok && activeID != "" {
-		clearer.ClearLatestPrompt(activeID)
-		u.signalPresentation()
-		u.requestSessionSave()
-	}
-	if !u.fixedInput && u.terminal != nil {
-		fmt.Fprint(u.terminal, "\x1b[2J\x1b[H")
-	}
-	u.resetStatusLayout()
-	u.printHeader()
-}
-
-func (u *UI) drawStatusBar() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.drawStatusBarLocked()
-}
-
-func (u *UI) drawStatusBarLocked() {
-	u.renderStatusBarLocked(true)
-}
-
-func (u *UI) refreshStatusBar() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.renderStatusBarLocked(false)
-}
-
-func (u *UI) renderStatusBarLocked(force bool) {
-	if !u.statusActive && !u.commandViewActive && !u.fixedInput {
-		return
-	}
-	bar := u.statusBar()
-	if u.height < 5 {
-		// Tiny terminals keep a single status line to preserve a valid
-		// scroll region; the overflow line is dropped.
-		bar = strings.Split(bar, "\n")[0]
-	}
-	if u.commandViewActive {
-		// Selectors retain cursor-relative rows. Keep their scroll boundary
-		// fixed when background work changes status-line wrapping.
-		lines := strings.Split(bar, "\n")
-		count := u.statusLinesLocked()
-		lines = lines[:min(count, len(lines))]
-		for len(lines) < count {
-			lines = append(lines, "")
-		}
-		bar = strings.Join(lines, "\n")
-	}
-	if !force && bar == u.statusBarText {
-		return
-	}
-	oldCount := statusBarLineCount(u.statusBarText)
-	newCount := statusBarLineCount(bar)
-	if u.fixedInput && !u.commandViewActive {
-		if u.input != nil {
-			u.input.mu.Lock()
-			raw := u.input.raw
-			u.input.mu.Unlock()
-			if raw {
-				return
-			}
-		}
-		if u.inputFrame == "" || len(u.inputScreenRows) != u.height+1 || newCount != oldCount || u.height < 3 {
-			u.paintFixedLocked(0)
-			return
-		}
-		rows := append([]string(nil), u.inputScreenRows...)
-		for i, line := range strings.Split(bar, "\n") {
-			rows[u.height-newCount+1+i] = line
-		}
-		u.writeFixedScreenLocked(rows, u.inputCursorRow, u.inputCursorColumn)
-		u.statusBarText = bar
-		return
-	}
-	if u.statusBarText != "" && newCount != oldCount {
-		// The footer grew or shrank: move the scroll region so history
-		// never scrolls under the status lines.
-		bottom := u.height - 1 - newCount
-		if bottom < 2 {
-			bottom = 2
-		}
-		start := u.latestPromptStartLocked()
-		fmt.Fprintf(u.out, "\x1b[%d;%dr\x1b[%d;1H", start, bottom, start)
-	}
-	u.statusBarText = bar
-	lines := strings.Split(bar, "\n")
-	start := u.height - len(lines) + 1
-	palette := u.currentTheme()
-	color := ColorEnabled(u.out)
-	fmt.Fprint(u.out, "\x1b[s\x1b[?7l")
-	for i, line := range lines {
-		line = renderThemeStatusBarLine(line, u.width, palette, color)
-		fmt.Fprintf(u.out, "\x1b[%d;1H\x1b[2K%s", start+i, line)
-	}
-	// Clear a freed row when shrinking from two lines to one so the old
-	// second line does not linger above the new single line.
-	if oldCount > len(lines) {
-		for row := start - (oldCount - len(lines)); row < start; row++ {
-			fmt.Fprintf(u.out, "\x1b[%d;1H\x1b[2K", row)
-		}
-	}
-	fmt.Fprint(u.out, "\x1b[?7h\x1b[u")
-	if u.commandViewActive {
-		u.drawCommandViewHintLocked()
-	}
 }
 
 // statusBarLineCount returns 1 or 2 for a rendered status bar.
@@ -2247,54 +1716,7 @@ func statusBarLineCount(bar string) int {
 	return n
 }
 
-// statusLinesLocked reports how many footer rows status occupies. Heights
-// below 5 force a single line to preserve a valid scroll region.
-func (u *UI) statusLinesLocked() int {
-	if u.height < 5 {
-		return 1
-	}
-	if u.commandViewActive {
-		return max(1, u.commandViewStatusRows)
-	}
-	return statusBarLineCount(u.statusBar())
-}
-
-// statusScrollBottomLocked returns the bottom row of the scrolling region.
-func (u *UI) statusScrollBottomLocked() int {
-	bottom := u.height - 1 - u.statusLinesLocked()
-	if bottom < 2 {
-		bottom = 2
-	}
-	return bottom
-}
-
-// statusTaskRowLocked returns the row directly above status for the task
-// indicator and navigation messages.
-func (u *UI) statusTaskRowLocked() int {
-	return u.height - u.statusLinesLocked()
-}
-
-// statusScrollBottom is the locking version for callers without screenMu.
-func (u *UI) statusScrollBottom() int {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	bottom := u.height - 1 - u.statusLinesLocked()
-	if bottom < 2 {
-		bottom = 2
-	}
-	return bottom
-}
-
-func (u *UI) statusBar() string {
-	remote := false
-	if u.remoteService != nil {
-		remote = u.remoteService.Status().Running
-	}
-	bar := statusBarWithStatuslineHidden(u.provider, u.model, u.redaction.Text(redaction.Terminal, displayRoot(u.workingDirectory())), u.width, u.unicode, ColorEnabled(u.out), remote, u.statuslineHidden, magenta, blue, u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel())
-	return u.withAutoreviewPrefix(bar)
-}
-
-// Called with screenMu held, just like the status bar's other runner accessors.
+// Called with view.mu held, just like the status bar's other runner accessors.
 func (u *UI) workingDirectory() string {
 	if runner, ok := u.runner.(interface{ WorkingDirectory() string }); ok {
 		if cwd := runner.WorkingDirectory(); cwd != "" {
@@ -2302,20 +1724,6 @@ func (u *UI) workingDirectory() string {
 		}
 	}
 	return u.root
-}
-
-func (u *UI) teardownStatusBar() {
-	if !u.statusActive {
-		return
-	}
-	u.statusActive = false
-	// Restore full-screen scrolling and clear the reserved footer rows before
-	// returning control to the invoking shell.
-	start := u.height - statusBarLineCount(u.statusBarText)
-	if start < 1 {
-		start = 1
-	}
-	fmt.Fprintf(u.out, "\x1b[r\x1b[%d;1H\x1b[J", start)
 }
 
 func statusBar(provider, model, root string, width int, unicodeEnabled, color bool, contextLabel ...string) string {
@@ -2568,110 +1976,6 @@ func gradientLine(line string) string {
 	return result.String()
 }
 
-func (u *UI) resetPage() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	v := u.activeViewportLocked()
-	if v.browsing {
-		v.browsing = false
-		u.repaintActiveLocked(0)
-		u.signalPresentation()
-	}
-}
-
-func (u *UI) showPage(direction int) {
-	u.commandMenu.reset()
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.fixedInput && u.activeQueueLocked().expanded && len(u.queuedPromptsLocked()) > 0 {
-		u.paintFixedLocked(direction)
-		return
-	}
-	if u.fixedInput && u.activeTodoLocked().expanded {
-		if items, _, _, ok := u.todoSnapshotLocked(); ok && len(items) > 0 && !todoAllDone(items) {
-			u.paintFixedLocked(direction)
-			return
-		}
-	}
-	previous := *u.activeViewportLocked()
-	u.repaintActiveLocked(direction)
-	if *u.activeViewportLocked() != previous {
-		u.signalPresentation()
-	}
-}
-
-// showScroll moves the output buffer by a single row while history browsing
-// is active. Direction follows showPage: positive scrolls toward older
-// output, negative toward newer output. It returns true when the arrow key is
-// consumed for scrolling. When the view is live, or when a modal panel owns
-// Up/Down, it returns false so the key keeps operating on the prompt area.
-func (u *UI) showScroll(direction int) bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.commandViewActive {
-		return false
-	}
-	if u.fixedInput {
-		if queue := u.activeQueueLocked(); queue.expanded && len(u.queuedPromptsLocked()) > 0 {
-			return false
-		}
-	} else if !u.statusActive || u.terminal == nil {
-		return false
-	}
-	if u.display == nil {
-		return false
-	}
-	v := u.activeViewportLocked()
-	if !v.browsing {
-		return false
-	}
-	rows := u.renderHistoryRowsLocked(u.displaySnapshotLocked(false))
-	if len(rows) == 0 {
-		return false
-	}
-	size := v.visibleRows
-	if size <= 0 {
-		size = max(1, u.height-6)
-	}
-	previous := *v
-	v.scroll(rows, size, direction)
-	if *v == previous {
-		// Already at the oldest row: stay paused and keep the key from
-		// reaching prompt history or the cursor.
-		return true
-	}
-	u.commandMenu.reset()
-	u.repaintActiveLocked(0)
-	u.signalPresentation()
-	return true
-}
-
-func (u *UI) showHistoryBoundary(beginning bool) bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	v := u.activeViewportLocked()
-	if u.display == nil {
-		return false
-	}
-	rows := u.renderHistoryRowsLocked(u.displaySnapshotLocked(false))
-	if v.atBottom(rows) {
-		if v.browsing {
-			v.browsing = false
-			u.repaintActiveLocked(0)
-			u.signalPresentation()
-		}
-		return false
-	}
-	u.commandMenu.reset()
-	v.browsing = beginning
-	if beginning {
-		v.anchor = rows[0].position
-	}
-	u.repaintActiveLocked(0)
-	u.signalPresentation()
-	return true
-}
-
 func terminalSize(out *os.File) (int, int) {
 	width, height, err := term.GetSize(int(out.Fd()))
 	if err != nil || width <= 0 || height <= 0 {
@@ -2730,28 +2034,8 @@ func modeLabelFor(value Runner) string {
 	return ""
 }
 
-// Refresh the composer when its task finishes or starts from idle. Retain an
-// observed busy task's identity if another task replaces it, so a submission
-// cannot silently steer the next queued task.
-func (u *UI) observeComposerTask() {
-	if !u.composerReading || u.manager == nil {
-		return
-	}
-	if summary, err := u.manager.Summary(u.activeAgent); err == nil {
-		if summary.ActiveTaskID == "" || u.observedTaskID == "" {
-			u.observedTaskID = summary.ActiveTaskID
-		}
-	}
-}
-
 // SetRedaction is called during startup before views start writing.
 func (u *UI) SetRedaction(p *redaction.Policy) {
-	u.redaction = p
-	if u.responseWriter != nil {
-		u.responseWriter.SetRedaction(p)
-	}
-	for _, v := range u.views {
-		v.response.SetRedaction(p)
-	}
+	u.termView().SetRedaction(p)
 }
-func (u *UI) RedactRemote(text string) string { return u.redaction.Text(redaction.Remote, text) }
+func (u *UI) RedactRemote(text string) string { return u.view.redaction.Text(redaction.Remote, text) }

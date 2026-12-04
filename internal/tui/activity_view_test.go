@@ -15,10 +15,10 @@ import (
 )
 
 func activityText(u *UI) string {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	var lines []string
-	for _, line := range u.displaySnapshotLocked(false).lines {
+	for _, line := range u.termView().DisplaySnapshotLocked(false).lines {
 		if text := plainHistoryText(line.text); text != "" {
 			lines = append(lines, text)
 		}
@@ -28,7 +28,7 @@ func activityText(u *UI) string {
 
 func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 	u, _ := persistenceUI(t)
-	u.fixedInput = true
+	u.view.fixedInput = true
 	d := u.views["main"].display
 	w := u.views["main"].response
 	logger := trace.NewAnimated(d, false)
@@ -48,7 +48,7 @@ func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 		t.Fatalf("clean view: %q", got)
 	}
 	// Keyboard shortcut works mid-task and remains local to this tab.
-	if !u.terminal.KeyHandler('\x0f') {
+	if !u.inputController.terminal.KeyHandler('\x0f') {
 		t.Fatal("Ctrl+O was not handled")
 	}
 	if u.views["agent-1"].display.details {
@@ -60,7 +60,7 @@ func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 	if remote := u.RemotePresentation(); remote.Views[0].CompactRows == nil && remote.Views[1].CompactRows == nil {
 		t.Fatal("terminal toggle disabled remote clean view")
 	}
-	u.terminal.KeyHandler('\x0f')
+	u.inputController.terminal.KeyHandler('\x0f')
 	read.End(errors.New("file missing"))
 	fmt.Fprintln(transcript.NewGroup(d), "assistant answer")
 	if got := activityText(u); !strings.Contains(got, "file missing") || !strings.Contains(got, "assistant answer") {
@@ -74,7 +74,7 @@ func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 	if err := restored.RestorePresentation(data); err != nil {
 		t.Fatal(err)
 	}
-	restored.fixedInput = true
+	restored.view.fixedInput = true
 	if got, want := activityText(restored), activityText(u); got != want {
 		t.Fatalf("restored %q, want %q", got, want)
 	}
@@ -89,29 +89,29 @@ func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 
 func TestThinkingToggleWhileStreaming(t *testing.T) {
 	u, d, _ := groupedTestUI()
-	u.fixedInput = true
+	u.view.fixedInput = true
 	disabled := false
 	policy, err := redaction.New(redaction.Config{Terminal: &disabled}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := u.responseWriter
+	w := u.view.responseWriter
 	w.SetRedaction(policy)
-	u.redaction = policy
+	u.view.redaction = policy
 	w.BeginResponse()
 	w.BeginThinking()
 	fmt.Fprint(w, "first thought\nsecond partial")
 	if got := activityText(u); got != "  ▸ Thinking" {
 		t.Fatalf("clean thinking: %q", got)
 	}
-	u.toggleActivityDetails()
+	u.termView().ToggleActivityDetails()
 	if got := activityText(u); !strings.Contains(got, "first thought") || !strings.Contains(got, "second partial") {
 		t.Fatalf("expanded thinking: %q", got)
 	}
 	if got := renderExportTranscript(d.ExportSnapshot()); strings.Contains(got, "second partial") {
 		t.Fatalf("uncommitted preview archived: %s", got)
 	}
-	u.toggleActivityDetails()
+	u.termView().ToggleActivityDetails()
 	d.live.started = time.Now().Add(-3 * time.Second)
 	w.EndThinking()
 	fmt.Fprint(w, "visible reply")
@@ -126,32 +126,32 @@ func TestThinkingToggleWhileStreaming(t *testing.T) {
 
 func TestLiveActionAnimationAndWarnings(t *testing.T) {
 	u, frame := layoutFixture(t)
-	u.unicode = false
-	u.renderInput(inputPrompt, "draft", 2)
-	d := u.display.(*agentDisplay)
+	u.view.unicode = false
+	u.termView().RenderInput(inputPrompt, "draft", 2)
+	d := u.view.display.(*agentDisplay)
 	logger := trace.NewAnimated(d, false)
 	logger.SetVerbose(false)
 	span := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading a-long-filename.go", Completed: "Read a-long-filename.go"})
-	u.width = 14
-	u.paintFixedLocked(0)
-	u.drawFixedTaskIndicatorLocked(time.UnixMilli(0))
-	row := u.inputActivityRow
-	if row <= 0 || !strings.HasSuffix(plainHistoryText(u.inputScreenRows[row]), "(|)") || visibleWidth(u.inputScreenRows[row]) > u.width {
+	u.view.width = 14
+	u.termView().PaintFixedLocked(0)
+	u.termView().DrawFixedTaskIndicatorLocked(time.UnixMilli(0))
+	row := u.view.inputActivityRow
+	if row <= 0 || !strings.HasSuffix(plainHistoryText(u.view.inputScreenRows[row]), "(|)") || visibleWidth(u.view.inputScreenRows[row]) > u.view.width {
 		t.Fatalf("narrow ASCII action row: %q", frame())
 	}
-	u.drawFixedTaskIndicatorLocked(time.UnixMilli(100))
-	if !strings.HasSuffix(plainHistoryText(u.inputScreenRows[row]), "(/)") {
+	u.termView().DrawFixedTaskIndicatorLocked(time.UnixMilli(100))
+	if !strings.HasSuffix(plainHistoryText(u.view.inputScreenRows[row]), "(/)") {
 		t.Fatal("spinner did not advance")
 	}
 	span.EndWithUntrustedOutput(nil, "untrusted tool output")
-	if u.inputActivityRow != 0 {
+	if u.view.inputActivityRow != 0 {
 		t.Fatal("spinner survived completion")
 	}
 	clean := activityText(u)
 	if !strings.Contains(clean, "possible prompt-injection") || strings.Contains(clean, "untrusted tool output") {
 		t.Fatalf("clean warning: %q", clean)
 	}
-	u.toggleActivityDetails()
+	u.termView().ToggleActivityDetails()
 	if !strings.Contains(activityText(u), "untrusted tool output") {
 		t.Fatal("warning details unavailable")
 	}
@@ -159,14 +159,14 @@ func TestLiveActionAnimationAndWarnings(t *testing.T) {
 
 func TestShellGroupAndInlineHint(t *testing.T) {
 	u, frame := layoutFixture(t)
-	u.unicode = true
-	u.renderInput(inputPrompt, "draft", 3)
-	d := u.display.(*agentDisplay)
+	u.view.unicode = true
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	d := u.view.display.(*agentDisplay)
 	logger := trace.NewAnimated(d, false)
 	logger.SetVerbose(false)
 	for _, name := range []string{"git status", "git diff", "git diff"} {
 		span := logger.StartActivity(trace.Activity{Action: "shell", Start: "Running shell command: " + name + " x.go", Completed: "Ran shell command: " + name + " x.go", CompactCompleted: "Shell · " + name})
-		row := plainHistoryText(u.inputScreenRows[u.inputActivityRow])
+		row := plainHistoryText(u.view.inputScreenRows[u.view.inputActivityRow])
 		if !strings.Contains(row, "▸ Shell (") || !strings.HasSuffix(row, "  ctrl+o details") || strings.Contains(row, "x.go") {
 			t.Fatalf("live row: %q", row)
 		}
@@ -183,7 +183,7 @@ func TestShellGroupAndInlineHint(t *testing.T) {
 		t.Fatal("shortcut spilled onto assistant output")
 	}
 	u.manager.(*layoutManager).states["main"] = session.StatusCompleted
-	u.paintFixedLocked(0)
+	u.termView().PaintFixedLocked(0)
 	if strings.Contains(frame(), "ctrl+o") {
 		t.Fatal("idle shortcut")
 	}
@@ -191,7 +191,7 @@ func TestShellGroupAndInlineHint(t *testing.T) {
 
 func TestCoordinationNoticesCollapseToOneRow(t *testing.T) {
 	u, _ := persistenceUI(t)
-	u.fixedInput = true
+	u.view.fixedInput = true
 	u.notifyMain(session.Summary{ID: "agent-1", Name: "agent-1", Status: session.StatusCompleted})
 	text := activityText(u)
 	if !strings.Contains(text, "Agent agent-1 completed") {
@@ -210,9 +210,9 @@ func TestCoordinationNoticesCollapseToOneRow(t *testing.T) {
 
 func TestFailedShellStaysCompact(t *testing.T) {
 	u, d, _ := groupedTestUI()
-	u.fixedInput = true
+	u.view.fixedInput = true
 	logger := trace.NewAnimated(d, false)
-	logger.SetWidth(u.width)
+	logger.SetWidth(u.view.width)
 	command := "echo 'interface.md mentions'\ngrep pattern docs/interface.md | sort -u"
 	shell := trace.Activity{
 		Action: "shell", Start: "Running shell command: " + strings.ReplaceAll(command, "\n", "?"),
@@ -228,7 +228,7 @@ func TestFailedShellStaysCompact(t *testing.T) {
 		lines[1] != lines[0] || !strings.Contains(lines[2], "possible prompt-injection") || lines[3] != "  ▸ Shell · pwd" {
 		t.Fatalf("compact transcript: %q", lines)
 	}
-	u.toggleActivityDetails()
+	u.termView().ToggleActivityDetails()
 	details := activityText(u)
 	for _, want := range []string{"interface.md mentions", "docs/interface.md", "partial output", "suspicious output"} {
 		if !strings.Contains(details, want) {

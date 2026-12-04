@@ -9,61 +9,56 @@ import (
 )
 
 func (u *UI) chooseTheme() {
-	if u.input == nil || u.terminal == nil {
-		u.printSystemMessage(dim + "Theme selection is unavailable." + reset)
+	if u.inputController.Reader() == nil || u.inputController.Terminal() == nil {
+		u.view.PrintSystemMessage(dim + "Theme selection is unavailable." + reset)
 		return
 	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	u.screenMu.Lock()
-	viewport := u.commandViewHeightLocked()
-	width := u.width
-	u.screenMu.Unlock()
-	// Minimum viable block is header + 1 option + 1 cursor row = 3 viewport
-	// rows. Smaller viewports cannot fit even header + 1 option once the
-	// trailing LF's cursor row is reserved, so bail out like the session
-	// picker instead of scrolling the header out of view.
-	if viewport < themePickerHeaderRows+2 {
-		u.input.setRaw(false)
-		u.endRawSelector()
-		u.printSystemMessage(yellow + "Enlarge the terminal to pick a theme." + reset)
+	var selected string
+	var accepted, tooSmall bool
+	var err error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		viewport := u.termView().CommandViewHeightLocked()
+		width := u.view.width
+		u.view.mu.Unlock()
+		if viewport < themePickerHeaderRows+2 {
+			tooSmall = true
+			return nil
+		}
+		budget := max(1, viewport-1)
+		visible := themePickerVisible(budget, len(qtheme.All()))
+		selected, accepted, err = selectTheme(in, u.termView().ThemedSelectorWriter(), qtheme.All(), u.view.CurrentTheme().ID, visible, width, budget, ColorEnabled(u.view.out))
+		return nil
+	})
+	if tooSmall {
+		u.view.PrintSystemMessage(yellow + "Enlarge the terminal to pick a theme." + reset)
 		return
 	}
-	// Rows are newline-terminated, so the last line's trailing LF is an IND
-	// when written on the scroll region's bottom margin. Leave one row for
-	// the cursor, mirroring loginHeight in remote_menu.go. Otherwise the
-	// region scrolls and the header/first option are lost, and the next
-	// clearSelector anchors one row too high.
-	budget := max(1, viewport-1)
-	visible := themePickerVisible(budget, len(qtheme.All()))
-	selected, accepted, err := selectTheme(u.input, u.themedSelectorWriter(), qtheme.All(), u.currentTheme().ID, visible, width, budget, ColorEnabled(u.out))
-	u.input.setRaw(false)
-	u.endRawSelector()
 	if err != nil {
 		return
 	}
 	if !accepted {
-		u.printSystemMessage(dim + "Theme selection cancelled." + reset)
+		u.view.PrintSystemMessage(dim + "Theme selection cancelled." + reset)
 		return
 	}
 	if err := u.SetTheme(selected); err != nil {
-		u.printSystemMessage(yellow + "Unable to apply theme: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to apply theme: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
 	u.persistThemePreference(selected)
 	palette, _ := qtheme.Lookup(selected)
-	u.printSystemMessage(green + "Theme: " + palette.Name + " (" + palette.Appearance + ")." + reset)
+	u.view.PrintSystemMessage(green + "Theme: " + palette.Name + " (" + palette.Appearance + ")." + reset)
 }
 
 func (u *UI) persistThemePreference(id string) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	writer := u.runtimePreferences
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if writer == nil {
 		return
 	}
 	if err := writer.PersistTheme(id); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist theme preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist theme preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 

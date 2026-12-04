@@ -22,14 +22,14 @@ type memoStore interface {
 // SetMemoStore injects the global memo store. Nil disables /memo with a
 // friendly message instead of failing.
 func (u *UI) SetMemoStore(store memoStore) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	u.memoStore = store
 }
 
 func (u *UI) memoStoreOrNil() memoStore {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	return u.memoStore
 }
 
@@ -39,7 +39,7 @@ func (u *UI) memoStoreOrNil() memoStore {
 func (u *UI) handleMemoCommand(ctx context.Context, line string) {
 	store := u.memoStoreOrNil()
 	if store == nil {
-		u.printSystemMessage(yellow + "Memos are unavailable in this run." + reset)
+		u.view.PrintSystemMessage(yellow + "Memos are unavailable in this run." + reset)
 		return
 	}
 	arg := strings.TrimSpace(strings.TrimPrefix(line, "/memo"))
@@ -49,21 +49,22 @@ func (u *UI) handleMemoCommand(ctx context.Context, line string) {
 	}
 	saved, total, err := store.Add(ctx, arg)
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to save memo: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to save memo: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
 	_ = saved
 	u.clearMemoCommandDraft()
-	u.printSystemMessage(green + fmt.Sprintf("Memo saved (%d total).", total) + reset)
+	u.view.PrintSystemMessage(green + fmt.Sprintf("Memo saved (%d total).", total) + reset)
 }
 
 // clearMemoCommandDraft drops the consumed "/memo ..." line from the draft
 // without touching any prior unfinished draft.
 func (u *UI) clearMemoCommandDraft() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if draft, ok := u.drafts[u.activeAgent]; ok && strings.HasPrefix(strings.TrimSpace(draft), "/memo") {
-		u.drafts[u.activeAgent] = ""
+	u.view.mu.Lock()
+	active := u.activeAgent
+	u.view.mu.Unlock()
+	if draft := u.inputController.Draft(active); strings.HasPrefix(strings.TrimSpace(draft), "/memo") {
+		u.inputController.ClearDraft(active)
 	}
 }
 
@@ -104,59 +105,53 @@ func formatMemoList(items []memo.Memo, width int, color bool) string {
 func (u *UI) showMemoView(ctx context.Context) {
 	store := u.memoStoreOrNil()
 	if store == nil {
-		u.printSystemMessage(yellow + "Memos are unavailable in this run." + reset)
+		u.view.PrintSystemMessage(yellow + "Memos are unavailable in this run." + reset)
 		return
 	}
-	if u.input == nil || u.out == nil || !u.fixedInput {
-		u.printSystemMessage(yellow + "Memo view requires an interactive terminal." + reset)
+	if u.inputController.Reader() == nil || u.view.out == nil || !u.view.fixedInput {
+		u.view.PrintSystemMessage(yellow + "Memo view requires an interactive terminal." + reset)
 		return
 	}
 	memos, err := store.Snapshot(ctx)
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to load memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to load memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
 	memos = redactMemos(u, memos)
 	if len(memos) == 0 {
-		u.printSystemMessage(dim + "No memos yet. Use /memo {text} to save an idea." + reset)
+		u.view.PrintSystemMessage(dim + "No memos yet. Use /memo {text} to save an idea." + reset)
 		// Still open the view so add/put hints and Esc behavior are
 		// discoverable even when empty.
 	}
 
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-
-	u.screenMu.Lock()
-	width, start, visible := u.width, u.latestPromptStartLocked(), u.commandViewHeightLocked()
-	u.screenMu.Unlock()
-	writer := memoViewWriter{ui: u, start: start}
-	msg, err := showMemoBrowser(ctx, u, store, u.input, writer, memos, width, max(2, visible), ColorEnabled(u.out), u.unicode)
-	u.input.setRaw(false)
-	u.endRawSelector()
-	// Balance the deferred endRawSelector/setRaw(false) which will now be
-	// no-ops for an already-closed view.
+	var msg string
+	err = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		width, start, visible := u.view.width, u.termView().LatestPromptStartLocked(), u.termView().CommandViewHeightLocked()
+		u.view.mu.Unlock()
+		writer := memoViewWriter{ui: u, start: start}
+		var browserErr error
+		msg, browserErr = showMemoBrowser(ctx, u, store, in, writer, memos, width, max(2, visible), ColorEnabled(u.view.out), u.view.unicode)
+		return browserErr
+	})
 	if err != nil && err != io.EOF {
 		if ctx.Err() == nil {
-			u.printSystemMessage(yellow + "Unable to show memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to show memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		}
 	}
 	u.clearMemoCommandDraft()
 	if msg != "" {
-		u.printSystemMessage(green + sanitizeDiffLine(msg, "<ESC>") + reset)
+		u.view.PrintSystemMessage(green + sanitizeDiffLine(msg, "<ESC>") + reset)
 	}
 }
 
 func redactMemos(u *UI, memos []memo.Memo) []memo.Memo {
-	if u.redaction == nil {
+	if u.view.redaction == nil {
 		return memos
 	}
 	out := make([]memo.Memo, len(memos))
 	for i, m := range memos {
-		m.Text = u.redaction.Text(redaction.Terminal, m.Text)
+		m.Text = u.view.redaction.Text(redaction.Terminal, m.Text)
 		out[i] = m
 	}
 	return out
@@ -170,7 +165,7 @@ type memoViewWriter struct {
 func (w memoViewWriter) firstOutputRow() int { return max(2, w.start) }
 
 func (w memoViewWriter) Write(data []byte) (int, error) {
-	w.ui.screenMu.Lock()
-	defer w.ui.screenMu.Unlock()
-	return w.ui.out.Write(data)
+	w.ui.view.mu.Lock()
+	defer w.ui.view.mu.Unlock()
+	return w.ui.view.out.Write(data)
 }

@@ -37,13 +37,15 @@ func todoPanelFixture(t *testing.T, runner *todoPanelRunner) (*UI, func() string
 	}
 	t.Cleanup(func() { out.Close() })
 	manager := &layoutManager{states: map[string]session.Status{"main": session.StatusIdle}, queued: map[string][]session.QueuedPrompt{}}
-	u := &UI{fixedInput: true, out: out, width: 80, height: 24, inputLabel: inputPrompt,
-		activeAgent: "main", drafts: map[string]string{}, views: map[string]*agentView{},
-		manager: manager, runner: runner}
-	u.display = &agentDisplay{ui: u, id: "main", history: newHistoryWriter(io.Discard)}
-	u.views["main"] = &agentView{id: "main", display: u.display.(*agentDisplay)}
+	u := &UI{
+		activeAgent: "main", inputController: InputController{drafts: map[string]string{}}, views: map[string]*agentView{},
+		manager: manager, runner: runner,
+		view: TerminalView{fixedInput: true, out: out, width: 80, height: 24, inputLabel: inputPrompt},
+	}
+	u.view.display = &agentDisplay{ui: u, id: "main", history: newHistoryWriter(io.Discard)}
+	u.views["main"] = &agentView{id: "main", display: u.view.display.(*agentDisplay)}
 	return u, func() string {
-		return strings.Join(u.inputScreenRows, "\n")
+		return strings.Join(u.view.inputScreenRows, "\n")
 	}
 }
 
@@ -58,7 +60,7 @@ func TestTodoPanelCollapsedShowsThreeRowsAndCount(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 3,
 		text: "# Todo (1/5 done)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	got := frame()
 	if !strings.Contains(got, "Todo 1/5 | Alt+T expand") {
 		t.Fatalf("missing todo header with count: %q", got)
@@ -138,7 +140,7 @@ func TestTodoPanelCollapsedBackfillsFinishedRowsNearEnd(t *testing.T) {
 		hasText:  true,
 	}
 	u, frame := todoPanelFixture(t, runner)
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	got := frame()
 	if !strings.Contains(got, "Todo 2/4 | Alt+T expand") {
 		t.Fatalf("missing todo header with count: %q", got)
@@ -192,10 +194,10 @@ func TestTodoPanelSitsAboveQueue(t *testing.T) {
 	u.manager.(*layoutManager).queued["main"] = []session.QueuedPrompt{
 		{RequestID: "q1", Prompt: "queued work"},
 	}
-	if _, err := u.display.Write([]byte(strings.Repeat("output line\n", 40) + "last output\n")); err != nil {
+	if _, err := u.view.display.Write([]byte(strings.Repeat("output line\n", 40) + "last output\n")); err != nil {
 		t.Fatal(err)
 	}
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	lines := strings.Split(frame(), "\n")
 	idxOutput, idxTodo, idxLastTodo, idxQueue := -1, -1, -1, -1
 	for i, line := range lines {
@@ -221,8 +223,8 @@ func TestTodoPanelExpandShowsAllRows(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 1,
 		text: "# Todo (1/5 done)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	u.renderInput(inputPrompt, "", 0)
-	u.toggleTodoPanel()
+	u.termView().RenderInput(inputPrompt, "", 0)
+	u.termView().ToggleTodoPanel()
 	got := frame()
 	if !strings.Contains(got, "Todo 1/5 | Alt+T close") {
 		t.Fatalf("missing expanded header: %q", got)
@@ -232,7 +234,7 @@ func TestTodoPanelExpandShowsAllRows(t *testing.T) {
 			t.Fatalf("expanded panel missing %q: %q", want, got)
 		}
 	}
-	u.toggleTodoPanel()
+	u.termView().ToggleTodoPanel()
 	if got := frame(); !strings.Contains(got, "Alt+T expand") || strings.Contains(got, "Fifth task") {
 		t.Fatalf("collapse did not restore preview: %q", got)
 	}
@@ -243,12 +245,12 @@ func TestTodoPanelEscapeCollapses(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 1,
 		text: "# Todo (1/5 done)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	u.renderInput(inputPrompt, "", 0)
-	u.toggleTodoPanel()
+	u.termView().RenderInput(inputPrompt, "", 0)
+	u.termView().ToggleTodoPanel()
 	if !u.views["main"].todo.expanded {
 		t.Fatal("toggle did not expand the panel")
 	}
-	if !u.handleTodoPanelKey(lineedit.KeyEscape) {
+	if !u.termView().HandleTodoPanelKey(lineedit.KeyEscape) {
 		t.Fatal("Esc did not collapse the panel")
 	}
 	if u.views["main"].todo.expanded {
@@ -269,20 +271,20 @@ func TestTodoPanelCompletionArchivesOnceAndHides(t *testing.T) {
 		hasText:  true,
 	}
 	u, frame := todoPanelFixture(t, runner)
-	if _, err := u.display.Write([]byte("activity line\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("activity line\n")); err != nil {
 		t.Fatal(err)
 	}
-	history := strings.Join(u.display.Lines(), "\n")
+	history := strings.Join(u.view.display.Lines(), "\n")
 	if !strings.Contains(history, "Todo (2/2 done)") || !strings.Contains(history, "\n  | [x] First task (one)\n  | [x] Second task (two)") {
 		t.Fatalf("completed list not archived to transcript: %q", history)
 	}
 	if got := frame(); strings.Contains(got, "Todo 2/2") {
 		t.Fatalf("finished panel still visible: %q", got)
 	}
-	if _, err := u.display.Write([]byte("another line\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("another line\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "Todo (2/2 done)") != 1 {
+	if got := strings.Join(u.view.display.Lines(), "\n"); strings.Count(got, "Todo (2/2 done)") != 1 {
 		t.Fatalf("completed list archived more than once: %q", got)
 	}
 }
@@ -292,7 +294,7 @@ func TestTodoPanelClearedArchivesCachedList(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 2,
 		text: "# Todo (1/5 done)\n\n- [x] First task (one)", hasText: true}
 	u, _ := todoPanelFixture(t, runner)
-	if _, err := u.display.Write([]byte("working\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("working\n")); err != nil {
 		t.Fatal(err)
 	}
 	if !u.views["main"].todo.hasLive {
@@ -300,17 +302,17 @@ func TestTodoPanelClearedArchivesCachedList(t *testing.T) {
 	}
 	runner.ids, runner.titles, runner.statuses = nil, nil, nil
 	runner.hasText = false
-	if _, err := u.display.Write([]byte("fresh start\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("fresh start\n")); err != nil {
 		t.Fatal(err)
 	}
-	history := strings.Join(u.display.Lines(), "\n")
+	history := strings.Join(u.view.display.Lines(), "\n")
 	if !strings.Contains(history, "Todo (1/5 done)") {
 		t.Fatalf("cleared list not archived to transcript: %q", history)
 	}
-	if _, err := u.display.Write([]byte("more output\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("more output\n")); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(u.display.Lines(), "\n"); strings.Count(got, "Todo (1/5 done)") != 1 {
+	if got := strings.Join(u.view.display.Lines(), "\n"); strings.Count(got, "Todo (1/5 done)") != 1 {
 		t.Fatalf("cleared list archived more than once: %q", got)
 	}
 }
@@ -320,14 +322,14 @@ func TestTodoPanelHiddenOnCrampedScreen(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 1,
 		text: "# Todo (1/5 done)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	u.height = 8
-	u.renderInput(inputPrompt, "", 0)
+	u.view.height = 8
+	u.termView().RenderInput(inputPrompt, "", 0)
 	got := frame()
 	if !strings.Contains(got, "Todo 1/5") {
 		t.Fatalf("panel should still fit at height 8: %q", got)
 	}
-	u.height = 6
-	u.renderInput(inputPrompt, "", 0)
+	u.view.height = 6
+	u.termView().RenderInput(inputPrompt, "", 0)
 	if got := frame(); strings.Contains(got, "Todo 1/5") {
 		t.Fatalf("panel should yield to transcript minimums: %q", got)
 	}
@@ -338,13 +340,13 @@ func TestDiscardActiveTodoRemovesWithoutArchiving(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 2,
 		text: "# Todo (1/5 done)\n\n- [x] First task (one)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	if _, err := u.display.Write([]byte("working\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("working\n")); err != nil {
 		t.Fatal(err)
 	}
 	if !u.views["main"].todo.hasLive {
 		t.Fatal("live list was not observed")
 	}
-	u.discardActiveTodo()
+	u.termView().DiscardActiveTodo()
 	panel := u.views["main"].todo
 	if panel.hasLive || panel.lastText != "" || panel.expanded || panel.completed || panel.lastVersion != 0 {
 		t.Fatalf("discard kept panel state: %+v", panel)
@@ -352,13 +354,13 @@ func TestDiscardActiveTodoRemovesWithoutArchiving(t *testing.T) {
 	// Simulate /new clearing the backend checklist.
 	runner.ids, runner.titles, runner.statuses = nil, nil, nil
 	runner.hasText = false
-	if _, err := u.display.Write([]byte("fresh start\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("fresh start\n")); err != nil {
 		t.Fatal(err)
 	}
-	if history := strings.Join(u.display.Lines(), "\n"); strings.Contains(history, "Todo (1/5 done)") {
+	if history := strings.Join(u.view.display.Lines(), "\n"); strings.Contains(history, "Todo (1/5 done)") {
 		t.Fatalf("discarded list leaked into transcript: %q", history)
 	}
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	if got := frame(); strings.Contains(got, "Todo 1/5") {
 		t.Fatalf("discarded panel still visible: %q", got)
 	}
@@ -383,10 +385,10 @@ func TestStartNewSessionDiscardsTodoPanel(t *testing.T) {
 	runner := &todoPanelRunner{ids: ids, titles: titles, statuses: statuses, version: 2,
 		text: "# Todo (1/5 done)\n\n- [x] First task (one)", hasText: true}
 	u, frame := todoPanelFixture(t, runner)
-	u.responseWriter = NewMarkdownWriter(io.Discard, false, 80)
+	u.view.responseWriter = NewMarkdownWriter(io.Discard, false, 80)
 	manager := &newSessionTodoManager{layoutManager: u.manager.(*layoutManager), runner: runner}
 	u.manager = manager
-	if _, err := u.display.Write([]byte("working\n")); err != nil {
+	if _, err := u.view.display.Write([]byte("working\n")); err != nil {
 		t.Fatal(err)
 	}
 	if !u.views["main"].todo.hasLive {
@@ -400,14 +402,14 @@ func TestStartNewSessionDiscardsTodoPanel(t *testing.T) {
 	if panel.hasLive || panel.lastText != "" {
 		t.Fatalf("/new kept todo panel state: %+v", panel)
 	}
-	gotHistory := strings.Join(u.display.Lines(), "\n")
+	gotHistory := strings.Join(u.view.display.Lines(), "\n")
 	if strings.Contains(gotHistory, "Todo (1/5 done)") {
 		t.Fatalf("/new archived todo instead of removing it: %q", gotHistory)
 	}
 	if !strings.Contains(gotHistory, "New session started") {
 		t.Fatalf("missing reset confirmation: %q", gotHistory)
 	}
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	if got := frame(); strings.Contains(got, "Todo 1/5") {
 		t.Fatalf("/new left todo panel visible: %q", got)
 	}

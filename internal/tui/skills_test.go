@@ -365,7 +365,7 @@ func TestSelectSkillsEscapeLeavesSelector(t *testing.T) {
 
 func TestSkillsPreferenceMainTabOnly(t *testing.T) {
 	recorder := &runtimePreferenceRecorder{}
-	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", display: newHistoryWriter(&bytes.Buffer{}), runtimePreferences: recorder}
+	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
 	u.persistSkillsPreference([]string{"review"}, nil)
 	if recorder.skillsCalls != 0 {
 		t.Fatalf("child tab persisted skills: %+v", recorder)

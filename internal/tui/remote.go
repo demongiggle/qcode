@@ -153,18 +153,18 @@ type interactionController interface {
 	ResolveInteraction(session.Resolution) error
 }
 
-func (u *UI) SetRemoteService(service RemoteService) { u.remoteService = service }
+func (u *UI) SetRemoteService(service RemoteService) { u.remote.service = service }
 
 func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
-	if u.remoteService == nil {
-		u.printSystemMessage(yellow + "Remote control is unavailable." + reset)
+	if u.remote.service == nil {
+		u.view.PrintSystemMessage(yellow + "Remote control is unavailable." + reset)
 		return
 	}
 	if len(fields) != 1 {
-		u.printSystemMessage(yellow + "Usage: /remote" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /remote" + reset)
 		return
 	}
-	status := u.remoteService.Status()
+	status := u.remote.service.Status()
 	if !status.Running {
 		var mode RemoteMode
 		var address string
@@ -173,7 +173,7 @@ func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
 			var accepted bool
 			mode, accepted, err = u.selectRemoteMode(mode)
 			if err != nil {
-				u.printSystemMessage(yellow + "Unable to choose remote mode: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+				u.view.PrintSystemMessage(yellow + "Unable to choose remote mode: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 				return
 			}
 			if !accepted {
@@ -181,13 +181,13 @@ func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
 			}
 			address = ""
 			if mode != RemoteModeTailscale {
-				networks, networkErr := u.remoteService.Networks()
+				networks, networkErr := u.remote.service.Networks()
 				if networkErr != nil {
-					u.printSystemMessage(yellow + "Unable to list LAN interfaces: " + sanitizeDiffLine(networkErr.Error(), "<ESC>") + reset)
+					u.view.PrintSystemMessage(yellow + "Unable to list LAN interfaces: " + sanitizeDiffLine(networkErr.Error(), "<ESC>") + reset)
 					return
 				}
 				if len(networks) == 0 {
-					u.printSystemMessage(yellow + "Pure Web needs an active LAN IPv4 address." + reset)
+					u.view.PrintSystemMessage(yellow + "Pure Web needs an active LAN IPv4 address." + reset)
 					return
 				}
 				if len(networks) == 1 {
@@ -195,7 +195,7 @@ func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
 				} else {
 					selected, selectedNetwork, back, selectErr := u.selectRemoteNetwork(networks)
 					if selectErr != nil {
-						u.printSystemMessage(yellow + "Unable to choose LAN interface: " + sanitizeDiffLine(selectErr.Error(), "<ESC>") + reset)
+						u.view.PrintSystemMessage(yellow + "Unable to choose LAN interface: " + sanitizeDiffLine(selectErr.Error(), "<ESC>") + reset)
 						return
 					}
 					if back {
@@ -209,32 +209,32 @@ func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
 			}
 			break
 		}
-		status, err = u.remoteService.Start(ctx, mode, address)
+		status, err = u.remote.service.Start(ctx, mode, address)
 		if err != nil {
-			u.printSystemMessage(yellow + "Unable to start remote control: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to start remote control: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 	}
-	login, err := u.remoteService.IssueLogin(ctx)
+	login, err := u.remote.service.IssueLogin(ctx)
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to issue remote login link." + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to issue remote login link." + reset)
 		return
 	}
 	u.showRemoteLogin(login)
 	if err := u.showRemoteActive(status); err != nil {
-		u.printSystemMessage(yellow + "Remote control screen failed: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Remote control screen failed: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
 func (u *UI) RemotePresentation() RemotePresentation {
-	u.presentationMu.Lock()
-	sequence := u.presentationSequence
-	u.presentationMu.Unlock()
-	u.screenMu.Lock()
+	u.remote.presentationMu.Lock()
+	sequence := u.remote.presentationSequence
+	u.remote.presentationMu.Unlock()
+	u.view.mu.Lock()
 	manager := u.manager
 	active := u.activeAgent
-	promptMarker := latestPromptMarker(u.unicode)
+	promptMarker := latestPromptMarker(u.view.unicode)
 	type viewSnapshot struct {
 		id, provider, model string
 		display             *agentDisplay
@@ -243,7 +243,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 	for _, view := range u.views {
 		views = append(views, viewSnapshot{id: view.id, provider: view.provider, model: view.model, display: view.display})
 	}
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	summaries := map[string]session.Summary{}
 	var agents []session.Summary
 	if manager != nil {
@@ -255,7 +255,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 	sort.Slice(views, func(i, j int) bool { return views[i].id < views[j].id })
 	result := RemotePresentation{PendingInputs: make(map[string][]session.QueuedPrompt), Sequence: sequence, Active: active, StatusBar: u.remoteStatusBar(), Agents: agents}
 	result.PromptMarker = promptMarker
-	palette := u.currentTheme()
+	palette := u.view.CurrentTheme()
 	result.PromptBackground = qtheme.PinnedPromptBackground(palette)
 	result.PromptColor = palette.Accent
 	if result.PromptColor == "" {
@@ -279,9 +279,9 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			name = view.id
 		}
 		d := view.display
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		d.history.mu.Lock()
-		snapshot := d.rawViewLocked(!u.redaction.Enabled(redaction.Remote))
+		snapshot := d.rawViewLocked(!u.view.redaction.Enabled(redaction.Remote))
 		baseID := d.history.baseID
 		var compactRows *[]RemoteCompactRow
 		var liveAction, liveTone string
@@ -311,13 +311,15 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			compactRows = &rows
 		}
 		d.history.mu.Unlock()
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		lines := make([]string, 0, len(snapshot.lines))
 		for _, line := range snapshot.lines {
 			lines = append(lines, line.text)
 		}
 		var queued []session.QueuedPrompt
-		if source, ok := manager.(queuedPromptReader); ok {
+		if source, ok := manager.(interface {
+			QueuedPrompts(string) []session.QueuedPrompt
+		}); ok {
 			queued = source.QueuedPrompts(view.id)
 			if host, ok := manager.(promptController); ok {
 				queued = host.PendingInputs(view.id)
@@ -325,7 +327,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 		}
 		result.PendingInputs[view.id] = queued
 		var latestPrompt string
-		if source, ok := manager.(latestPromptReader); ok {
+		if source, ok := manager.(latestPromptController); ok {
 			latestPrompt = source.LatestPrompt(view.id)
 		}
 		result.Views = append(result.Views, RemoteAgentView{
@@ -340,13 +342,13 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			result.Active = "main"
 		}
 	}
-	result = redaction.Copy(u.redaction, redaction.Remote, result)
+	result = redaction.Copy(u.view.redaction, redaction.Remote, result)
 	for i := range result.Agents {
-		result.Agents[i].Name = u.redaction.Text(redaction.Remote, result.Agents[i].Name)
+		result.Agents[i].Name = u.view.redaction.Text(redaction.Remote, result.Agents[i].Name)
 	}
 	for i := range result.Views {
-		result.Views[i].Name = u.redaction.Text(redaction.Remote, result.Views[i].Name)
-		result.Views[i].Lines = filterLines(u.redaction, redaction.Remote, result.Views[i].Lines)
+		result.Views[i].Name = u.view.redaction.Text(redaction.Remote, result.Views[i].Name)
+		result.Views[i].Lines = filterLines(u.view.redaction, redaction.Remote, result.Views[i].Lines)
 	}
 	return result
 }
@@ -368,13 +370,13 @@ func (u *UI) RemoteAgentCatalogForModel(ctx context.Context, id, selectedModel s
 		Skills:   make([]RemoteSkillState, 0),
 		Sessions: make([]RemoteSessionState, 0),
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	runner := u.runner
-	catalogLoader := u.skillCatalogLoader
-	skillSummaries := append([]prompt.SkillSummary(nil), u.skills...)
+	catalogLoader := u.skills.catalogLoader
+	skillSummaries := append([]prompt.SkillSummary(nil), u.skills.items...)
 	currentModel := u.model
 	manager := u.manager
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if id != "" {
 		summary, err := remoteAgentSummary(manager, id)
 		if err != nil {
@@ -437,7 +439,7 @@ func (u *UI) RemoteAgentCatalogForModel(ctx context.Context, id, selectedModel s
 		}
 	}
 	result.Sessions = u.remoteSessions()
-	return redaction.Copy(u.redaction, redaction.Remote, result), nil
+	return redaction.Copy(u.view.redaction, redaction.Remote, result), nil
 }
 
 func remoteAgentSummary(manager AgentController, id string) (session.Summary, error) {
@@ -471,7 +473,7 @@ func (u *UI) remoteSessions() []RemoteSessionState {
 	}
 	result := make([]RemoteSessionState, 0, len(entries))
 	for _, entry := range entries {
-		preview := remoteSessionPreview(u.redaction.Text(redaction.Remote, entry.Preview))
+		preview := remoteSessionPreview(u.view.redaction.Text(redaction.Remote, entry.Preview))
 		if entry.Current && singleSessionLine(entry.Preview) == "" {
 			preview = currentSessionMarker
 		}
@@ -502,20 +504,20 @@ func remoteSessionPreview(preview string) string {
 // includes ANSI styling so the browser can faithfully render TUI categories.
 func (u *UI) remoteStatusBar() string {
 	remote := false
-	if u.remoteService != nil {
-		remote = u.remoteService.Status().Running
+	if u.remote.service != nil {
+		remote = u.remote.service.Status().Running
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	hidden := append([]string(nil), u.statuslineHidden...)
-	bar := statusBarWithStatuslineHidden(u.provider, u.model, u.redaction.Text(redaction.Remote, displayRoot(u.workingDirectory())), u.width, u.unicode, true, remote, hidden, webStatusModelColor, webStatusWorkspaceColor, u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel())
-	return autoreviewPrefixFor(bar, u.autoreviewEnabled, u.unicode, true)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	hidden := append([]string(nil), u.view.statuslineHidden...)
+	bar := statusBarWithStatuslineHidden(u.provider, u.model, u.view.redaction.Text(redaction.Remote, displayRoot(u.workingDirectory())), u.view.width, u.view.unicode, true, remote, hidden, webStatusModelColor, webStatusWorkspaceColor, u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel())
+	return u.autoreview.StatusPrefix(bar, u.view.unicode, true)
 }
 
 func (u *UI) remoteAgentStatusBar(id, provider, model, cwd string) string {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	manager := u.manager
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if manager == nil {
 		return u.remoteStatusBar()
 	}
@@ -527,39 +529,39 @@ func (u *UI) remoteAgentStatusBar(id, provider, model, cwd string) string {
 		return u.remoteStatusBar()
 	}
 	remote := false
-	if u.remoteService != nil {
-		remote = u.remoteService.Status().Running
+	if u.remote.service != nil {
+		remote = u.remote.service.Status().Running
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	bar := statusBarWithStatuslineHidden(provider, model, u.redaction.Text(redaction.Remote, displayRoot(cwd)), u.width, u.unicode, true, remote, u.statuslineHidden, webStatusModelColor, webStatusWorkspaceColor, contextLabelFor(runner), usageLabelFor(runner, u.unicode), stepsLabelFor(runner), modeLabelFor(runner), thinkingLabelFor(runner))
-	return autoreviewPrefixFor(bar, u.autoreviewEnabled, u.unicode, true)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	bar := statusBarWithStatuslineHidden(provider, model, u.view.redaction.Text(redaction.Remote, displayRoot(cwd)), u.view.width, u.view.unicode, true, remote, u.view.statuslineHidden, webStatusModelColor, webStatusWorkspaceColor, contextLabelFor(runner), usageLabelFor(runner, u.view.unicode), stepsLabelFor(runner), modeLabelFor(runner), thinkingLabelFor(runner))
+	return u.autoreview.StatusPrefix(bar, u.view.unicode, true)
 }
 
 func (u *UI) SubscribePresentation(ctx context.Context) <-chan struct{} {
 	ch := make(chan struct{}, 1)
-	u.presentationMu.Lock()
-	u.nextPresentationSub++
-	id := u.nextPresentationSub
-	u.presentationSubs[id] = ch
-	u.presentationMu.Unlock()
+	u.remote.presentationMu.Lock()
+	u.remote.nextPresentationSub++
+	id := u.remote.nextPresentationSub
+	u.remote.presentationSubs[id] = ch
+	u.remote.presentationMu.Unlock()
 	go func() {
 		<-ctx.Done()
-		u.presentationMu.Lock()
-		if current, ok := u.presentationSubs[id]; ok {
-			delete(u.presentationSubs, id)
+		u.remote.presentationMu.Lock()
+		if current, ok := u.remote.presentationSubs[id]; ok {
+			delete(u.remote.presentationSubs, id)
 			close(current)
 		}
-		u.presentationMu.Unlock()
+		u.remote.presentationMu.Unlock()
 	}()
 	return ch
 }
 
 func (u *UI) signalPresentation() {
-	u.presentationMu.Lock()
-	defer u.presentationMu.Unlock()
-	u.presentationSequence++
-	for _, ch := range u.presentationSubs {
+	u.remote.presentationMu.Lock()
+	defer u.remote.presentationMu.Unlock()
+	u.remote.presentationSequence++
+	for _, ch := range u.remote.presentationSubs {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -661,11 +663,11 @@ func (u *UI) SubmitRemote(actor, line string) error {
 	if line == "/exit" || line == "/quit" || strings.HasPrefix(line, "/remote") || strings.Fields(line)[0] == "/provider" {
 		return fmt.Errorf("that command is restricted to the local terminal")
 	}
-	u.printSystemMessage(dim + "Remote " + sanitizeDiffLine(actor, "<ESC>") + ": " + sanitizeDiffLine(line, "<ESC>") + reset)
+	u.view.PrintSystemMessage(dim + "Remote " + sanitizeDiffLine(actor, "<ESC>") + ": " + sanitizeDiffLine(line, "<ESC>") + reset)
 	u.dismissRemoteMenuForInput()
 	// Clear any partially typed local draft before injecting one complete remote
 	// command. interruptReader serializes injected batches from concurrent clients.
-	u.input.inject(append([]byte{ctrlU}, []byte(line+"\r")...))
+	u.inputController.Inject(append([]byte{ctrlU}, []byte(line+"\r")...))
 	return nil
 }
 
@@ -673,9 +675,9 @@ func (u *UI) SubmitRemote(actor, line string) error {
 // verbose tracing is enabled. The event is written through the active display
 // so it remains visible in the terminal and in the remote presentation.
 func (u *UI) RemoteConnection(actor string, connected bool) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	verbose := u.verbose
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if !verbose {
 		return
 	}
@@ -683,20 +685,20 @@ func (u *UI) RemoteConnection(actor string, connected bool) {
 	if connected {
 		event = "connect"
 	}
-	u.printSystemMessage(dim + "Remote " + event + ": " + sanitizeDiffLine(actor, "<ESC>") + reset)
+	u.view.PrintSystemMessage(dim + "Remote " + event + ": " + sanitizeDiffLine(actor, "<ESC>") + reset)
 }
 
 // RemoteRequestRejected records a remote request that failed before reaching a
 // route. It is useful for diagnosing missing Tailscale identity headers and
 // cross-origin browser configuration while verbose tracing is enabled.
 func (u *UI) RemoteRequestRejected(method, path, reason string) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	verbose := u.verbose
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if !verbose {
 		return
 	}
-	u.printSystemMessage(dim + "Remote reject: " + sanitizeDiffLine(reason, "<ESC>") + " (" + sanitizeDiffLine(method, "<ESC>") + " " + sanitizeDiffLine(path, "<ESC>") + ")" + reset)
+	u.view.PrintSystemMessage(dim + "Remote reject: " + sanitizeDiffLine(reason, "<ESC>") + " (" + sanitizeDiffLine(method, "<ESC>") + " " + sanitizeDiffLine(path, "<ESC>") + ")" + reset)
 }
 
 type promptController interface {
@@ -713,9 +715,9 @@ func (u *UI) SubmitRemotePrompt(actor string, input session.PromptSubmission) (s
 		p.Lock()
 		defer p.Unlock()
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	manager := u.manager
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	host, ok := manager.(promptController)
 	if !ok {
 		return session.Submission{}, fmt.Errorf("structured prompts unavailable")

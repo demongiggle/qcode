@@ -80,14 +80,14 @@ type sessionPickerWriter struct{ ui *UI }
 
 func (w sessionPickerWriter) firstOutputRow() int { return 2 }
 func (w sessionPickerWriter) Write(data []byte) (int, error) {
-	w.ui.screenMu.Lock()
-	defer w.ui.screenMu.Unlock()
-	return w.ui.out.Write(data)
+	w.ui.view.mu.Lock()
+	defer w.ui.view.mu.Unlock()
+	return w.ui.view.out.Write(data)
 }
 func (w sessionPickerWriter) paintRow(line string) string {
-	w.ui.screenMu.Lock()
-	defer w.ui.screenMu.Unlock()
-	return (themeWriter{palette: w.ui.outputTheme(), color: ColorEnabled(w.ui.out), width: w.ui.width}).paintRow(line)
+	w.ui.view.mu.Lock()
+	defer w.ui.view.mu.Unlock()
+	return (themeWriter{palette: w.ui.view.OutputTheme(), color: ColorEnabled(w.ui.view.out), width: w.ui.view.width}).paintRow(line)
 }
 
 func (u *UI) selectSession(entries []session.Entry) (string, bool, error) {
@@ -96,16 +96,16 @@ func (u *UI) selectSession(entries []session.Entry) (string, bool, error) {
 
 func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (string, bool, error) {
 	size := func() (int, int) {
-		u.screenMu.Lock()
-		defer u.screenMu.Unlock()
-		return u.width, u.commandViewHeightLocked()
+		u.view.mu.Lock()
+		defer u.view.mu.Unlock()
+		return u.view.width, u.termView().CommandViewHeightLocked()
 	}
 	width, height := size()
 	if width < 1 || height < 2 {
 		return "", false, fmt.Errorf("enlarge the terminal to select a session")
 	}
 	options := sessionPickerOptions{visible: maxSessionListRows, width: width, height: height,
-		color: ColorEnabled(u.out), unicode: u.unicode, policy: u.redaction, size: size, accept: accept}
+		color: ColorEnabled(u.view.out), unicode: u.view.unicode, policy: u.view.redaction, size: size, accept: accept}
 	if p := u.persistence; p != nil {
 		options.rename = p.store.Rename
 		options.setPinned = p.store.SetPinned
@@ -113,7 +113,7 @@ func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (st
 		options.deleteAllSessions = u.deleteAllSessions
 		options.refresh = p.List
 	}
-	return runSessionPicker(u.input, sessionPickerWriter{u}, entries, options)
+	return runSessionPicker(u.inputController.Reader(), sessionPickerWriter{u}, entries, options)
 }
 
 func runSessionPicker(in io.Reader, out io.Writer, entries []session.Entry, options sessionPickerOptions) (string, bool, error) {

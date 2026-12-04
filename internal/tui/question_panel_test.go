@@ -118,11 +118,9 @@ func TestFormatQuestionReviewShowsUnansweredQuestions(t *testing.T) {
 
 func TestQuestionPanelRowsFitNarrowScreen(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.width, u.height = 20, 24
-	u.screenMu.Lock()
-	u.questionPanel = &questionPanel{questions: navigationQuestions(), answers: []string{"SQLite", "", ""}, index: 1}
-	rows := u.questionPanelRowsLocked(3)
-	u.screenMu.Unlock()
+	u.view.width, u.view.height = 20, 24
+	u.inputController.questionPanel = &questionPanel{questions: navigationQuestions(), answers: []string{"SQLite", "", ""}, index: 1}
+	rows := u.inputController.QuestionPanelRows(u.view.width, 3, u.view.unicode, false)
 	if len(rows) != 3 {
 		t.Fatalf("sticky rows = %d, want 3", len(rows))
 	}
@@ -134,13 +132,11 @@ func TestQuestionPanelRowsFitNarrowScreen(t *testing.T) {
 			t.Errorf("sticky row is %d cells wide on a 20-cell screen: %q", width, row)
 		}
 	}
-	u.screenMu.Lock()
-	reviewRows := u.questionPanelRowsLocked(0)
-	u.questionPanel.index = 3
-	oneRow := u.questionPanelRowsLocked(1)
-	u.width = 80
-	fullReviewRows := u.questionPanelRowsLocked(3)
-	u.screenMu.Unlock()
+	reviewRows := u.inputController.QuestionPanelRows(u.view.width, 0, u.view.unicode, false)
+	u.inputController.questionPanel.index = 3
+	oneRow := u.inputController.QuestionPanelRows(u.view.width, 1, u.view.unicode, false)
+	u.view.width = 80
+	fullReviewRows := u.inputController.QuestionPanelRows(u.view.width, 3, u.view.unicode, false)
 	if len(reviewRows) != 0 || len(oneRow) != 1 {
 		t.Fatalf("sticky limit ignored: limit0=%d limit1=%d", len(reviewRows), len(oneRow))
 	}

@@ -26,32 +26,32 @@ func (u *UI) dispatchCommand(ctx context.Context, line string) commandResult {
 	case "/quit", "/exit":
 		return commandExit
 	case "/clear":
-		u.clearVisibleTranscript()
+		u.termView().ClearVisibleTranscript()
 		return commandHandled
 	case "/model":
 		u.chooseModel(ctx)
 		return commandHandled
 	case "/skill":
 		u.chooseSkills()
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 		return commandHandled
 	case "/tool":
 		u.chooseTools()
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 		return commandHandled
 	case "/new":
 		u.startNewSession()
 		return commandHandled
 	case "/verbose":
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		u.verbose = !u.verbose
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		u.applyVerbose()
 		state := "off"
 		if u.verbose {
 			state = "on"
 		}
-		u.printSystemMessage(fmt.Sprintf("%sVerbose tracing: %s%s", dim, state, reset))
+		u.view.PrintSystemMessage(fmt.Sprintf("%sVerbose tracing: %s%s", dim, state, reset))
 		return commandHandled
 	}
 
@@ -81,13 +81,13 @@ func (u *UI) dispatchCommand(ctx context.Context, line string) commandResult {
 		argument := strings.TrimSpace(strings.TrimPrefix(line, "/export"))
 		path, exportErr := u.exportSession(argument)
 		if exportErr != nil {
-			u.printSystemMessage(yellow + "Export failed: " + sanitizeDiffLine(exportErr.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Export failed: " + sanitizeDiffLine(exportErr.Error(), "<ESC>") + reset)
 		} else {
-			u.printSystemMessage(green + "Exported session to " + sanitizeDiffLine(path, "<ESC>") + reset)
+			u.view.PrintSystemMessage(green + "Exported session to " + sanitizeDiffLine(path, "<ESC>") + reset)
 		}
 	case "/maxsteps":
 		u.updateMaxSteps(fields)
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 	case "/plan":
 		u.handlePlanCommand(ctx, fields)
 	case "/todo":
@@ -95,14 +95,14 @@ func (u *UI) dispatchCommand(ctx context.Context, line string) commandResult {
 	case "/interactive":
 		u.handleInteractiveCommand(fields)
 	case "/autoreview":
-		u.handleAutoreviewCommand(ctx, fields)
+		u.autoreviewCtrl().HandleCommand(ctx, fields)
 	case "/skillplan":
 		u.handleSkillPlanCommand(ctx, fields)
 	case "/statusline":
 		u.handleStatuslineCommand(fields)
 	case "/theme":
 		if len(fields) != 1 {
-			u.printSystemMessage(yellow + "Usage: /theme" + reset)
+			u.view.PrintSystemMessage(yellow + "Usage: /theme" + reset)
 		} else {
 			u.chooseTheme()
 		}
@@ -112,7 +112,7 @@ func (u *UI) dispatchCommand(ctx context.Context, line string) commandResult {
 		} else if len(fields) == 2 && fields[1] == "show" {
 			u.showCompactedContext(ctx)
 		} else {
-			u.printSystemMessage(yellow + "Usage: /compact [show]" + reset)
+			u.view.PrintSystemMessage(yellow + "Usage: /compact [show]" + reset)
 		}
 	case "/usage":
 		u.handleUsageCommand(fields)

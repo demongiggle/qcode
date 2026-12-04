@@ -222,28 +222,28 @@ func showMemoBrowser(ctx context.Context, u *UI, store memoStore, in io.Reader, 
 }
 
 func currentDraftHasText(u *UI) bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if strings.TrimSpace(u.drafts[u.activeAgent]) != "" {
+	u.view.mu.Lock()
+	active := u.activeAgent
+	inputText := u.view.inputText
+	u.view.mu.Unlock()
+	if strings.TrimSpace(u.inputController.Draft(active)) != "" {
 		return true
 	}
-	return strings.TrimSpace(u.inputText) != ""
+	return strings.TrimSpace(inputText) != ""
 }
 
 func putMemoToPrompt(u *UI, text string) error {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	agent := u.activeAgent
-	u.drafts[agent] = text
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
+	u.inputController.SetDraft(agent, text)
 	// Show the memo directly instead of folding it into a
 	// "[head ... (hide N characters) ... tail]" placeholder.
-	if u.terminal != nil {
-		u.terminal.SetExpandedDraft(text)
+	if term := u.inputController.Terminal(); term != nil {
+		term.SetExpandedDraft(text)
 		return nil
 	}
-	if u.input != nil {
-		u.input.injectDraft(text)
-	}
+	u.inputController.InjectDraft(text)
 	return nil
 }
 
@@ -445,31 +445,31 @@ func memoEditFlow(ctx context.Context, u *UI, store memoStore, b *memoBrowser) e
 	if err != nil {
 		return err
 	}
-	if u.redaction != nil {
-		updated.Text = u.redaction.Text(redaction.Terminal, updated.Text)
+	if u.view.redaction != nil {
+		updated.Text = u.view.redaction.Text(redaction.Terminal, updated.Text)
 	}
 	b.memos[b.selected] = updated
 	return nil
 }
 
 func memoPromptForText(u *UI, prefill, prompt string) (string, bool, error) {
-	if u.input == nil || u.terminal == nil {
+	if u.inputController.Reader() == nil || u.inputController.Terminal() == nil {
 		return "", false, fmt.Errorf("memo editing requires an interactive terminal")
 	}
 	// Leave the modal screen region so the composer is visible for editing.
-	u.input.setRaw(false)
-	u.endRawSelector()
+	u.inputController.Reader().setRaw(false)
+	u.termView().EndRawSelector()
 	defer func() {
-		u.input.setRaw(true)
-		u.beginRawSelector()
+		u.inputController.Reader().setRaw(true)
+		u.termView().BeginRawSelector()
 	}()
 	if prefill != "" {
-		u.input.injectDraft(prefill)
+		u.inputController.InjectDraft(prefill)
 	}
-	u.terminal.SetPrompt(yellow + prompt + reset)
-	line, err := u.readLine()
-	u.terminal.SetPrompt(u.currentInputPrompt())
-	if u.terminal.SubmissionKey == 27 {
+	u.inputController.SetPrompt(yellow + prompt + reset)
+	line, err := u.inputController.ReadLine()
+	u.inputController.SetPrompt(u.currentInputPrompt())
+	if u.inputController.SubmissionKey() == 27 {
 		return "", false, nil
 	}
 	if err != nil {

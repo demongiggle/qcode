@@ -21,27 +21,26 @@ func (u *UI) chooseTools() {
 	}
 	runner, ok := u.runner.(toolRunner)
 	if !ok {
-		u.printSystemMessage(dim + "Tool selection is unavailable." + reset)
+		u.view.PrintSystemMessage(dim + "Tool selection is unavailable." + reset)
 		return
 	}
 	names := runner.ToolNames()
 	if len(names) == 0 {
-		u.printSystemMessage(dim + "No tools are available." + reset)
+		u.view.PrintSystemMessage(dim + "No tools are available." + reset)
 		return
 	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-	visible := min(12, max(3, u.height-6))
-	selection, err := selectTools(u.input, u.themedSelectorWriter(), names, runner, visible, u.width, ColorEnabled(u.out))
+	visible := min(12, max(3, u.view.height-6))
+	var selection []toolStatus
+	var err error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		selection, err = selectTools(in, u.termView().ThemedSelectorWriter(), names, runner, visible, u.view.width, ColorEnabled(u.view.out))
+		return nil
+	})
 	if err != nil {
 		return
 	}
 	if selection == nil {
-		u.printSystemMessage(dim + "Tool selection cancelled." + reset)
+		u.view.PrintSystemMessage(dim + "Tool selection cancelled." + reset)
 		return
 	}
 	enabled := 0
@@ -58,12 +57,12 @@ func (u *UI) chooseTools() {
 	}, nil) {
 		return
 	}
-	u.printSystemMessage(fmt.Sprintf("%sTools enabled: %d of %d%s", green, enabled, len(names), reset))
+	u.view.PrintSystemMessage(fmt.Sprintf("%sTools enabled: %d of %d%s", green, enabled, len(names), reset))
 }
 
 func (u *UI) setToolCommand(fields []string) {
 	if len(fields) != 3 || fields[2] != "on" && fields[2] != "off" {
-		u.printSystemMessage(yellow + "Usage: /tool <name> <on|off>" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /tool <name> <on|off>" + reset)
 		return
 	}
 	target, ok := u.beginActiveSettings()
@@ -72,7 +71,7 @@ func (u *UI) setToolCommand(fields []string) {
 	}
 	runner, ok := u.runner.(toolRunner)
 	if !ok {
-		u.printSystemMessage(dim + "Tool selection is unavailable." + reset)
+		u.view.PrintSystemMessage(dim + "Tool selection is unavailable." + reset)
 		return
 	}
 	found := false
@@ -83,7 +82,7 @@ func (u *UI) setToolCommand(fields []string) {
 		}
 	}
 	if !found {
-		u.printSystemMessage(yellow + "Unknown tool: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unknown tool: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
 		return
 	}
 	want := fields[2] == "on"
@@ -95,8 +94,8 @@ func (u *UI) setToolCommand(fields []string) {
 	}, nil) {
 		return
 	}
-	u.drawStatusBar()
-	u.printSystemMessage(fmt.Sprintf("%sTool %s: %s%s", green, sanitizeDiffLine(fields[1], "<ESC>"), fields[2], reset))
+	u.termView().DrawStatusBar()
+	u.view.PrintSystemMessage(fmt.Sprintf("%sTool %s: %s%s", green, sanitizeDiffLine(fields[1], "<ESC>"), fields[2], reset))
 }
 
 func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner, visible, width int, color bool) ([]toolStatus, error) {

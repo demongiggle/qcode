@@ -92,8 +92,8 @@ func TestSteeringTranscriptEchoesOnlyDeliveredPrompts(t *testing.T) {
 			} else if strings.Contains(got, "Steer request-2") {
 				t.Fatalf("quiet mode logged lifecycle notices: %q", got)
 			}
-			if u.steeringCursor != 3 {
-				t.Fatalf("cursor = %d, want 3", u.steeringCursor)
+			if u.cursors.steering != 3 {
+				t.Fatalf("cursor = %d, want 3", u.cursors.steering)
 			}
 			u.verbose = true
 			u.replaySteeringEvents()
@@ -142,10 +142,10 @@ func TestComposerSubmissionAfterTaskFinishesStartsOrdinaryTask(t *testing.T) {
 			manager := &steeringUIController{summary: session.Summary{ID: "main", Status: status}}
 			u := New(nil, nil, nil, "test", "test", ".")
 			u.manager, u.activeAgent = manager, "main"
-			u.composerReading, u.observedTaskID = true, "request-1"
-			u.submissionIntent = session.IntentAutomatic
-			u.terminal.KeyHandler('\r')
-			u.composerReading = false
+			u.inputController.composerReading, u.inputController.observedTaskID = true, "request-1"
+			u.inputController.submissionIntent = session.IntentAutomatic
+			u.inputController.terminal.KeyHandler('\r')
+			u.inputController.composerReading = false
 			if err := u.runActiveTask(context.Background(), "next task"); err != nil {
 				t.Fatal(err)
 			}
@@ -163,10 +163,10 @@ func TestComposerSubmissionAfterTaskFinishesStartsOrdinaryTask(t *testing.T) {
 func TestComposerObservesTaskStartingWhileIdle(t *testing.T) {
 	manager := &steeringUIController{summary: session.Summary{ID: "main", Status: session.StatusRunning, ActiveTaskID: "request-1"}}
 	u := New(nil, nil, nil, "test", "test", ".")
-	u.manager, u.activeAgent, u.composerReading = manager, "main", true
-	u.submissionIntent = session.IntentAutomatic
-	u.terminal.KeyHandler('\r')
-	u.composerReading = false
+	u.manager, u.activeAgent, u.inputController.composerReading = manager, "main", true
+	u.inputController.submissionIntent = session.IntentAutomatic
+	u.inputController.terminal.KeyHandler('\r')
+	u.inputController.composerReading = false
 	if err := u.runActiveTask(context.Background(), "update this task"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,13 +182,13 @@ func TestComposerRetainsDraftWhenObservedTaskChanges(t *testing.T) {
 			manager := &steeringUIController{summary: session.Summary{ID: "main", Status: session.StatusRunning, ActiveTaskID: "request-1"}, submitErr: conflict}
 			u := New(nil, nil, nil, "test", "test", ".")
 			u.manager, u.activeAgent = manager, "main"
-			u.composerReading, u.observedTaskID = true, "request-1"
-			u.submissionIntent = session.IntentAutomatic
+			u.inputController.composerReading, u.inputController.observedTaskID = true, "request-1"
+			u.inputController.submissionIntent = session.IntentAutomatic
 			if changedBeforeEnter {
 				manager.summary.ActiveTaskID = "request-2"
 			}
-			u.terminal.KeyHandler('\r')
-			u.composerReading = false
+			u.inputController.terminal.KeyHandler('\r')
+			u.inputController.composerReading = false
 			if !changedBeforeEnter {
 				manager.summary.ActiveTaskID = ""
 				manager.summary.Status = session.StatusCompleted
@@ -200,7 +200,7 @@ func TestComposerRetainsDraftWhenObservedTaskChanges(t *testing.T) {
 			if len(manager.submissions) != 1 || manager.submissions[0].ObservedTaskID != "request-1" {
 				t.Fatalf("steer redirected or retried: %+v", manager.submissions)
 			}
-			if got := u.drafts["main"]; got != draft {
+			if got := u.inputController.drafts["main"]; got != draft {
 				t.Fatalf("draft = %q, want %q", got, draft)
 			}
 			var restored []byte
@@ -208,7 +208,7 @@ func TestComposerRetainsDraftWhenObservedTaskChanges(t *testing.T) {
 			defer deadline.Stop()
 			for len(restored) < len(draft) {
 				select {
-				case next := <-u.input.injected:
+				case next := <-u.inputController.input.injected:
 					restored = append(restored, next)
 				case <-deadline.C:
 					t.Fatal("draft was not restored to the composer")

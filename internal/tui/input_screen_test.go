@@ -131,7 +131,7 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u, _ := layoutFixture(t)
-			u.unicode = true
+			u.view.unicode = true
 			label, prompt := tc.label, tc.prompt
 			if label == "" {
 				label = inputPrompt
@@ -147,18 +147,18 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 					{RequestID: "queued", Prompt: "Does this fix apply to all models"},
 				}}
 			}
-			_, _ = io.WriteString(u.display, strings.Repeat("earlier output\n", 40)+tc.output)
-			u.renderInput(label, tc.draft, len([]rune(tc.draft)))
+			_, _ = io.WriteString(u.view.display, strings.Repeat("earlier output\n", 40)+tc.output)
+			u.termView().RenderInput(label, tc.draft, len([]rune(tc.draft)))
 			if tc.expanded {
-				u.toggleQueuePanel()
+				u.termView().ToggleQueuePanel()
 			}
 			check := func() {
 				t.Helper()
-				data, err := os.ReadFile(u.out.Name())
+				data, err := os.ReadFile(u.view.out.Name())
 				if err != nil {
 					t.Fatal(err)
 				}
-				screen := newFixedScreen(u.width, u.height)
+				screen := newFixedScreen(u.view.width, u.view.height)
 				screen.feed(string(data))
 				promptRow := -1
 				for i, row := range screen.rows {
@@ -168,36 +168,36 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 					}
 				}
 				if promptRow < 2 {
-					t.Fatalf("composer missing: %q", u.inputScreenRows)
+					t.Fatalf("composer missing: %q", u.view.inputScreenRows)
 				}
 				if gap := strings.TrimSpace(string(screen.rows[promptRow-1])); gap != "" {
 					t.Fatalf("missing separator above composer: %q", gap)
 				}
 				if previous := strings.TrimSpace(string(screen.rows[promptRow-2])); previous == "" {
-					t.Fatalf("more than one blank row above composer: %q", u.inputScreenRows)
+					t.Fatalf("more than one blank row above composer: %q", u.view.inputScreenRows)
 				}
 			}
 			check()
 			if tc.name == "shell running" {
-				_, _ = io.WriteString(u.display, "\r\x1b[2KRunning shell command: sleep 1 (/)")
-				u.drawTaskIndicator()
+				_, _ = io.WriteString(u.view.display, "\r\x1b[2KRunning shell command: sleep 1 (/)")
+				u.termView().DrawTaskIndicator()
 				check()
 			}
 			// Resizing and repaints must keep the separator above the first
 			// draft row, even when the cursor is on a wrapped continuation.
-			u.width, u.height = 32, 12
-			if err := u.out.Truncate(0); err != nil {
+			u.view.width, u.view.height = 32, 12
+			if err := u.view.out.Truncate(0); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := u.out.Seek(0, io.SeekStart); err != nil {
+			if _, err := u.view.out.Seek(0, io.SeekStart); err != nil {
 				t.Fatal(err)
 			}
-			u.inputFrame = ""
-			u.renderInput(label, tc.draft, 0)
+			u.view.inputFrame = ""
+			u.termView().RenderInput(label, tc.draft, 0)
 			check()
 			if tc.queued {
 				u.manager.(*layoutManager).queued["main"] = nil
-				u.renderInput(label, tc.draft, 0)
+				u.termView().RenderInput(label, tc.draft, 0)
 				check()
 			}
 		})
@@ -206,27 +206,27 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 
 func TestFixedStreamingTabsDoNotOverwriteComposer(t *testing.T) {
 	u, _ := layoutFixture(t)
-	for i := 0; i < u.height; i++ {
-		u.display.AddLine("earlier output")
+	for i := 0; i < u.view.height; i++ {
+		u.view.display.AddLine("earlier output")
 	}
-	u.renderInput(inputPrompt, "draft", 5)
+	u.termView().RenderInput(inputPrompt, "draft", 5)
 	// Tabs occupy one cell in the wrapping calculation, but advance to the
 	// next eight-column tab stop when written directly to a terminal.
-	_, _ = io.WriteString(u.display, "\t\t\t"+strings.Repeat("x", 70))
-	u.drawTaskIndicator()
-	data, err := os.ReadFile(u.out.Name())
+	_, _ = io.WriteString(u.view.display, "\t\t\t"+strings.Repeat("x", 70))
+	u.termView().DrawTaskIndicator()
+	data, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := newFixedScreen(u.width, u.height)
+	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
-	if got := string(screen.rows[u.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
+	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
 		t.Fatalf("streaming output overwrote the composer without a keypress: %q", got)
 	}
-	if got := string(screen.rows[u.inputCursorRow-2]); strings.TrimSpace(got) != "" {
+	if got := string(screen.rows[u.view.inputCursorRow-2]); strings.TrimSpace(got) != "" {
 		t.Fatalf("streaming output overwrote the composer separator: %q", got)
 	}
-	if got := string(screen.rows[u.inputCursorRow-3]); !strings.HasPrefix(got, "   "+strings.Repeat("x", 70)) {
+	if got := string(screen.rows[u.view.inputCursorRow-3]); !strings.HasPrefix(got, "   "+strings.Repeat("x", 70)) {
 		t.Fatalf("tabbed output was clipped instead of fitting its measured row: %q", got)
 	}
 	if !screen.wrap {
@@ -236,19 +236,19 @@ func TestFixedStreamingTabsDoNotOverwriteComposer(t *testing.T) {
 
 func TestFixedRowsDoNotWrapOverUnchangedComposer(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.renderInput(inputPrompt, "draft", 5)
+	u.termView().RenderInput(inputPrompt, "draft", 5)
 	// Simulate a row whose terminal width exceeds the renderer's estimate.
 	// Only the output row changes; the composer remains cached.
-	rows := append([]string(nil), u.inputScreenRows...)
-	rows[u.inputCursorRow-1] = strings.Repeat("x", u.width+20)
-	u.writeFixedScreenLocked(rows, u.inputCursorRow, u.inputCursorColumn)
-	data, err := os.ReadFile(u.out.Name())
+	rows := append([]string(nil), u.view.inputScreenRows...)
+	rows[u.view.inputCursorRow-1] = strings.Repeat("x", u.view.width+20)
+	u.termView().WriteFixedScreenLocked(rows, u.view.inputCursorRow, u.view.inputCursorColumn)
+	data, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := newFixedScreen(u.width, u.height)
+	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
-	if got := string(screen.rows[u.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
+	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
 		t.Fatalf("wide output overwrote the cached composer: %q", got)
 	}
 	if !screen.wrap {

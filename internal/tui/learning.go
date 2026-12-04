@@ -17,40 +17,38 @@ type learningRunner interface {
 	Learn(context.Context, string, learning.Approver) (string, error)
 }
 
-type learningLister interface {
-	ListLearning(context.Context) ([]learning.Learning, error)
-}
-
 func (u *UI) learn(ctx context.Context, arguments string) {
 	runner, ok := u.runner.(learningRunner)
 	if !ok {
-		u.printSystemMessage(yellow + "Global learning is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Global learning is unavailable." + reset)
 		return
 	}
 	if strings.TrimSpace(arguments) == "list" {
-		lister, ok := runner.(learningLister)
+		lister, ok := runner.(interface {
+			ListLearning(context.Context) ([]learning.Learning, error)
+		})
 		if !ok {
-			u.printSystemMessage(yellow + "Global learning is unavailable." + reset)
+			u.view.PrintSystemMessage(yellow + "Global learning is unavailable." + reset)
 			return
 		}
 		items, err := lister.ListLearning(ctx)
 		if err != nil {
-			u.printSystemMessage(yellow + "Learning error: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Learning error: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.printSystemMessage(formatLearningList(redaction.Copy(u.redaction, redaction.Terminal, items), u.width, ColorEnabled(u.out)))
+		u.view.PrintSystemMessage(formatLearningList(redaction.Copy(u.view.redaction, redaction.Terminal, items), u.view.width, ColorEnabled(u.view.out)))
 		return
 	}
 	taskCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	u.input.setCancel(cancel)
-	defer u.input.setCancel(nil)
+	u.inputController.SetCancel(cancel)
+	defer u.inputController.SetCancel(nil)
 	needsProposal := true
 	if fields := strings.Fields(arguments); len(fields) > 0 && fields[0] == "forget" {
 		needsProposal = false
 	}
 	if needsProposal {
-		u.printSystemMessage(dim + "Waiting for learning proposal...  Ctrl+C to cancel" + reset)
+		u.view.PrintSystemMessage(dim + "Waiting for learning proposal...  Ctrl+C to cancel" + reset)
 	}
 	localApprover := func(ctx context.Context, review []learning.Change) (bool, error) {
 		if err := ctx.Err(); err != nil {
@@ -58,12 +56,12 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 		}
 		// Let the line editor receive approval input; Ctrl+C submits an empty line
 		// and therefore rejects the proposal. Do not consume it as task input.
-		u.input.setCancel(nil)
-		defer u.input.setCancel(cancel)
-		u.printSystemMessage(formatLearningReview(redaction.Copy(u.redaction, redaction.Terminal, review), u.width, ColorEnabled(u.out)))
-		u.terminal.SetPrompt(yellow + "Apply these global learning changes? [y/N] " + reset)
-		answer, err := u.readLine()
-		u.terminal.SetPrompt(inputPrompt)
+		u.inputController.SetCancel(nil)
+		defer u.inputController.SetCancel(cancel)
+		u.view.PrintSystemMessage(formatLearningReview(redaction.Copy(u.view.redaction, redaction.Terminal, review), u.view.width, ColorEnabled(u.view.out)))
+		u.inputController.SetPrompt(yellow + "Apply these global learning changes? [y/N] " + reset)
+		answer, err := u.inputController.ReadLine()
+		u.inputController.SetPrompt(inputPrompt)
 		if err != nil {
 			return false, err
 		}
@@ -74,9 +72,9 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 	}
 	approver := localApprover
 	if broker, ok := u.manager.(interactionController); ok {
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		agentID := u.activeAgent
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		approver = func(ctx context.Context, review []learning.Change) (bool, error) {
 			payload, _ := json.Marshal(review)
 			waiter, err := broker.BeginInteraction(session.Interaction{AgentID: agentID, Kind: session.InteractionLearningApproval, Payload: payload})
@@ -119,9 +117,7 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 				return approved, nil
 			case remote := <-remoteResult:
 				cancelLocal()
-				if u.input != nil {
-					u.input.interruptLine()
-				}
+				u.inputController.InterruptLine()
 				<-localResult
 				if remote.err != nil {
 					return false, remote.err
@@ -135,13 +131,13 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 		}
 	}
 	result, err := runner.Learn(taskCtx, arguments, approver)
-	u.drawStatusBar()
+	u.termView().DrawStatusBar()
 	if errors.Is(err, context.Canceled) {
-		u.printSystemMessage(yellow + "Learning cancelled." + reset)
+		u.view.PrintSystemMessage(yellow + "Learning cancelled." + reset)
 	} else if err != nil {
-		u.printSystemMessage(yellow + "Learning error: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Learning error: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	} else {
-		u.printSystemMessage(learningDisplay(result))
+		u.view.PrintSystemMessage(learningDisplay(result))
 	}
 }
 func approveLearningAnswer(answer string) bool {

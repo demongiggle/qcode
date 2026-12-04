@@ -15,37 +15,37 @@ func (u *UI) stageAgentViews() *stagedAgentViews {
 }
 
 func (s *stagedAgentViews) AddAgentView(id, provider, model string) (io.Writer, io.Writer) {
-	s.ui.screenMu.Lock()
+	s.ui.view.mu.Lock()
 	if s.views == nil {
-		s.ui.screenMu.Unlock()
+		s.ui.view.mu.Unlock()
 		return s.ui.AddAgentView(id, provider, model)
 	}
-	defer s.ui.screenMu.Unlock()
+	defer s.ui.view.mu.Unlock()
 	view := s.ui.newAgentViewLocked(id, provider, model, true)
 	s.views[id] = view
 	return view.display, view.response
 }
 
 func (s *stagedAgentViews) SetAgentSkillHandler(id string, onChange func(names, always []string)) {
-	s.ui.screenMu.Lock()
+	s.ui.view.mu.Lock()
 	if s.views == nil {
-		s.ui.screenMu.Unlock()
+		s.ui.view.mu.Unlock()
 		s.ui.SetAgentSkillHandler(id, onChange)
 		return
 	}
-	defer s.ui.screenMu.Unlock()
+	defer s.ui.view.mu.Unlock()
 	if view := s.views[id]; view != nil {
 		view.onSkills = onChange
 	}
 }
 
 func (s *stagedAgentViews) RemoveAgentView(id string) {
-	s.ui.screenMu.Lock()
+	s.ui.view.mu.Lock()
 	if s.views == nil {
-		s.ui.screenMu.Unlock()
+		s.ui.view.mu.Unlock()
 		s.ui.RemoveAgentView(id)
 		return
 	}
-	defer s.ui.screenMu.Unlock()
+	defer s.ui.view.mu.Unlock()
 	delete(s.views, id)
 }

@@ -24,42 +24,42 @@ type queuedDisplayRow struct {
 	heading bool
 }
 
-type queuedPromptReader interface {
-	QueuedPrompts(string) []session.QueuedPrompt
-}
-
-func (u *UI) queuedPromptsLocked() []session.QueuedPrompt {
-	if source, ok := u.manager.(promptController); ok {
-		return redaction.Copy(u.redaction, redaction.Terminal, source.PendingInputs(u.activeAgent))
+func (v *TerminalView) QueuedPromptsLocked() []session.QueuedPrompt {
+	manager := v.manager()
+	active := v.activeAgentID()
+	if source, ok := manager.(promptController); ok {
+		return redaction.Copy(v.redaction, redaction.Terminal, source.PendingInputs(active))
 	}
-	if source, ok := u.manager.(queuedPromptReader); ok {
-		return redaction.Copy(u.redaction, redaction.Terminal, source.QueuedPrompts(u.activeAgent))
+	if source, ok := manager.(interface {
+		QueuedPrompts(string) []session.QueuedPrompt
+	}); ok {
+		return redaction.Copy(v.redaction, redaction.Terminal, source.QueuedPrompts(active))
 	}
 	return nil
 }
 
-func (u *UI) activeQueueLocked() *queuePanel {
-	if view := u.views[u.activeAgent]; view != nil {
+func (v *TerminalView) ActiveQueueLocked() *queuePanel {
+	if view := v.activeView(); view != nil {
 		return &view.queue
 	}
-	return &u.queue
+	return &v.queue
 }
 
-func (u *UI) toggleQueuePanel() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.questionnaireActive {
+func (v *TerminalView) ToggleQueuePanel() {
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
 		return
 	}
-	if len(u.queuedPromptsLocked()) == 0 {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.QueuedPromptsLocked()) == 0 {
 		return
 	}
-	panel := u.activeQueueLocked()
+	panel := v.ActiveQueueLocked()
 	panel.expanded = !panel.expanded
 	if panel.expanded {
 		panel.anchorID, panel.anchorRow = "", 0
 	}
-	u.repaintActiveLocked(0)
+	v.RepaintActiveLocked(0)
 }
 
 func queuePreviewLimit(items []session.QueuedPrompt) int {
@@ -157,22 +157,20 @@ func (p *queuePanel) page(rows []queuedDisplayRow, size, direction int) []queued
 	return rows[start:min(len(rows), start+size)]
 }
 
-func (u *UI) handlePendingPanelKey(key rune) bool {
-	u.screenMu.Lock()
-	if u.questionnaireActive {
-		handled := u.questionNavKeyLocked(key)
-		u.screenMu.Unlock()
-		return handled
+func (v *TerminalView) HandlePendingPanelKey(key rune) bool {
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
+		return ctrl.QuestionNavKey(key)
 	}
-	panel := u.activeQueueLocked()
+	v.mu.Lock()
+	panel := v.ActiveQueueLocked()
 	if !panel.expanded {
-		u.screenMu.Unlock()
-		return u.handleTodoPanelKey(key)
+		v.mu.Unlock()
+		return v.HandleTodoPanelKey(key)
 	}
-	items := u.queuedPromptsLocked()
+	items := v.QueuedPromptsLocked()
 	if len(items) == 0 {
 		panel.expanded = false
-		u.screenMu.Unlock()
+		v.mu.Unlock()
 		return false
 	}
 	selected := 0
@@ -191,23 +189,24 @@ func (u *UI) handlePendingPanelKey(key rune) bool {
 		selected = min(len(items)-1, selected+1)
 	case lineedit.KeyDelete:
 		id := items[selected].RequestID
-		agentID := u.activeAgent
-		u.screenMu.Unlock()
-		if host, ok := u.manager.(promptController); ok {
+		agentID := v.activeAgentID()
+		manager := v.manager()
+		v.mu.Unlock()
+		if host, ok := manager.(promptController); ok {
 			if err := host.CancelInput(agentID, id); err != nil {
-				u.printSystemMessage("Unable to remove pending input: " + err.Error())
+				v.PrintSystemMessage("Unable to remove pending input: " + err.Error())
 			}
 		}
-		u.repaintActive()
+		v.RepaintActive()
 		return true
 	default:
-		u.screenMu.Unlock()
+		v.mu.Unlock()
 		return false
 	}
 	panel.selectedID = items[selected].RequestID
 	panel.anchorID = panel.selectedID
 	panel.anchorRow = 0
-	u.repaintActiveLocked(0)
-	u.screenMu.Unlock()
+	v.RepaintActiveLocked(0)
+	v.mu.Unlock()
 	return true
 }

@@ -39,7 +39,7 @@ func benchmarkSwitchAgent(b *testing.B, streaming bool) {
 				}
 			}
 			u.setTestAgentManager(m)
-			u.fixedInput = true
+			u.view.fixedInput = true
 			for _, id := range []string{"main", "agent-1"} {
 				if err := u.switchAgent(id); err != nil {
 					b.Fatal(err)

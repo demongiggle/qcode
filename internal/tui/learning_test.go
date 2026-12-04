@@ -60,7 +60,7 @@ func TestLearningTerminalReview(t *testing.T) {
 			runner := &reviewRunner{}
 			ui := New(in, out, runner, "test", "test", t.TempDir())
 			for _, b := range []byte(answer) {
-				ui.input.data <- b
+				ui.inputController.input.data <- b
 			}
 			ui.learn(context.Background(), "")
 			if runner.approved != (answer == "y\r") {

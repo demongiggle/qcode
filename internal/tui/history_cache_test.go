@@ -96,7 +96,7 @@ func TestHistoryRowCacheTrimsRetainedHistory(t *testing.T) {
 
 func TestTabSwitchPreservesCachedPausedHistory(t *testing.T) {
 	u, _ := persistenceUI(t)
-	u.fixedInput = true
+	u.view.fixedInput = true
 	for i := 0; i < 60; i++ {
 		u.views["main"].display.AddLine(fmt.Sprintf("main line %d with 日本語", i))
 		u.views["agent-1"].display.AddLine(fmt.Sprintf("worker line %d", i))
@@ -104,10 +104,10 @@ func TestTabSwitchPreservesCachedPausedHistory(t *testing.T) {
 	if err := u.switchAgent("main"); err != nil {
 		t.Fatal(err)
 	}
-	u.showPage(1)
+	u.termView().ShowPage(1)
 	main := u.views["main"]
 	anchor, first := main.viewport.anchor, &main.rowCache.rows[0]
-	before := strings.Join(u.inputScreenRows[2:u.inputTaskRow-1], "\n")
+	before := strings.Join(u.view.inputScreenRows[2:u.view.inputTaskRow-1], "\n")
 	if err := u.switchAgent("agent-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestTabSwitchPreservesCachedPausedHistory(t *testing.T) {
 	if main.viewport.anchor != anchor || !main.viewport.browsing || &main.rowCache.rows[0] != first {
 		t.Fatal("tab switch moved the reading position or rebuilt unchanged history")
 	}
-	if got := strings.Join(u.inputScreenRows[2:u.inputTaskRow-1], "\n"); got != before {
+	if got := strings.Join(u.view.inputScreenRows[2:u.view.inputTaskRow-1], "\n"); got != before {
 		t.Fatalf("returning to a paused tab changed the visible transcript:\n%s", got)
 	}
 }

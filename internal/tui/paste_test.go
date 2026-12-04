@@ -16,22 +16,22 @@ func TestComposerPasteKeepsFullDraftAndCompactDisplay(t *testing.T) {
 			u, frame := layoutFixture(t)
 			input, writer := io.Pipe()
 			t.Cleanup(func() { input.Close(); writer.Close() })
-			u.input = newInterruptReader(input)
-			u.input.start()
-			u.terminal = lineedit.NewTerminal(readWriter{Reader: u.input, Writer: io.Discard}, inputPrompt)
+			u.inputController.input = newInterruptReader(input)
+			u.inputController.input.start()
+			u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: u.inputController.input, Writer: io.Discard}, inputPrompt)
 			const payload = "first line\nsecond line\nthird line\n你好🙂\n"
 			const prefix = "note "
 			const want = prefix + payload
 			rendered := make(chan string, 1)
-			u.terminal.RenderInput = func(prompt, line string, pos int) {
-				u.renderInput(prompt, line, pos)
+			u.inputController.terminal.RenderInput = func(prompt, line string, pos int) {
+				u.termView().RenderInput(prompt, line, pos)
 				if line == want {
-					u.screenMu.Lock()
+					u.view.mu.Lock()
 					state := frame()
-					if u.drafts["main"] != want || u.inputPosition != utf8.RuneCountInString(want) {
+					if u.inputController.drafts["main"] != want || u.view.inputPosition != utf8.RuneCountInString(want) {
 						state = "full draft was lost"
 					}
-					u.screenMu.Unlock()
+					u.view.mu.Unlock()
 					rendered <- state
 				}
 			}
@@ -40,15 +40,15 @@ func TestComposerPasteKeepsFullDraftAndCompactDisplay(t *testing.T) {
 				err  error
 			}, 1)
 			go func() {
-				line, err := u.readLine()
+				line, err := u.inputController.ReadLine()
 				result <- struct {
 					line string
 					err  error
 				}{line, err}
 			}()
 			if restore {
-				u.terminal.SetExpandedDraft(prefix)
-				u.input.injectDraft(payload)
+				u.inputController.terminal.SetExpandedDraft(prefix)
+				u.inputController.input.injectDraft(payload)
 			} else if _, err := io.WriteString(writer, prefix+bracketedPasteStart+payload+bracketedPasteEnd); err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +62,7 @@ func TestComposerPasteKeepsFullDraftAndCompactDisplay(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("paste was not rendered")
 			}
-			if strings.Contains(strings.Join(u.display.Lines(), "\n"), "first line") {
+			if strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "first line") {
 				t.Fatal("unsubmitted paste entered conversation history")
 			}
 			if _, err := io.WriteString(writer, "\r"); err != nil {
@@ -84,17 +84,17 @@ func TestComposerShortPasteStaysInline(t *testing.T) {
 	u, frame := layoutFixture(t)
 	input, writer := io.Pipe()
 	t.Cleanup(func() { input.Close(); writer.Close() })
-	u.input = newInterruptReader(input)
-	u.input.start()
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: u.input, Writer: io.Discard}, inputPrompt)
+	u.inputController.input = newInterruptReader(input)
+	u.inputController.input.start()
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: u.inputController.input, Writer: io.Discard}, inputPrompt)
 	const payload = "alpha\nbeta"
 	rendered := make(chan string, 1)
-	u.terminal.RenderInput = func(prompt, line string, pos int) {
-		u.renderInput(prompt, line, pos)
+	u.inputController.terminal.RenderInput = func(prompt, line string, pos int) {
+		u.termView().RenderInput(prompt, line, pos)
 		if line == payload {
-			u.screenMu.Lock()
+			u.view.mu.Lock()
 			state := frame()
-			u.screenMu.Unlock()
+			u.view.mu.Unlock()
 			rendered <- state
 		}
 	}
@@ -103,7 +103,7 @@ func TestComposerShortPasteStaysInline(t *testing.T) {
 		err  error
 	}, 1)
 	go func() {
-		line, err := u.readLine()
+		line, err := u.inputController.ReadLine()
 		result <- struct {
 			line string
 			err  error

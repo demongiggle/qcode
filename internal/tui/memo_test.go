@@ -22,11 +22,10 @@ func (s *memoTestStore) Add(ctx context.Context, text string) (memo.Memo, int, e
 func newMemoTestUI(store memoStore, drafts map[string]string) (*UI, *historyWriter) {
 	display := newHistoryWriter(io.Discard)
 	u := &UI{
-		display:     display,
-		width:       80,
-		activeAgent: "main",
-		drafts:      drafts,
-		views:       map[string]*agentView{},
+		activeAgent:     "main",
+		inputController: InputController{drafts: drafts},
+		views:           map[string]*agentView{},
+		view:            TerminalView{display: display, width: 80},
 	}
 	u.SetMemoStore(store)
 	return u, display
@@ -67,9 +66,9 @@ func TestMemoQuickCaptureClearsMemoLine(t *testing.T) {
 
 	u.handleMemoCommand(context.Background(), "/memo hello world")
 
-	u.screenMu.Lock()
-	draft := u.drafts["main"]
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	draft := u.inputController.drafts["main"]
+	u.view.mu.Unlock()
 	if draft != "" {
 		t.Fatalf("memo line draft = %q", draft)
 	}
@@ -90,9 +89,9 @@ func TestMemoWhitespaceOpensViewWithoutSaving(t *testing.T) {
 	if got := strings.Join(display.Lines(), "\n"); !strings.Contains(got, "interactive terminal") {
 		t.Fatalf("view message = %q", got)
 	}
-	u.screenMu.Lock()
-	draft := u.drafts["main"]
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	draft := u.inputController.drafts["main"]
+	u.view.mu.Unlock()
 	if draft != "keep me" {
 		t.Fatalf("draft = %q", draft)
 	}
@@ -114,14 +113,14 @@ func TestMemoPutToPromptSetsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := newMemoTestUI(store, map[string]string{"main": ""})
-	u.input = newInterruptReader(nil)
+	u.inputController.input = newInterruptReader(nil)
 
 	if err := putMemoToPrompt(u, saved.Text); err != nil {
 		t.Fatal(err)
 	}
-	u.screenMu.Lock()
-	draft := u.drafts["main"]
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	draft := u.inputController.drafts["main"]
+	u.view.mu.Unlock()
 	if draft != "recall this idea" {
 		t.Fatalf("draft = %q", draft)
 	}
@@ -139,10 +138,10 @@ func TestMemoBrowserDeleteConfirmDefaultsCancel(t *testing.T) {
 	if b.choice != 1 {
 		t.Fatalf("delete confirm should default to Cancel, got %d", b.choice)
 	}
-	if !currentDraftHasText(&UI{drafts: map[string]string{"main": "x"}, activeAgent: "main"}) {
+	if !currentDraftHasText(&UI{inputController: InputController{drafts: map[string]string{"main": "x"}}, activeAgent: "main"}) {
 		t.Fatal("expected draft text")
 	}
-	if currentDraftHasText(&UI{drafts: map[string]string{"main": "  "}, activeAgent: "main"}) {
+	if currentDraftHasText(&UI{inputController: InputController{drafts: map[string]string{"main": "  "}}, activeAgent: "main"}) {
 		t.Fatal("whitespace should not count as draft")
 	}
 }
