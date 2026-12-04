@@ -101,11 +101,12 @@ func (a *Agent) RestoreWarnings() []string {
 // receive immutable JSON and never access the live conversation.
 func (a *Agent) publishCheckpoint() {
 	a.backendSnapshot.Store(&backendSnapshot{provider: a.provider, model: a.model, thinking: a.thinking})
+	skills := a.skillSelection()
 	s := SavedState{Provider: a.provider.Name(), Model: a.model, Thinking: a.thinking, Endpoint: a.endpoint, System: a.system,
 		ContextWindow: a.contextWindow, ContextOverride: a.contextOverride, ContextMessages: a.contextMessages,
 		ContextUsage: a.contextUsage, AutoCompact: a.autoCompact, AutoCompactThreshold: a.autoCompactThreshold,
 		MaxSteps: a.MaxSteps(), LearningContext: a.learningContext, LearningSessionID: a.learningSessionID,
-		LearningBudget: a.learningBudget, Skills: a.selectedSkills, AlwaysContents: a.alwaysContents, PendingImages: a.pendingImages,
+		LearningBudget: a.learningBudget, Skills: skills.summaries, AlwaysContents: skills.bodies, PendingImages: a.pendingImages,
 		PlanMode: a.PlanMode(), SkillPlanMode: a.SkillPlanMode(), InteractiveMode: a.InteractiveMode()}
 	if plan, ok := a.LatestPlan(); ok {
 		s.LatestPlan = &plan
@@ -369,8 +370,7 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 	} else {
 		a.rotateCacheSessionID()
 	}
-	a.selectedSkills = s.Skills
-	a.alwaysContents = s.AlwaysContents
+	a.storeSkillSelection(s.Skills, s.AlwaysContents)
 	a.updateModeSystem()
 	a.pendingImages = s.PendingImages
 	a.contextStatus.Store(&contextStatus{remaining: s.Remaining, known: s.Known, estimated: s.Estimated})

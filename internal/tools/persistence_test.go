@@ -87,3 +87,37 @@ func TestRestoreWebSelectionsControlsSandboxNetworking(t *testing.T) {
 		})
 	}
 }
+
+func TestToolSettingsReadersDuringToggles(t *testing.T) {
+	registry, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 100; i++ {
+			registry.IsToolEnabled("read")
+			registry.EnabledSchemas()
+			var state savedTools
+			if err := json.Unmarshal(registry.SaveTools(), &state); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		registry.DisableTool("read")
+		registry.EnableTool("read")
+	}
+	registry.DisableTool("read")
+	<-done
+
+	if registry.IsToolEnabled("read") {
+		t.Fatal("disabled tool still appears enabled")
+	}
+	var state savedTools
+	if err := json.Unmarshal(registry.SaveTools(), &state); err != nil || !state.Disabled["read"] {
+		t.Fatalf("disabled tool was not saved: state=%+v, error=%v", state, err)
+	}
+}

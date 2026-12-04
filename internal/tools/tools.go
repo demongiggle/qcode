@@ -49,6 +49,7 @@ type Registry struct {
 	approver              DirectoryApprover
 	protected             []string
 	skills                SkillLoader
+	toolMu                sync.RWMutex // protects disabled and sandbox.allowNetwork
 	disabled              map[string]bool
 	restoreWarnings       []string
 }
@@ -177,23 +178,30 @@ func (r *Registry) ResetSession() {
 	r.grants = []string{r.root}
 	r.cwd = r.root
 	r.grantMu.Unlock()
-	r.disabled = map[string]bool{}
+	disabled := map[string]bool{}
 	if r.sandbox != nil {
-		r.disabled["web_fetch"] = true
-		r.disabled["web_search"] = true
+		disabled["web_fetch"] = true
+		disabled["web_search"] = true
 	}
+	r.replaceDisabledTools(disabled)
 	r.restoreWarnings = nil
-	r.updateSandboxNetworkAccess()
 }
 
-// updateSandboxNetworkAccess keeps sandbox networking aligned with the
+func (r *Registry) replaceDisabledTools(disabled map[string]bool) {
+	r.toolMu.Lock()
+	defer r.toolMu.Unlock()
+	r.disabled = disabled
+	r.updateSandboxNetworkAccessLocked()
+}
+
+// updateSandboxNetworkAccessLocked keeps sandbox networking aligned with the
 // session's web-tool settings. An explicit network allowance remains in force;
 // otherwise networking is allowed while either web tool is enabled.
-func (r *Registry) updateSandboxNetworkAccess() {
+func (r *Registry) updateSandboxNetworkAccessLocked() {
 	if r.sandbox == nil {
 		return
 	}
-	r.sandbox.allowNetwork = r.sandbox.configuredAllowNetwork || r.IsToolEnabled("web_fetch") || r.IsToolEnabled("web_search")
+	r.sandbox.allowNetwork = r.sandbox.configuredAllowNetwork || !r.disabled["web_fetch"] || !r.disabled["web_search"]
 }
 
 func (r *Registry) add(schema llm.Tool, handler Handler) {
@@ -212,7 +220,10 @@ func (r *Registry) Schemas() []llm.Tool {
 // EnabledSchemas returns only the tool schemas that are not disabled.
 func (r *Registry) EnabledSchemas() []llm.Tool {
 	result := make([]llm.Tool, 0, len(r.schemas))
-	for _, tool := range r.Schemas() {
+	schemas := r.Schemas()
+	r.toolMu.RLock()
+	defer r.toolMu.RUnlock()
+	for _, tool := range schemas {
 		if !r.disabled[tool.Name] {
 			result = append(result, tool)
 		}
@@ -222,21 +233,27 @@ func (r *Registry) EnabledSchemas() []llm.Tool {
 
 // EnableTool re-enables a previously disabled tool.
 func (r *Registry) EnableTool(name string) {
+	r.toolMu.Lock()
+	defer r.toolMu.Unlock()
 	delete(r.disabled, name)
-	r.updateSandboxNetworkAccess()
+	r.updateSandboxNetworkAccessLocked()
 }
 
 // DisableTool prevents a tool from being advertised or executed.
 func (r *Registry) DisableTool(name string) {
+	r.toolMu.Lock()
+	defer r.toolMu.Unlock()
 	if r.disabled == nil {
 		r.disabled = make(map[string]bool)
 	}
 	r.disabled[name] = true
-	r.updateSandboxNetworkAccess()
+	r.updateSandboxNetworkAccessLocked()
 }
 
 // IsToolEnabled reports whether a tool is currently enabled.
 func (r *Registry) IsToolEnabled(name string) bool {
+	r.toolMu.RLock()
+	defer r.toolMu.RUnlock()
 	return !r.disabled[name]
 }
 
@@ -910,7 +927,10 @@ func (r *Registry) shell(ctx context.Context, arguments json.RawMessage) (string
 	var cmd *exec.Cmd
 	cwd := r.WorkingDirectory()
 	if r.sandbox != nil {
-		cmd = r.sandbox.command(commandCtx, cwd, r.grantPaths(), args.Command)
+		r.toolMu.RLock()
+		sandbox := *r.sandbox
+		r.toolMu.RUnlock()
+		cmd = sandbox.command(commandCtx, cwd, r.grantPaths(), args.Command)
 	} else if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(commandCtx, "cmd.exe", "/d", "/s", "/c", args.Command)
 	} else {

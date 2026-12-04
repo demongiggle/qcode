@@ -105,17 +105,18 @@ func (a *Agent) applyRequestedAutoreview() {
 	}
 }
 
-func (a *Agent) modeSystem(skills []prompt.SkillSummary) string {
-	filtered := make(map[string]string, len(a.alwaysContents))
-	for name, body := range a.alwaysContents {
-		for _, skill := range skills {
+func (a *Agent) modeSystem() string {
+	skills := a.skillSelection()
+	filtered := make(map[string]string, len(skills.bodies))
+	for name, body := range skills.bodies {
+		for _, skill := range skills.summaries {
 			if skill.Name == name && skill.AlwaysLoad {
 				filtered[name] = body
 				break
 			}
 		}
 	}
-	base := prompt.SystemForInteractiveWithAlways(skills, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
+	base := prompt.SystemForInteractiveWithAlways(skills.summaries, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
 	if !a.PlanMode() && !a.SkillPlanMode() && a.nonInteractiveNotice.Load() {
 		base += prompt.NonInteractiveSuffix
 	}
@@ -126,12 +127,11 @@ func (a *Agent) modeSystem(skills []prompt.SkillSummary) string {
 }
 
 func (a *Agent) updateModeSystem() {
-	a.system = a.modeSystem(a.selectedSkills)
+	a.system = a.modeSystem()
 	if len(a.messages) > 0 && a.messages[0].Role == "system" {
 		a.messages[0].Content = a.system
 	}
 	a.invalidateContextUsage()
-	a.publishCheckpoint()
 }
 
 // SetPlanMode changes the agent's default mode for future requests. The TUI

@@ -123,7 +123,10 @@ func validateWebURL(u *url.URL) error {
 }
 
 func (r *Registry) beginWeb(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if r.sandbox != nil && !r.sandbox.allowNetwork {
+	r.toolMu.RLock()
+	networkBlocked := r.sandbox != nil && !r.sandbox.allowNetwork
+	r.toolMu.RUnlock()
+	if networkBlocked {
 		return nil, nil, fmt.Errorf("web tools are unavailable: sandbox networking is disabled")
 	}
 	ctx, cancel := context.WithTimeout(ctx, webTimeout)
