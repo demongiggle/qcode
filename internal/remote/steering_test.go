@@ -14,6 +14,7 @@ import (
 	"qcode/internal/agent"
 	"qcode/internal/control"
 	"qcode/internal/llm"
+	"qcode/internal/remoteview"
 	"qcode/internal/session"
 	"qcode/internal/trace"
 	"qcode/internal/tui"
@@ -75,7 +76,7 @@ func TestStructuredPromptEndpointsTargetSelectedAgentAndArbitrateCancellation(t 
 		}
 	}
 	waitPrompt("initial busy task")
-	handler := New(ui).routesWithAuth(newAuthStore(tui.RemoteModePureWebOpen))
+	handler := New(ui).routesWithAuth(newAuthStore(remoteview.ModePureWebOpen))
 	post := func(path string, value any, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		body, _ := json.Marshal(value)

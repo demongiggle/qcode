@@ -10,11 +10,10 @@ to stop remote access.
 qcode has one in-process control plane shared by every user interface:
 
 ```text
-TUI ───────────────┐
-HTTP / SSE ────────┼──> control.Host ──> AgentManager ──> agents / tools / LLMs
-Tailscale + HTTP ──┘          │
-                              ├── replayable event bus
-                              └── interaction broker
+HTTP / SSE / Tailscale ──> internal/remoteview <── TUI ──> control.Host ──> AgentManager ──> agents / tools / LLMs
+                                                                 │
+                                                                 ├── lifecycle event channel (Events)
+                                                                 └── interaction broker
 ```
 
 `control.Host` is the owner-facing application boundary. The terminal does not
@@ -29,11 +28,12 @@ for that tab without replacing its agent or conversation.
 
 - Interactive, restored, demo, and one-shot runtimes are created as a
   `control.Host`.
-- Existing TUI behavior is preserved through its current presentation event
-  channel.
-- New adapters use `Host.Snapshot` and `Host.Subscribe`. Every subscriber has
-  an independent cursor, and events carry monotonically increasing sequence
-  numbers for reconnect detection and bounded replay.
+- `control.Host` exposes a single `Events()` stream for close-reconciled agent
+  lifecycle notifications and flush barriers consumed by the TUI.
+- Browser remote control is a live TUI mirror: `internal/remote` observes
+  snapshots, selector catalogs, export documents, and refresh notifications
+  through the neutral `internal/remoteview` presentation contract implemented
+  by `internal/tui.UI`.
 - Human-input requests have a shared `InteractionBroker`. The first controller
   to resolve a request wins; later resolutions fail deterministically.
 

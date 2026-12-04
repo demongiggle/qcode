@@ -1,3 +1,9 @@
+// Package remote serves qcode's browser remote-control HTTP and SSE interface.
+//
+// Remote control is a TUI mirror: Manager reads transport-safe snapshots,
+// selector catalogs, export documents, and refresh notifications through the
+// neutral internal/remoteview contract implemented by internal/tui.UI, without
+// importing internal/tui directly.
 package remote
 
 import (
@@ -20,36 +26,16 @@ import (
 
 	"qcode/internal/agent"
 	"qcode/internal/redaction"
+	"qcode/internal/remoteview"
 	"qcode/internal/session"
-	"qcode/internal/tui"
 )
 
 const identityHeader = "Tailscale-User-Login"
 
-type presentation interface {
-	RemotePresentation() tui.RemotePresentation
-	RemoteCatalog(context.Context) tui.RemoteCatalog
-	SubscribePresentation(context.Context) <-chan struct{}
-	SubmitRemote(string, string) error
-	ResolveRemoteInteraction(string, string, []byte) error
-	GenerateExport(string) (tui.ExportDocument, error)
-}
-
-type agentSettingsPresentation interface {
-	RemoteAgentCatalogForModel(context.Context, string, string) (tui.RemoteCatalog, error)
-	ConfigureRemoteAgent(context.Context, string, tui.RemoteAgentSettings) error
-}
-
-type remoteConnectionLogger interface {
-	RemoteConnection(string, bool)
-}
-
-type remoteRequestLogger interface {
-	RemoteRequestRejected(string, string, string)
-}
+var _ remoteview.Service = (*Manager)(nil)
 
 type Manager struct {
-	ui presentation
+	ui remoteview.Provider
 
 	lifecycleMu sync.Mutex
 	mu          sync.Mutex
@@ -57,7 +43,7 @@ type Manager struct {
 	listener    net.Listener
 	serve       *exec.Cmd
 	serveDone   chan struct{}
-	mode        tui.RemoteMode
+	mode        remoteview.Mode
 	command     string
 	ip          string
 	url         string
@@ -65,11 +51,11 @@ type Manager struct {
 	auth        *authStore
 }
 
-func New(ui presentation) *Manager { return &Manager{ui: ui, auth: newAuthStore()} }
+func New(ui remoteview.Provider) *Manager { return &Manager{ui: ui, auth: newAuthStore()} }
 
-func (m *Manager) Start(ctx context.Context, mode tui.RemoteMode, address string) (tui.RemoteStatus, error) {
-	if mode != tui.RemoteModePureWeb && mode != tui.RemoteModePureWebOpen && mode != tui.RemoteModeTailscale {
-		return tui.RemoteStatus{}, fmt.Errorf("unsupported remote mode %q", mode)
+func (m *Manager) Start(ctx context.Context, mode remoteview.Mode, address string) (remoteview.Status, error) {
+	if mode != remoteview.ModePureWeb && mode != remoteview.ModePureWebOpen && mode != remoteview.ModeTailscale {
+		return remoteview.Status{}, fmt.Errorf("unsupported remote mode %q", mode)
 	}
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
@@ -84,22 +70,22 @@ func (m *Manager) Start(ctx context.Context, mode tui.RemoteMode, address string
 	listenAddress := "127.0.0.1:0"
 	publicURL := ""
 	publicIP := ""
-	if mode != tui.RemoteModeTailscale {
+	if mode != remoteview.ModeTailscale {
 		var err error
 		publicIP, err = selectedLANIPv4(address)
 		if err != nil {
-			return tui.RemoteStatus{}, err
+			return remoteview.Status{}, err
 		}
 		listenAddress = "0.0.0.0:0"
 	}
 	listener, err := net.Listen("tcp", listenAddress)
 	if err != nil {
-		return tui.RemoteStatus{}, fmt.Errorf("listen for remote control: %w", err)
+		return remoteview.Status{}, fmt.Errorf("listen for remote control: %w", err)
 	}
-	if mode != tui.RemoteModeTailscale {
+	if mode != remoteview.ModeTailscale {
 		publicURL = "http://" + net.JoinHostPort(publicIP, fmt.Sprintf("%d", listener.Addr().(*net.TCPAddr).Port))
 	}
-	if mode == tui.RemoteModeTailscale {
+	if mode == remoteview.ModeTailscale {
 		return m.startTailscale(ctx, listener)
 	}
 	return m.startPureWeb(listener, publicURL, mode)
@@ -107,9 +93,9 @@ func (m *Manager) Start(ctx context.Context, mode tui.RemoteMode, address string
 
 // Networks returns the active, non-loopback IPv4 interfaces usable by Pure
 // Web. Subnet is included so the terminal can make multi-homed selection clear.
-func (m *Manager) Networks() ([]tui.RemoteNetwork, error) { return lanNetworks() }
+func (m *Manager) Networks() ([]remoteview.Network, error) { return lanNetworks() }
 
-func (m *Manager) startPureWeb(listener net.Listener, publicURL string, mode tui.RemoteMode) (tui.RemoteStatus, error) {
+func (m *Manager) startPureWeb(listener net.Listener, publicURL string, mode remoteview.Mode) (remoteview.Status, error) {
 	auth := newAuthStore(mode)
 	server := &http.Server{Handler: m.routesWithAuth(auth), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	m.mu.Lock()
@@ -140,19 +126,19 @@ func (m *Manager) startPureWeb(listener net.Listener, publicURL string, mode tui
 	return status, nil
 }
 
-func (m *Manager) startTailscale(ctx context.Context, listener net.Listener) (tui.RemoteStatus, error) {
+func (m *Manager) startTailscale(ctx context.Context, listener net.Listener) (remoteview.Status, error) {
 	dnsName, tailscaleIP, err := tailscaleEndpoint(ctx)
 	if err != nil {
 		_ = listener.Close()
-		return tui.RemoteStatus{}, err
+		return remoteview.Status{}, err
 	}
 	id, err := randomID()
 	if err != nil {
 		_ = listener.Close()
-		return tui.RemoteStatus{}, err
+		return remoteview.Status{}, err
 	}
 	prefix := "/qcode/" + id
-	auth := newAuthStore(tui.RemoteModeTailscale)
+	auth := newAuthStore(remoteview.ModeTailscale)
 	started := false
 	defer func() {
 		if !started {
@@ -175,7 +161,7 @@ func (m *Manager) startTailscale(ctx context.Context, listener net.Listener) (tu
 			case <-ctx.Done():
 				_ = server.Close()
 				_ = listener.Close()
-				return tui.RemoteStatus{}, ctx.Err()
+				return remoteview.Status{}, ctx.Err()
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
@@ -185,13 +171,13 @@ func (m *Manager) startTailscale(ctx context.Context, listener net.Listener) (tu
 		if !tailscalePortOccupied(err, port) {
 			_ = server.Close()
 			_ = listener.Close()
-			return tui.RemoteStatus{}, annotateTailscaleError(err)
+			return remoteview.Status{}, annotateTailscaleError(err)
 		}
 	}
 	if err != nil {
 		_ = server.Close()
 		_ = listener.Close()
-		return tui.RemoteStatus{}, errors.New("no available Tailscale HTTPS port for remote control (tried 443, 8443, and 10000-10031)")
+		return remoteview.Status{}, errors.New("no available Tailscale HTTPS port for remote control (tried 443, 8443, and 10000-10031)")
 	}
 
 	url := remoteURL(dnsName, prefix, port)
@@ -211,7 +197,7 @@ func (m *Manager) startTailscale(ctx context.Context, listener net.Listener) (tu
 	}
 	m.auth = auth
 	started = true
-	m.server, m.listener, m.serve, m.serveDone, m.mode, m.command, m.ip, m.url = server, listener, cmd, done, tui.RemoteModeTailscale, strings.Join(cmd.Args, " "), tailscaleIP, url
+	m.server, m.listener, m.serve, m.serveDone, m.mode, m.command, m.ip, m.url = server, listener, cmd, done, remoteview.ModeTailscale, strings.Join(cmd.Args, " "), tailscaleIP, url
 	status := m.statusLocked()
 	m.mu.Unlock()
 	go func() {
@@ -300,12 +286,12 @@ func selectedLANIPv4(selected string) (string, error) {
 	return "", errors.New("Pure Web needs an active LAN IPv4 address")
 }
 
-func lanNetworks() ([]tui.RemoteNetwork, error) {
+func lanNetworks() ([]remoteview.Network, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, fmt.Errorf("list network interfaces: %w", err)
 	}
-	var networks []tui.RemoteNetwork
+	var networks []remoteview.Network
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -319,7 +305,7 @@ func lanNetworks() ([]tui.RemoteNetwork, error) {
 			if err != nil || ip.To4() == nil || ip.IsLinkLocalUnicast() {
 				continue
 			}
-			networks = append(networks, tui.RemoteNetwork{Name: iface.Name, Address: ip.String(), Subnet: subnet.String()})
+			networks = append(networks, remoteview.Network{Name: iface.Name, Address: ip.String(), Subnet: subnet.String()})
 		}
 	}
 	return networks, nil
@@ -455,14 +441,14 @@ func (m *Manager) Stop() error {
 	return nil
 }
 
-func (m *Manager) Status() tui.RemoteStatus {
+func (m *Manager) Status() remoteview.Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.statusLocked()
 }
 
-func (m *Manager) statusLocked() tui.RemoteStatus {
-	return tui.RemoteStatus{Running: m.server != nil, Mode: m.mode, URL: m.url, Connections: m.clients}
+func (m *Manager) statusLocked() remoteview.Status {
+	return remoteview.Status{Running: m.server != nil, Mode: m.mode, URL: m.url, Connections: m.clients}
 }
 
 // ServeCommand returns the Tailscale command that backs the active remote-control session.
@@ -507,7 +493,7 @@ func (m *Manager) routesWithAuth(auth *authStore, prefix ...string) http.Handler
 	api.HandleFunc("POST /api/v1/prompts/{id}/cancel", m.cancelPrompt)
 	api.HandleFunc("POST /api/v1/actions", m.action)
 	api.HandleFunc("POST /api/v1/interactions/{id}/resolve", m.resolveInteraction)
-	if auth.mode == tui.RemoteModePureWebOpen {
+	if auth.mode == remoteview.ModePureWebOpen {
 		mux.Handle("/api/v1/", api)
 	} else {
 		mux.Handle("/api/v1/", auth.requireSession(m, api))
@@ -529,13 +515,13 @@ func (m *Manager) routesWithAuth(auth *authStore, prefix ...string) http.Handler
 	})
 }
 
-func (m *Manager) authenticate(mode tui.RemoteMode, next http.Handler) http.Handler {
+func (m *Manager) authenticate(mode remoteview.Mode, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity := "pure-web"
-		if mode == tui.RemoteModePureWebOpen {
+		if mode == remoteview.ModePureWebOpen {
 			identity = "pure-web-open"
 		}
-		if mode == tui.RemoteModeTailscale {
+		if mode == remoteview.ModeTailscale {
 			identity = strings.TrimSpace(r.Header.Get(identityHeader))
 			if identity == "" {
 				m.reportRejectedRequest(r, "missing Tailscale-User-Login")
@@ -546,7 +532,7 @@ func (m *Manager) authenticate(mode tui.RemoteMode, next http.Handler) http.Hand
 		if r.Method != http.MethodGet {
 			origin := r.Header.Get("Origin")
 			scheme := "http"
-			if mode == tui.RemoteModeTailscale {
+			if mode == remoteview.ModeTailscale {
 				scheme = "https"
 			}
 			if origin != "" && origin != scheme+"://"+r.Host {
@@ -561,18 +547,18 @@ func (m *Manager) authenticate(mode tui.RemoteMode, next http.Handler) http.Hand
 }
 
 func (m *Manager) reportRejectedRequest(r *http.Request, reason string) {
-	logger, ok := m.ui.(remoteRequestLogger)
+	logger, ok := m.ui.(remoteview.RequestLogger)
 	if ok {
 		logger.RemoteRequestRejected(r.Method, r.URL.Path, reason)
 	}
 }
 
-func (m *Manager) index(w http.ResponseWriter, basePath string, mode tui.RemoteMode) {
+func (m *Manager) index(w http.ResponseWriter, basePath string, mode remoteview.Mode) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = indexTemplate.Execute(w, remotePage{BasePath: basePath, AuthRequired: mode != tui.RemoteModePureWebOpen})
+	_ = indexTemplate.Execute(w, remotePage{BasePath: basePath, AuthRequired: mode != remoteview.ModePureWebOpen})
 }
 
 func (m *Manager) snapshot(w http.ResponseWriter, r *http.Request) {
@@ -592,7 +578,7 @@ func (m *Manager) catalog(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, m.ui.RemoteCatalog(ctx))
 		return
 	}
-	ui, ok := m.ui.(agentSettingsPresentation)
+	ui, ok := m.ui.(remoteview.AgentSettingsProvider)
 	if !ok {
 		http.Error(w, "agent catalogs are unavailable", http.StatusNotImplemented)
 		return
@@ -606,12 +592,12 @@ func (m *Manager) catalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) agentSettings(w http.ResponseWriter, r *http.Request) {
-	ui, ok := m.ui.(agentSettingsPresentation)
+	ui, ok := m.ui.(remoteview.AgentSettingsProvider)
 	if !ok {
 		http.Error(w, "agent settings are unavailable", http.StatusNotImplemented)
 		return
 	}
-	var settings tui.RemoteAgentSettings
+	var settings remoteview.AgentSettings
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&settings); err != nil {
@@ -631,9 +617,9 @@ func statusForAgentSettings(err error) int {
 	switch {
 	case errors.Is(err, session.ErrUnknownAgent), errors.Is(err, session.ErrClosedAgent):
 		return http.StatusNotFound
-	case errors.Is(err, session.ErrAgentBusy), errors.Is(err, agent.ErrStaleConfiguration), errors.Is(err, tui.ErrRemoteSessionChanged):
+	case errors.Is(err, session.ErrAgentBusy), errors.Is(err, agent.ErrStaleConfiguration), errors.Is(err, remoteview.ErrSessionChanged):
 		return http.StatusConflict
-	case errors.Is(err, tui.ErrInvalidRemoteAgentSettings):
+	case errors.Is(err, remoteview.ErrInvalidAgentSettings):
 		return http.StatusBadRequest
 	case errors.Is(err, agent.ErrManagerClosed):
 		return http.StatusServiceUnavailable
@@ -648,13 +634,13 @@ func (m *Manager) export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	query := r.URL.Query()
 	if len(query) > 1 || len(query["mode"]) > 1 || len(query) == 1 && !query.Has("mode") {
-		http.Error(w, tui.ErrExportUsage.Error(), http.StatusBadRequest)
+		http.Error(w, remoteview.ErrExportUsage.Error(), http.StatusBadRequest)
 		return
 	}
 	document, err := m.ui.GenerateExport(query.Get("mode"))
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, tui.ErrExportUsage) {
+		if errors.Is(err, remoteview.ErrExportUsage) {
 			status = http.StatusBadRequest
 		}
 		http.Error(w, m.redact(err.Error()), status)
@@ -722,7 +708,7 @@ func (m *Manager) events(w http.ResponseWriter, r *http.Request) {
 	m.clients++
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); m.clients--; m.mu.Unlock() }()
-	if logger, ok := m.ui.(remoteConnectionLogger); ok {
+	if logger, ok := m.ui.(remoteview.ConnectionLogger); ok {
 		actor := r.Header.Get("X-Qcode-Actor")
 		logger.RemoteConnection(actor, true)
 		defer logger.RemoteConnection(actor, false)
@@ -756,11 +742,6 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-type promptPresentation interface {
-	SubmitRemotePrompt(string, session.PromptSubmission) (session.Submission, error)
-	CancelRemoteInput(string, string) error
-}
-
 func (m *Manager) prompt(w http.ResponseWriter, r *http.Request) {
 	var input session.PromptSubmission
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -769,7 +750,7 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid prompt", http.StatusBadRequest)
 		return
 	}
-	ui, ok := m.ui.(promptPresentation)
+	ui, ok := m.ui.(remoteview.PromptProvider)
 	if !ok {
 		http.Error(w, "structured prompts unavailable", http.StatusNotImplemented)
 		return
@@ -789,7 +770,7 @@ func (m *Manager) cancelPrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid cancellation", http.StatusBadRequest)
 		return
 	}
-	ui, ok := m.ui.(promptPresentation)
+	ui, ok := m.ui.(remoteview.PromptProvider)
 	if !ok {
 		http.Error(w, "unavailable", http.StatusNotImplemented)
 		return
@@ -809,7 +790,7 @@ func (m *Manager) cancelActive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid cancellation", http.StatusBadRequest)
 		return
 	}
-	ui, ok := m.ui.(interface{ CancelRemoteActive(string, string) error })
+	ui, ok := m.ui.(remoteview.ActiveCanceller)
 	if !ok {
 		http.Error(w, "unavailable", http.StatusNotImplemented)
 		return
@@ -822,7 +803,7 @@ func (m *Manager) cancelActive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) redact(text string) string {
-	if filter, ok := m.ui.(interface{ RedactRemote(string) string }); ok {
+	if filter, ok := m.ui.(remoteview.Redactor); ok {
 		return filter.RedactRemote(text)
 	}
 	return (*redaction.Policy)(nil).Text(redaction.Remote, text)

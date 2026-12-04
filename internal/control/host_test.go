@@ -44,7 +44,7 @@ func (*hostTools) ExecuteDetailed(context.Context, llm.ToolCall) (llm.ToolResult
 	return llm.ToolResult{}, nil
 }
 
-func TestHostSharesRuntimeWithIndependentSubscribers(t *testing.T) {
+func TestHostTracksCompletionWorkRecordsAndLatestPrompt(t *testing.T) {
 	host := NewHost(context.Background(), 2)
 	defer host.Shutdown()
 	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
@@ -55,30 +55,24 @@ func TestHostSharesRuntimeWithIndependentSubscribers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first := host.Subscribe(context.Background(), 0)
-	defer first.Close()
-	second := host.Subscribe(context.Background(), 0)
-	defer second.Close()
 	if _, err := host.Submit("main", "work"); err != nil {
 		t.Fatal(err)
 	}
 
-	for name, subscription := range map[string]*Subscription{"first": first, "second": second} {
-		deadline := time.After(time.Second)
-		completed := false
-		for !completed {
-			select {
-			case event := <-subscription.Events:
-				completed = event.Agent != nil && event.Agent.ID == "main" && event.Agent.Status == agent.StatusCompleted
-			case <-deadline:
-				t.Fatalf("%s subscriber did not observe completion", name)
-			}
+	deadline := time.After(time.Second)
+	completed := false
+	for !completed {
+		select {
+		case event := <-host.Events():
+			completed = event.Agent.ID == "main" && event.Agent.Status == agent.StatusCompleted
+		case <-deadline:
+			t.Fatal("host did not forward completion event")
 		}
 	}
 
-	snapshot := host.Snapshot()
-	if snapshot.Sequence == 0 || len(snapshot.Agents) != 1 || snapshot.Agents[0].Status != agent.StatusCompleted {
-		t.Fatalf("snapshot = %+v", snapshot)
+	agents := host.List()
+	if len(agents) != 1 || agents[0].Status != agent.StatusCompleted {
+		t.Fatalf("agents = %+v", agents)
 	}
 	records := host.WorkRecords()
 	if len(records) != 1 || records[0].AgentID != "main" || records[0].Prompt != "work" || records[0].Response != "done" {
@@ -125,33 +119,36 @@ func TestHostExposesQueuedPromptsToPresentation(t *testing.T) {
 	}
 }
 
-func TestHostPublishesInteractionLifecycle(t *testing.T) {
+func TestHostArbitratesInteractionLifecycle(t *testing.T) {
 	host := NewHost(context.Background(), 1)
 	defer host.Shutdown()
-	subscription := host.Subscribe(context.Background(), 0)
-	defer subscription.Close()
-	result := make(chan error, 1)
-	go func() {
-		_, err := host.Interactions().Request(context.Background(), Interaction{
-			AgentID: "main", Kind: InteractionDirectoryApproval,
-		})
-		result <- err
-	}()
+	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
+		return agent.New(&hostProvider{}, model, &hostTools{}, trace.New(io.Discard, false), io.Discard, 2), nil
+	})
+	if _, err := host.CreateMain("test-model"); err != nil {
+		t.Fatal(err)
+	}
 
-	requested := <-subscription.Events
-	if requested.Type != EventInteractionRequested || requested.Interaction == nil {
-		t.Fatalf("requested event = %+v", requested)
-	}
-	resolution := Resolution{InteractionID: requested.Interaction.ID, ResolvedBy: "local-tui"}
-	if err := host.Interactions().Resolve(resolution); err != nil {
+	request, err := host.BeginInteraction(session.Interaction{
+		AgentID: "main", Kind: InteractionDirectoryApproval,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	resolved := <-subscription.Events
-	if resolved.Type != EventInteractionResolved || resolved.Resolution == nil || resolved.Resolution.InteractionID != resolution.InteractionID {
-		t.Fatalf("resolved event = %+v", resolved)
+	pending := host.PendingInteractions()
+	if len(pending) != 1 || pending[0].ID != request.InteractionInfo().ID {
+		t.Fatalf("pending interactions = %+v", pending)
 	}
-	if err := <-result; err != nil {
+	resolution := Resolution{InteractionID: request.InteractionInfo().ID, ResolvedBy: "local-tui"}
+	if err := host.ResolveInteraction(resolution); err != nil {
 		t.Fatal(err)
+	}
+	got, err := request.Wait(context.Background())
+	if err != nil || got.ResolvedBy != "local-tui" {
+		t.Fatalf("wait result = %+v, err = %v", got, err)
+	}
+	if pending := host.PendingInteractions(); len(pending) != 0 {
+		t.Fatalf("pending after resolution = %+v", pending)
 	}
 }
 
@@ -191,12 +188,81 @@ func TestHostSteeringWithdrawsOnlyOwningTaskAndRejectsLateAnswers(t *testing.T) 
 	if _, err := host.BeginInteraction(session.Interaction{AgentID: "main", Kind: session.InteractionDirectoryApproval}); err == nil {
 		t.Fatal("obsolete interaction opened after steering")
 	}
-	snapshot := host.Snapshot()
-	if len(snapshot.PendingInputs["main"]) != 1 || snapshot.PendingInputs["main"][0].RequestID != steer.RequestID || len(snapshot.SteeringEvents) != 1 {
-		t.Fatalf("snapshot=%+v", snapshot)
+	pendingInputs := host.PendingInputs("main")
+	steeringEvents := host.SteeringEvents(0)
+	if len(pendingInputs) != 1 || pendingInputs[0].RequestID != steer.RequestID || len(steeringEvents) != 1 {
+		t.Fatalf("pendingInputs=%+v steeringEvents=%+v", pendingInputs, steeringEvents)
 	}
-	if len(snapshot.Interactions) != 1 || snapshot.Interactions[0].ID != other.Interaction.ID {
+	interactions := host.PendingInteractions()
+	if len(interactions) != 1 || interactions[0].ID != other.Interaction.ID {
 		t.Fatal("withdrawal crossed task boundary")
 	}
 	_ = host.Cancel("main")
+}
+
+func TestHostEventsForwardLifecycleCloseBarrierAndShutdown(t *testing.T) {
+	host := NewHost(context.Background(), 3)
+	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
+		tools := host.WrapToolset(id, &hostTools{}, main)
+		return agent.New(&hostProvider{}, model, tools, trace.New(io.Discard, false), io.Discard, 2), nil
+	})
+	if _, err := host.CreateMain("test-model"); err != nil {
+		t.Fatal(err)
+	}
+	worker, err := host.Create("test-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Submit("main", "work"); err != nil {
+		t.Fatal(err)
+	}
+
+	completed := false
+	closedWorker := false
+	eventsDone := make(chan struct{})
+	go func() {
+		defer close(eventsDone)
+		for event := range host.Events() {
+			if event.Barrier != nil {
+				close(event.Barrier)
+				continue
+			}
+			if event.Agent.ID == "main" && event.Agent.Status == agent.StatusCompleted {
+				completed = true
+			}
+			if event.Closed && event.Agent.ID == worker.ID {
+				closedWorker = true
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		summary, err := host.Summary("main")
+		if err == nil && summary.Status == agent.StatusCompleted {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := host.Close(worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	host.FlushEvents()
+	host.Shutdown()
+	host.Shutdown() // Shutdown must be idempotent.
+
+	select {
+	case <-eventsDone:
+	case <-time.After(time.Second):
+		t.Fatal("Host.Events() channel did not close on Shutdown")
+	}
+	if !completed {
+		t.Fatal("Host.Events() did not forward main completion")
+	}
+	if !closedWorker {
+		t.Fatal("Host.Events() did not forward worker close event")
+	}
+	if ids := host.ClosedIDs(); len(ids) != 1 || ids[0] != worker.ID {
+		t.Fatalf("ClosedIDs = %v, want [%s]", ids, worker.ID)
+	}
 }

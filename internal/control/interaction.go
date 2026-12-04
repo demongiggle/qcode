@@ -54,19 +54,10 @@ type InteractionBroker struct {
 	pending       map[string]*pendingInteraction
 	resolved      map[string]struct{}
 	resolvedOrder []string
-	onRequest     func(Interaction)
-	onResolve     func(Resolution)
 }
 
 func NewInteractionBroker() *InteractionBroker {
 	return &InteractionBroker{pending: make(map[string]*pendingInteraction), resolved: make(map[string]struct{})}
-}
-
-func newInteractionBroker(onRequest func(Interaction), onResolve func(Resolution)) *InteractionBroker {
-	broker := NewInteractionBroker()
-	broker.onRequest = onRequest
-	broker.onResolve = onResolve
-	return broker
 }
 
 func (b *InteractionBroker) Request(ctx context.Context, interaction Interaction) (Resolution, error) {
@@ -87,11 +78,7 @@ func (b *InteractionBroker) Begin(interaction Interaction) (*InteractionRequest,
 	interaction.CreatedAt = time.Now().UTC()
 	pending := &pendingInteraction{interaction: interaction, result: make(chan Resolution, 1)}
 	b.pending[interaction.ID] = pending
-	onRequest := b.onRequest
 	b.mu.Unlock()
-	if onRequest != nil {
-		onRequest(interaction)
-	}
 	return &InteractionRequest{Interaction: interaction, broker: b, pending: pending}, nil
 }
 
@@ -144,12 +131,8 @@ func (b *InteractionBroker) Resolve(resolution Resolution) error {
 		delete(b.resolved, b.resolvedOrder[0])
 		b.resolvedOrder = b.resolvedOrder[1:]
 	}
-	onResolve := b.onResolve
 	b.mu.Unlock()
 	pending.result <- resolution
-	if onResolve != nil {
-		onResolve(resolution)
-	}
 	return nil
 }
 
