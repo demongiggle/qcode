@@ -125,7 +125,7 @@ func TestStatuslineShortensInteractiveBeforeDropping(t *testing.T) {
 
 func TestStatuslineCommandShowHideReset(t *testing.T) {
 	var output bytes.Buffer
-	u := &UI{display: newHistoryWriter(&output), runtimePreferences: &runtimePreferenceRecorder{}}
+	u := &UI{runtimePreferences: &runtimePreferenceRecorder{}, view: TerminalView{display: newHistoryWriter(&output)}}
 	u.SetStatuslineHidden(nil)
 
 	u.handleStatuslineCommand([]string{"/statusline", "tok", "off"})
@@ -166,7 +166,7 @@ func TestStatuslineCommandShowHideReset(t *testing.T) {
 
 func TestStatuslinePreferenceMainTabOnly(t *testing.T) {
 	recorder := &runtimePreferenceRecorder{}
-	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", display: newHistoryWriter(&bytes.Buffer{}), runtimePreferences: recorder}
+	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
 	u.applyStatuslineHidden([]string{"tok"})
 	if recorder.statusCalls != 0 {
 		t.Fatalf("child tab persisted statusline: %+v", recorder)
@@ -181,14 +181,14 @@ func TestStatuslinePreferenceMainTabOnly(t *testing.T) {
 func TestFixedLayoutReservesTwoRowsForWrappedStatus(t *testing.T) {
 	u, _ := layoutFixture(t)
 	u.provider, u.model, u.root = "Ollama", "qwen", "/w"
-	u.width, u.height = 40, 24
-	u.renderInput(inputPrompt, "", 0)
-	first, second := u.inputScreenRows[u.height-1], u.inputScreenRows[u.height]
+	u.view.width, u.view.height = 40, 24
+	u.termView().RenderInput(inputPrompt, "", 0)
+	first, second := u.view.inputScreenRows[u.view.height-1], u.view.inputScreenRows[u.view.height]
 	if first == "" || second == "" {
 		t.Fatalf("want two status rows, got %q and %q", first, second)
 	}
 	for _, line := range []string{first, second} {
-		if visibleWidth(line) > u.width {
+		if visibleWidth(line) > u.view.width {
 			t.Fatalf("status row width = %d: %q", visibleWidth(line), line)
 		}
 		if strings.HasPrefix(line, " ") {
@@ -201,9 +201,9 @@ func TestFixedLayoutReservesTwoRowsForWrappedStatus(t *testing.T) {
 	// Single-line widths keep a single status row.
 	wide, _ := layoutFixture(t)
 	wide.provider, wide.model, wide.root = "Ollama", "qwen", "/w"
-	wide.width, wide.height = 120, 24
-	wide.renderInput(inputPrompt, "", 0)
-	if wide.inputScreenRows[wide.height] == "" {
+	wide.view.width, wide.view.height = 120, 24
+	wide.termView().RenderInput(inputPrompt, "", 0)
+	if wide.view.inputScreenRows[wide.view.height] == "" {
 		t.Fatal("want a status row")
 	}
 }

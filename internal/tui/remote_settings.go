@@ -26,16 +26,16 @@ type RemoteAgentSettings struct {
 // ConfigureRemoteAgent applies one settings change to the browser's target,
 // without injecting keystrokes or selecting a different terminal tab.
 func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings RemoteAgentSettings) error {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	manager, view := u.manager, u.views[id]
-	loader, bodyLoader, writer := u.skillCatalogLoader, u.skillBodyLoader, u.runtimePreferences
-	catalog := append([]prompt.SkillSummary(nil), u.skills...)
+	loader, bodyLoader, writer := u.skills.catalogLoader, u.skills.bodyLoader, u.runtimePreferences
+	catalog := append([]prompt.SkillSummary(nil), u.skills.items...)
 	var onSkills skillChangeFunc
 	var provider string
 	if view != nil {
 		onSkills, provider = view.onSkills, view.provider
 	}
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 
 	configurer, ok := manager.(agentSettingsController)
 	if !ok || view == nil {
@@ -90,12 +90,12 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func(editor session.AgentSettings) error {
 			return editor.SetModel(settings.Model, settings.Thinking, capacity)
 		}, func() error {
-			u.screenMu.Lock()
+			u.view.mu.Lock()
 			view.model = settings.Model
 			if u.activeAgent == id {
 				u.model = settings.Model
 			}
-			u.screenMu.Unlock()
+			u.view.mu.Unlock()
 			u.rememberProviderModel(provider, settings.Model, settings.Thinking)
 			if openCodeGoBackendChanged(u.providerKind(provider), summary.Model, settings.Model) {
 				fmt.Fprintln(transcript.NewGroup(view.display), "The selected model uses a different OpenCode Go backend. If the next request fails, run /new to start fresh.")
@@ -172,7 +172,7 @@ func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, v
 	defer func() {
 		if applied {
 			u.requestSessionSave()
-			u.drawStatusBar()
+			u.termView().DrawStatusBar()
 			u.signalPresentation()
 		}
 	}()
@@ -187,9 +187,9 @@ func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, v
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	current := u.manager == manager && u.views[view.id] == view
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if !current {
 		return ErrRemoteSessionChanged
 	}

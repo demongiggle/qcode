@@ -11,18 +11,12 @@ import (
 	"qcode/internal/redaction"
 )
 
-// compactContextReader is implemented by agents that can expose their current
-// conversation messages for the /compact show debug view.
-type compactContextReader interface {
-	ContextSnapshot() []llm.Message
-}
-
 func (u *UI) compactedMessages() ([]llm.Message, bool) {
 	if u.manager != nil {
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		id := u.activeAgent
 		mgr := u.manager
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		if mgr == nil {
 			return nil, false
 		}
@@ -30,13 +24,13 @@ func (u *UI) compactedMessages() ([]llm.Message, bool) {
 		if !ok {
 			return nil, false
 		}
-		reader, ok := value.(compactContextReader)
+		reader, ok := value.(interface{ ContextSnapshot() []llm.Message })
 		if !ok || reader == nil {
 			return nil, false
 		}
 		return reader.ContextSnapshot(), true
 	}
-	reader, ok := u.runner.(compactContextReader)
+	reader, ok := u.runner.(interface{ ContextSnapshot() []llm.Message })
 	if !ok || reader == nil {
 		return nil, false
 	}
@@ -50,41 +44,36 @@ func (u *UI) compactedMessages() ([]llm.Message, bool) {
 func (u *UI) showCompactedContext(ctx context.Context) {
 	msgs, ok := u.compactedMessages()
 	if !ok {
-		u.printSystemMessage(yellow + "Compacted context is unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Compacted context is unavailable." + reset)
 		return
 	}
 	if len(msgs) == 0 {
-		u.printSystemMessage(dim + "No compacted context to show." + reset)
+		u.view.PrintSystemMessage(dim + "No compacted context to show." + reset)
 		return
 	}
-	if u.input == nil || u.out == nil || !u.fixedInput {
-		u.printSystemMessage(yellow + "Compacted context view requires an interactive terminal." + reset)
+	if u.inputController.Reader() == nil || u.view.out == nil || !u.view.fixedInput {
+		u.view.PrintSystemMessage(yellow + "Compacted context view requires an interactive terminal." + reset)
 		return
 	}
 
 	redact := func(s string) string {
-		return u.redaction.Text(redaction.Terminal, s)
+		return u.view.redaction.Text(redaction.Terminal, s)
 	}
-	u.screenMu.Lock()
-	width := u.width
-	color := ColorEnabled(u.out)
-	unicodeEnabled := u.unicode
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	width := u.view.width
+	color := ColorEnabled(u.view.out)
+	unicodeEnabled := u.view.unicode
+	u.view.mu.Unlock()
 	lines := compactContextLines(msgs, max(1, width), color, redact)
 
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-
-	u.screenMu.Lock()
-	width, start, visible := u.width, u.latestPromptStartLocked(), u.commandViewHeightLocked()
-	u.screenMu.Unlock()
-	err := showCompactDetail(u.input, historyViewWriter{ui: u, start: start}, lines, width, max(2, visible), color, unicodeEnabled)
+	err := u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		width, start, visible := u.view.width, u.termView().LatestPromptStartLocked(), u.termView().CommandViewHeightLocked()
+		u.view.mu.Unlock()
+		return showCompactDetail(in, historyViewWriter{ui: u, start: start}, lines, width, max(2, visible), color, unicodeEnabled)
+	})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
-		u.printSystemMessage(yellow + "Unable to show compacted context: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to show compacted context: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 

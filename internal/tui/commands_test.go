@@ -34,7 +34,7 @@ func (r *interactiveTestRunner) SetInteractiveMode(on bool)      { r.enabled = o
 func TestInteractiveCommandAndStatus(t *testing.T) {
 	var output bytes.Buffer
 	runner := &interactiveTestRunner{}
-	u := &UI{runner: runner, display: newHistoryWriter(&output)}
+	u := &UI{runner: runner, view: TerminalView{display: newHistoryWriter(&output)}}
 	u.handleInteractiveCommand([]string{"/interactive", "on"})
 	if !runner.enabled || u.modeLabel() != "INTERACTIVE" {
 		t.Fatal("interactive toggle did not update active mode")
@@ -179,9 +179,10 @@ func TestInteractiveCommandPersistsFromEveryTab(t *testing.T) {
 			runner := &interactiveTestRunner{}
 			recorder := &runtimePreferenceRecorder{}
 			u := &UI{
-				runner: runner, display: newHistoryWriter(&output),
+				runner:      runner,
 				manager:     &interactiveTestManager{&layoutManager{states: map[string]session.Status{id: session.StatusIdle}}},
 				activeAgent: id, runtimePreferences: recorder,
+				view: TerminalView{display: newHistoryWriter(&output)},
 			}
 			u.handleInteractiveCommand([]string{"/interactive", "on"})
 			if !runner.enabled || recorder.interactiveCalls != 1 || !recorder.interactive {
@@ -209,7 +210,7 @@ func TestInteractiveCommandRetainsToggleWhenPersistenceFails(t *testing.T) {
 	var output bytes.Buffer
 	runner := &interactiveTestRunner{}
 	recorder := &runtimePreferenceRecorder{interactiveErr: errors.New("disk full")}
-	u := &UI{runner: runner, display: newHistoryWriter(&output), runtimePreferences: recorder}
+	u := &UI{runner: runner, runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&output)}}
 	u.handleInteractiveCommand([]string{"/interactive", "on"})
 	if !runner.enabled || recorder.interactiveCalls != 1 {
 		t.Fatal("save failure reverted the interactive toggle")
@@ -274,7 +275,7 @@ func TestMatchingSlashCommands(t *testing.T) {
 
 func TestPrintCommandHelp(t *testing.T) {
 	var output bytes.Buffer
-	u := &UI{display: newHistoryWriter(&output), width: 100}
+	u := &UI{view: TerminalView{display: newHistoryWriter(&output), width: 100}}
 
 	u.printCommandHelp([]string{"model"})
 	if got := output.String(); !strings.Contains(got, "/model [<model> [thinking]]") || !strings.Contains(got, "Choose a model and optional thinking level") {
@@ -303,7 +304,7 @@ func TestPrintCommandHelp(t *testing.T) {
 func TestUpdateMaxSteps(t *testing.T) {
 	var output bytes.Buffer
 	runner := &configurableMaxStepsRunner{maxSteps: 32}
-	u := &UI{runner: runner, display: newHistoryWriter(&output)}
+	u := &UI{runner: runner, view: TerminalView{display: newHistoryWriter(&output)}}
 
 	u.updateMaxSteps([]string{"/maxsteps"})
 	if !strings.Contains(output.String(), "Max steps: 32") {
@@ -329,9 +330,9 @@ func TestRuntimePreferencePersistenceFollowsSuccessfulRuntimeChanges(t *testing.
 	recorder := &runtimePreferenceRecorder{}
 	u := &UI{
 		runner:             runner,
-		display:            newHistoryWriter(&output),
-		input:              newInterruptReader(strings.NewReader("")),
+		inputController:    InputController{input: newInterruptReader(strings.NewReader(""))},
 		runtimePreferences: recorder,
+		view:               TerminalView{display: newHistoryWriter(&output)},
 	}
 
 	u.setModelCommand(context.Background(), []string{"/model", "new-model"})
@@ -356,7 +357,7 @@ func TestInvalidRuntimeCommandsDoNotPersist(t *testing.T) {
 	var output bytes.Buffer
 	runner := &configurableMaxStepsRunner{maxSteps: 32}
 	recorder := &runtimePreferenceRecorder{}
-	u := &UI{runner: runner, display: newHistoryWriter(&output), runtimePreferences: recorder}
+	u := &UI{runner: runner, runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&output)}}
 
 	u.updateMaxSteps([]string{"/maxsteps", "0"})
 	u.updateMaxSteps([]string{"/maxsteps", "not-a-number"})
@@ -432,8 +433,8 @@ func TestFormatCompletedMessage(t *testing.T) {
 
 func TestPrintSystemMessageHasBlankLinesAroundIt(t *testing.T) {
 	var output bytes.Buffer
-	u := UI{display: newHistoryWriter(&output)}
-	u.printSystemMessage("Completed in 1.25s")
+	u := UI{view: TerminalView{display: newHistoryWriter(&output)}}
+	u.view.PrintSystemMessage("Completed in 1.25s")
 
 	if got, want := output.String(), "\nCompleted in 1.25s\n\n"; got != want {
 		t.Fatalf("system message output = %q, want %q", got, want)
@@ -467,8 +468,8 @@ func TestPrintExitMessageWithoutSaveDoesNotPromiseResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	u := UI{out: out, persistence: &sessionPersistence{Service: &session.Service{}}}
-	u.printExitMessage()
+	u := UI{persistence: &sessionPersistence{Service: &session.Service{}}, view: TerminalView{out: out}}
+	u.termView().PrintExitMessage()
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
@@ -485,9 +486,8 @@ func TestStartNewSessionResetsRunner(t *testing.T) {
 	var output bytes.Buffer
 	runner := &resettableRunner{}
 	u := UI{
-		runner:         runner,
-		display:        newHistoryWriter(&output),
-		responseWriter: NewMarkdownWriter(&output, false, 80),
+		runner: runner,
+		view:   TerminalView{display: newHistoryWriter(&output), responseWriter: NewMarkdownWriter(&output, false, 80)},
 	}
 
 	u.startNewSession()
@@ -796,7 +796,7 @@ func TestTabBarWindowsManyAgentsAroundActive(t *testing.T) {
 func TestAgentDisplayIsolatesBackgroundOutput(t *testing.T) {
 	var terminalOutput bytes.Buffer
 	terminal := term.NewTerminal(readWriter{Reader: strings.NewReader(""), Writer: &terminalOutput}, "> ")
-	u := &UI{terminal: terminal, activeAgent: "main"}
+	u := &UI{inputController: InputController{terminal: terminal}, activeAgent: "main"}
 	mainHistory := newHistoryWriter(io.Discard)
 	workerHistory := newHistoryWriter(io.Discard)
 	mainDisplay := &agentDisplay{ui: u, id: "main", history: mainHistory}
@@ -829,8 +829,9 @@ func TestRunActiveTaskDoesNotPrintQueuedPosition(t *testing.T) {
 	manager := &queuedSubmissionManager{}
 	history := newHistoryWriter(io.Discard)
 	u := &UI{
-		manager: manager, activeAgent: "main", display: history,
-		input: newInterruptReader(nil),
+		manager: manager, activeAgent: "main",
+		inputController: InputController{input: newInterruptReader(nil)},
+		view:            TerminalView{display: history},
 	}
 	if err := u.runActiveTask(context.Background(), "second prompt"); err != nil {
 		t.Fatal(err)
@@ -870,13 +871,13 @@ func TestSlashCommandMenuDismissesSubmittedMenu(t *testing.T) {
 
 func TestSlashCommandCompletion(t *testing.T) {
 	var output bytes.Buffer
-	u := UI{commandMenu: slashCommandMenu{out: &output}}
+	u := UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
 
-	line, pos, ok := u.completeSlashCommand("/", 1, 'h')
+	line, pos, ok := u.inputCtrl().CompleteSlashCommand("/", 1, 'h')
 	if !ok || line != "/h" || pos != 2 {
 		t.Fatalf("typed completion = %q, %d, %v", line, pos, ok)
 	}
-	line, pos, ok = u.completeSlashCommand(line, pos, '\t')
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand(line, pos, '\t')
 	if !ok || line != "/help" || pos != len("/help") {
 		t.Fatalf("tab completion = %q, %d, %v", line, pos, ok)
 	}
@@ -1050,23 +1051,23 @@ func TestSlashSuggestionsPanel(t *testing.T) {
 
 func TestSlashTabCompletionSubcommand(t *testing.T) {
 	var output bytes.Buffer
-	u := UI{commandMenu: slashCommandMenu{out: &output}}
+	u := UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
 
-	line, pos, ok := u.completeSlashCommand("/agent n", len("/agent n"), '\t')
+	line, pos, ok := u.inputCtrl().CompleteSlashCommand("/agent n", len("/agent n"), '\t')
 	if !ok || line != "/agent new " || pos != len("/agent new ") {
 		t.Fatalf("/agent n tab = %q, %d, %v", line, pos, ok)
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	line, pos, ok = u.completeSlashCommand("/plan s", len("/plan s"), '\t')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/plan s", len("/plan s"), '\t')
 	if !ok || line != "/plan show " || pos != len("/plan show ") {
 		t.Fatalf("/plan s tab = %q, %d, %v", line, pos, ok)
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	line, pos, ok = u.completeSlashCommand("/agent", len("/agent"), '\t')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/agent", len("/agent"), '\t')
 	if !ok || line != "/agent " {
 		t.Fatalf("/agent tab = %q, %d, %v", line, pos, ok)
 	}
@@ -1075,22 +1076,22 @@ func TestSlashTabCompletionSubcommand(t *testing.T) {
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	line, pos, ok = u.completeSlashCommand("/agent ", len("/agent "), '\t')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/agent ", len("/agent "), '\t')
 	if !ok || line != "/agent new " {
 		t.Fatalf("/agent blank tab = %q, %d, %v", line, pos, ok)
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	line, pos, ok = u.completeSlashCommand("/s", len("/s"), '\t')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/s", len("/s"), '\t')
 	if !ok || line != "/skill" {
 		t.Fatalf("/s tab should complete first command = %q, %d, %v", line, pos, ok)
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	typed, typedPos, ok := u.completeSlashCommand("/agent", len("/agent"), ' ')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	typed, typedPos, ok := u.inputCtrl().CompleteSlashCommand("/agent", len("/agent"), ' ')
 	if !ok || typed != "/agent " {
 		t.Fatalf("typing space = %q, %d, %v", typed, typedPos, ok)
 	}
@@ -1099,8 +1100,8 @@ func TestSlashTabCompletionSubcommand(t *testing.T) {
 	}
 
 	output.Reset()
-	u = UI{commandMenu: slashCommandMenu{out: &output}}
-	_, _, ok = u.completeSlashCommand("/agent new foo", len("/agent new foo"), '\t')
+	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
+	_, _, ok = u.inputCtrl().CompleteSlashCommand("/agent new foo", len("/agent new foo"), '\t')
 	if ok {
 		t.Fatalf("deeper args tab should not complete")
 	}

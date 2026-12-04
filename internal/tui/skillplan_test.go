@@ -36,7 +36,7 @@ func TestSkillPlanCreateWritesExactReviewedDraft(t *testing.T) {
 	content := "---\ndescription: Review database migrations safely.\n---\n\n# Review migrations\n"
 	runner := &skillPlanTestRunner{enabled: true, name: "review-migrations", location: ".qcode/skills", content: content}
 	var output bytes.Buffer
-	u := &UI{runner: runner, root: root, display: newHistoryWriter(&output)}
+	u := &UI{runner: runner, root: root, view: TerminalView{display: newHistoryWriter(&output)}}
 
 	u.handleSkillPlanCommand(context.Background(), []string{"/skillplan", "create"})
 
@@ -64,7 +64,7 @@ func TestSkillPlanCreateDoesNotOverwriteExistingSkill(t *testing.T) {
 	}
 	runner := &skillPlanTestRunner{enabled: true, name: "review", location: ".agents/skills", content: "replacement"}
 	var output bytes.Buffer
-	u := &UI{runner: runner, root: root, display: newHistoryWriter(&output)}
+	u := &UI{runner: runner, root: root, view: TerminalView{display: newHistoryWriter(&output)}}
 
 	u.handleSkillPlanCommand(context.Background(), []string{"/skillplan", "create"})
 

@@ -18,14 +18,6 @@ type modeDecisionRequest struct {
 	waiter    session.InteractionWaiter
 }
 
-type planDecisionRunner interface {
-	TakePlanDecision() (string, bool)
-}
-
-type skillPlanDecisionRunner interface {
-	TakeSkillPlanDecision() (string, bool)
-}
-
 var planDecisionOptions = []string{
 	"Start implementation (same as /plan act)",
 	"Select provider/model/thinking and start implementation",
@@ -63,20 +55,25 @@ var skillPlanDecisionOptions = []string{
 	"Stay in Skill Plan mode",
 }
 
-// queueModeDecision records a completed plan or skill draft for the UI
+// QueueModeDecision records a completed plan or skill draft for the UI
 // goroutine to present. The event watcher must not read from the terminal.
-func (u *UI) queueModeDecision(id string) {
-	if u.manager == nil {
+func (c *InputController) QueueModeDecision(id string) {
+	host := c.currentHost()
+	if host == nil {
 		return
 	}
-	value, ok := u.manager.Runner(id)
+	manager := host.Manager()
+	if manager == nil {
+		return
+	}
+	value, ok := manager.Runner(id)
 	if !ok {
 		return
 	}
 
 	var request *modeDecisionRequest
 	if controller, ok := value.(planController); ok && controller.PlanMode() {
-		reader, ok := value.(planDecisionRunner)
+		reader, ok := value.(interface{ TakePlanDecision() (string, bool) })
 		if !ok {
 			return
 		}
@@ -94,7 +91,7 @@ func (u *UI) queueModeDecision(id string) {
 		}
 		request = &modeDecisionRequest{version: version, versioned: versioned, agentID: id, artifact: plan, kind: session.InteractionPlanDecision}
 	} else if controller, ok := value.(skillPlanController); ok && controller.SkillPlanMode() {
-		reader, ok := value.(skillPlanDecisionRunner)
+		reader, ok := value.(interface{ TakeSkillPlanDecision() (string, bool) })
 		if !ok {
 			return
 		}
@@ -116,7 +113,7 @@ func (u *UI) queueModeDecision(id string) {
 		return
 	}
 
-	if broker, ok := u.manager.(interactionController); ok {
+	if broker, ok := manager.(interactionController); ok {
 		payloadKey := "plan"
 		if request.kind == session.InteractionSkillPlanDecision {
 			payloadKey = "draft"
@@ -127,41 +124,40 @@ func (u *UI) queueModeDecision(id string) {
 			return
 		}
 		request.waiter = waiter
-		u.signalPresentation()
+		host.SignalPresentation()
 	}
-	u.modeDecisionMu.Lock()
-	u.modeDecisions = append(u.modeDecisions, request)
-	u.modeDecisionMu.Unlock()
-	u.signalUIEvent()
-	u.screenMu.Lock()
-	active := u.activeAgent == id
-	u.screenMu.Unlock()
-	if active && u.input != nil {
-		u.input.interruptLine()
+	c.modeDecisionMu.Lock()
+	c.modeDecisions = append(c.modeDecisions, request)
+	c.modeDecisionMu.Unlock()
+	host.SignalUIEvent()
+	if host.ActiveAgentID() == id {
+		c.InterruptLine()
 	}
 }
 
-// handlePendingModeDecision is called only by the UI goroutine, so all
+// HandlePendingModeDecision is called only by the UI goroutine, so all
 // terminal reads remain serialized with the line editor.
-func (u *UI) handlePendingModeDecision(ctx context.Context) {
-	u.screenMu.Lock()
-	activeID := u.activeAgent
-	manager := u.manager
-	u.screenMu.Unlock()
+func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
+	activeID := host.ActiveAgentID()
+	manager := host.Manager()
 	if manager == nil {
 		return
 	}
-	u.modeDecisionMu.Lock()
+	c.modeDecisionMu.Lock()
 	var request *modeDecisionRequest
-	for i, candidate := range u.modeDecisions {
+	for i, candidate := range c.modeDecisions {
 		if candidate.agentID != activeID {
 			continue
 		}
 		request = candidate
-		u.modeDecisions = append(u.modeDecisions[:i], u.modeDecisions[i+1:]...)
+		c.modeDecisions = append(c.modeDecisions[:i], c.modeDecisions[i+1:]...)
 		break
 	}
-	u.modeDecisionMu.Unlock()
+	c.modeDecisionMu.Unlock()
 	if request == nil {
 		return
 	}
@@ -209,7 +205,7 @@ func (u *UI) handlePendingModeDecision(ctx context.Context) {
 	var err error
 	if request.waiter == nil {
 		var answers []string
-		answers, err = u.runQuestionnaireWithFooter(ctx, questions, "Ctrl+C keeps the current mode active.")
+		answers, err = c.RunQuestionnaireWithFooter(ctx, questions, "Ctrl+C keeps the current mode active.")
 		if len(answers) > 0 {
 			if request.kind == session.InteractionPlanDecision {
 				decision = planDecisionFromAnswer(answers[0], options)
@@ -231,7 +227,7 @@ func (u *UI) handlePendingModeDecision(ctx context.Context) {
 		}
 		localResult := make(chan localAnswer, 1)
 		go func() {
-			answers, err := u.runQuestionnaireWithFooter(localCtx, questions, "Ctrl+C keeps the current mode active.")
+			answers, err := c.RunQuestionnaireWithFooter(localCtx, questions, "Ctrl+C keeps the current mode active.")
 			localResult <- localAnswer{answers, err}
 		}()
 		type remoteAnswer struct {
@@ -256,9 +252,9 @@ func (u *UI) handlePendingModeDecision(ctx context.Context) {
 					}
 				}
 				value, _ := json.Marshal(decision)
-				if broker, ok := u.manager.(interactionController); ok {
+				if broker, ok := manager.(interactionController); ok {
 					_ = broker.ResolveInteraction(session.Resolution{InteractionID: request.waiter.InteractionInfo().ID, Value: value, ResolvedBy: "local-tui"})
-					u.signalPresentation()
+					host.SignalPresentation()
 				}
 				resolved := <-remoteResult
 				err = resolved.err
@@ -277,7 +273,7 @@ func (u *UI) handlePendingModeDecision(ctx context.Context) {
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
-			u.printSystemMessage(dim + cancelMessage + reset)
+			host.PrintSystemMessage(dim + cancelMessage + reset)
 		}
 		return
 	}
@@ -287,24 +283,7 @@ func (u *UI) handlePendingModeDecision(ctx context.Context) {
 	if decision == "" {
 		return
 	}
-	switch request.kind {
-	case session.InteractionPlanDecision:
-		switch decision {
-		case planDecisionImplement, planDecisionOptions[0]:
-			u.handlePlanCommand(ctx, []string{"/plan", "act"})
-		case planDecisionImplementWithModel, planDecisionOptions[1]:
-			u.handlePlanActWithModelSelection(ctx)
-		case planDecisionStay, planDecisionOptions[2]:
-			u.printSystemMessage(green + "Plan saved; staying in Plan mode." + reset)
-		}
-	case session.InteractionSkillPlanDecision:
-		switch decision {
-		case "create", skillPlanDecisionOptions[0]:
-			u.handleSkillPlanCommand(ctx, []string{"/skillplan", "create"})
-		case "stay", skillPlanDecisionOptions[1]:
-			u.printSystemMessage(green + "Skill draft saved; staying in Skill Plan mode." + reset)
-		}
-	}
+	host.ExecuteModeDecision(ctx, request.kind, decision)
 }
 
 type modeDecisionVersionReader interface {

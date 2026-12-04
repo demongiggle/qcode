@@ -24,10 +24,6 @@ type helpArgument struct {
 	description string
 }
 
-type shellCommandRunner interface {
-	RunShell(context.Context, string) (string, error)
-}
-
 var slashCommands = []slashCommand{
 	{
 		name: "/autoreview", usage: "/autoreview [on|off|runs [n]]", description: "Toggle automatic code review after main finishes",
@@ -455,40 +451,42 @@ func findSlashCommand(name string) (slashCommand, bool) {
 func (u *UI) runBashCommand(ctx context.Context, command string) {
 	command = strings.TrimSpace(command)
 	if command == "" {
-		u.printSystemMessage(yellow + "Usage: /bash <cmd>" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /bash <cmd>" + reset)
 		return
 	}
-	runner, ok := u.runner.(shellCommandRunner)
+	runner, ok := u.runner.(interface {
+		RunShell(context.Context, string) (string, error)
+	})
 	if !ok {
-		u.printSystemMessage(yellow + "The active agent cannot run shell commands." + reset)
+		u.view.PrintSystemMessage(yellow + "The active agent cannot run shell commands." + reset)
 		return
 	}
 
 	commandCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if u.input != nil {
-		u.input.setCancel(cancel)
+	if u.inputController.Reader() != nil {
+		u.inputController.SetCancel(cancel)
 		defer func() {
-			u.input.setCancel(nil)
+			u.inputController.SetCancel(nil)
 			u.updateActiveCancellation()
 		}()
 	}
-	out := transcript.NewGroup(u.display)
-	u.printMessage(out, dim+"Running shell command (Ctrl+C to cancel): "+sanitizeDiffLine(command, "<ESC>")+reset)
+	out := transcript.NewGroup(u.view.display)
+	u.view.PrintMessage(out, dim+"Running shell command (Ctrl+C to cancel): "+sanitizeDiffLine(command, "<ESC>")+reset)
 	output, err := runner.RunShell(commandCtx, command)
 	if output != "" {
-		u.printMessage(out, dim+"Shell output:"+reset+"\n"+sanitizeShellOutput(output))
+		u.view.PrintMessage(out, dim+"Shell output:"+reset+"\n"+sanitizeShellOutput(output))
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			u.printMessage(out, yellow+"Cancelled"+reset)
+			u.view.PrintMessage(out, yellow+"Cancelled"+reset)
 		} else {
-			u.printMessage(out, yellow+"Shell command failed: "+sanitizeDiffLine(err.Error(), "<ESC>")+reset)
+			u.view.PrintMessage(out, yellow+"Shell command failed: "+sanitizeDiffLine(err.Error(), "<ESC>")+reset)
 		}
 		return
 	}
 	if output == "" {
-		u.printMessage(out, dim+"Command completed with no output."+reset)
+		u.view.PrintMessage(out, dim+"Command completed with no output."+reset)
 	}
 }
 

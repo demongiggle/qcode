@@ -26,20 +26,20 @@ type backendController interface {
 	SwitchBackend(string, uint64, session.BackendSwitch) error
 }
 
-func (u *UI) SetProviderFactory(factory ProviderFactory) { u.providerFactory = factory }
+func (u *UI) SetProviderFactory(factory ProviderFactory) { u.providers.factory = factory }
 
 // SetProviderAvailabilityChecker installs the lightweight setup check used to
 // disable unconfigured providers in the /provider picker. A nil checker means
 // every provider is selectable, preserving demo and test behavior.
 func (u *UI) SetProviderAvailabilityChecker(checker ProviderAvailability) {
-	u.providerAvailable = checker
+	u.providers.available = checker
 }
 
 func (u *UI) providerSetupStatus(name string) (bool, string) {
-	if u.providerAvailable == nil {
+	if u.providers.available == nil {
 		return true, ""
 	}
-	return u.providerAvailable(name)
+	return u.providers.available(name)
 }
 
 func (u *UI) isProviderSelectable(name, current string) bool {
@@ -66,20 +66,20 @@ func (u *UI) providerSetupHintMessage(name string) string {
 
 func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 	manager, ok := u.manager.(backendController)
-	if !ok || u.providerFactory == nil {
-		u.printSystemMessage(yellow + "Provider selection is unavailable in this mode." + reset)
+	if !ok || u.providers.factory == nil {
+		u.view.PrintSystemMessage(yellow + "Provider selection is unavailable in this mode." + reset)
 		return
 	}
 	if !u.activeAgentConfigurable() {
 		return
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	id, oldProvider, oldModel, runner := u.activeAgent, u.provider, u.model, u.runner
 	writer := u.runtimePreferences
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	revision, err := manager.ConfigurationRevision(id)
 	if err != nil {
-		u.printSystemMessage(yellow + err.Error() + reset)
+		u.view.PrintSystemMessage(yellow + err.Error() + reset)
 		return
 	}
 	oldThinking := ""
@@ -98,32 +98,34 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 				if _, ok := u.resolveProviderID(joined, names); ok {
 					raw = joined
 				} else {
-					u.printSystemMessage(yellow + "Usage: /provider [name]" + reset)
+					u.view.PrintSystemMessage(yellow + "Usage: /provider [name]" + reset)
 					return
 				}
 			}
 			resolved, ok := u.resolveProviderID(raw, names)
 			if !ok {
-				u.printSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(raw, "<ESC>") + ". Supported: " + strings.Join(labels, ", ") + reset)
+				u.view.PrintSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(raw, "<ESC>") + ". Supported: " + strings.Join(labels, ", ") + reset)
 				return
 			}
 			if !isAvailable(resolved) {
 				if message := u.providerSetupHintMessage(resolved); message != "" {
-					u.printSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
+					u.view.PrintSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
 				} else {
-					u.printSystemMessage(yellow + "Provider " + u.providerLabel(resolved) + " needs setup first." + reset)
+					u.view.PrintSystemMessage(yellow + "Provider " + u.providerLabel(resolved) + " needs setup first." + reset)
 				}
 				return
 			}
 			name = resolved
 		} else {
-			u.input.setRaw(true)
-			u.beginRawSelector()
-			selectedDisplay, accepted, err := selectOptionWithDisabled(u.input, u.themedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), min(12, max(3, u.height-6)), u.width, ColorEnabled(u.out), "provider", false)
-			u.input.setRaw(false)
-			u.endRawSelector()
+			var selectedDisplay string
+			var accepted bool
+			var err error
+			_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+				selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), min(12, max(3, u.view.height-6)), u.view.width, ColorEnabled(u.view.out), "provider", false)
+				return nil
+			})
 			if err != nil {
-				u.printSystemMessage(yellow + "Unable to select provider: " + err.Error() + reset)
+				u.view.PrintSystemMessage(yellow + "Unable to select provider: " + err.Error() + reset)
 				return
 			}
 			if !accepted {
@@ -131,14 +133,14 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			}
 			resolved, ok := u.resolveProviderID(stripProviderSetupSuffix(selectedDisplay), names)
 			if !ok {
-				u.printSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(selectedDisplay, "<ESC>") + ". Supported: " + strings.Join(labels, ", ") + reset)
+				u.view.PrintSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(selectedDisplay, "<ESC>") + ". Supported: " + strings.Join(labels, ", ") + reset)
 				return
 			}
 			if !isAvailable(resolved) {
 				if message := u.providerSetupHintMessage(resolved); message != "" {
-					u.printSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
+					u.view.PrintSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
 				} else {
-					u.printSystemMessage(yellow + "Provider " + u.providerLabel(resolved) + " needs setup first." + reset)
+					u.view.PrintSystemMessage(yellow + "Provider " + u.providerLabel(resolved) + " needs setup first." + reset)
 				}
 				continue
 			}
@@ -151,22 +153,22 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			defer u.settingsChangeMu.Unlock()
 			current, err := manager.ConfigurationRevision(id)
 			if err != nil || current != revision {
-				u.printSystemMessage(yellow + "Agent configuration changed; try /provider again." + reset)
+				u.view.PrintSystemMessage(yellow + "Agent configuration changed; try /provider again." + reset)
 				return
 			}
 			u.persistProviderPreference(writer, id, name, oldModel, oldThinking)
-			u.printSystemMessage(green + "Provider: " + u.providerLabel(name) + " (unchanged)" + reset)
+			u.view.PrintSystemMessage(green + "Provider: " + u.providerLabel(name) + " (unchanged)" + reset)
 			return
 		}
 		fetchCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if u.input != nil {
-			u.input.setCancel(cancel)
-			defer u.input.setCancel(nil)
+		if u.inputController.Reader() != nil {
+			u.inputController.SetCancel(cancel)
+			defer u.inputController.SetCancel(nil)
 		}
-		u.showTransientStatus(dim + "Preparing provider... Ctrl+C to cancel" + reset)
+		u.view.ShowTransientStatus(dim + "Preparing provider... Ctrl+C to cancel" + reset)
 		lookupCtx, stopLookup := context.WithTimeout(fetchCtx, 30*time.Second)
-		provider, endpoint, err := u.providerFactory(lookupCtx, name)
+		provider, endpoint, err := u.providers.factory(lookupCtx, name)
 		var models []string
 		if err == nil {
 			if provider == nil || provider.Name() != name {
@@ -178,17 +180,17 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			}
 		}
 		stopLookup()
-		u.clearTransientStatus()
+		u.view.ClearTransientStatus()
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				u.printSystemMessage(dim + "Provider selection cancelled." + reset)
+				u.view.PrintSystemMessage(dim + "Provider selection cancelled." + reset)
 			} else {
-				u.printSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
+				u.view.PrintSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
 			}
 			return
 		}
 		if len(models) == 0 {
-			u.printSystemMessage(yellow + "The provider returned no models; provider unchanged." + reset)
+			u.view.PrintSystemMessage(yellow + "The provider returned no models; provider unchanged." + reset)
 			return
 		}
 		candidate := &providerModelRunner{provider: provider, models: models}
@@ -206,7 +208,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 				level = ""
 			}
 		} else if !containsOption(models, oldModel) {
-			u.printSystemMessage(dim + "The current model is unavailable on " + u.providerLabel(name) + "; select a model before switching." + reset)
+			u.view.PrintSystemMessage(dim + "The current model is unavailable on " + u.providerLabel(name) + "; select a model before switching." + reset)
 			var accepted bool
 			var back bool
 			model, level, accepted, back, err = u.selectProviderModel(fetchCtx, candidate)
@@ -215,7 +217,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 				continue
 			}
 			if err != nil {
-				u.printSystemMessage(yellow + "Unable to select model: " + err.Error() + reset)
+				u.view.PrintSystemMessage(yellow + "Unable to select model: " + err.Error() + reset)
 				return
 			}
 			if !accepted {
@@ -231,7 +233,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 		}
 		if validator, ok := provider.(llm.ModelValidator); ok {
 			if err := validator.ValidateModel(model); err != nil {
-				u.printSystemMessage(yellow + err.Error() + reset)
+				u.view.PrintSystemMessage(yellow + err.Error() + reset)
 				return
 			}
 		}
@@ -244,20 +246,20 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			stop()
 		}
 		if err := fetchCtx.Err(); err != nil {
-			u.printSystemMessage(yellow + "Provider selection cancelled or timed out; provider unchanged." + reset)
+			u.view.PrintSystemMessage(yellow + "Provider selection cancelled or timed out; provider unchanged." + reset)
 			return
 		}
 		if err := u.commitProvider(manager, id, revision, writer, session.BackendSwitch{Provider: provider, Endpoint: endpoint, Model: model, Thinking: level, ContextCapacity: capacity}); err != nil {
-			u.printSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
+			u.view.PrintSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
 			return
 		}
 		u.signalPresentation()
-		u.drawStatusBar()
-		u.printSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
+		u.termView().DrawStatusBar()
+		u.view.PrintSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.view.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
 		if oldThinking != "" && level == "" {
-			u.printSystemMessage(dim + "Thinking reset to the target provider/model default." + reset)
+			u.view.PrintSystemMessage(dim + "Thinking reset to the target provider/model default." + reset)
 		}
-		u.printSystemMessage(yellow + "History kept. This provider uses a different backend, so the next request may fail — if it does, run /new to start fresh." + reset)
+		u.view.PrintSystemMessage(yellow + "History kept. This provider uses a different backend, so the next request may fail — if it does, run /new to start fresh." + reset)
 		return
 	}
 }
@@ -270,23 +272,23 @@ func (u *UI) commitProvider(manager backendController, id string, revision uint6
 		u.persistence.Lock()
 		defer u.persistence.Unlock()
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	current, _ := u.manager.(backendController)
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if current != manager {
 		return ErrRemoteSessionChanged
 	}
 	if err := manager.SwitchBackend(id, revision, next); err != nil {
 		return err
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	if view := u.views[id]; view != nil {
 		view.provider, view.model = next.Provider.Name(), next.Model
 	}
 	if u.activeAgent == id {
 		u.provider, u.model = next.Provider.Name(), next.Model
 	}
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	u.persistProviderPreference(writer, id, next.Provider.Name(), next.Model, next.Thinking)
 	u.requestSessionSave()
 	return nil
@@ -336,13 +338,15 @@ func (r *providerModelRunner) ThinkingCapability() llm.ThinkingCapability {
 func (*providerModelRunner) ThinkingLevel() string { return "" }
 
 func (u *UI) selectProviderModel(ctx context.Context, runner *providerModelRunner) (string, string, bool, bool, error) {
-	visible, query := min(12, max(3, u.height-6)), ""
+	visible, query := min(12, max(3, u.view.height-6)), ""
 	for {
-		u.input.setRaw(true)
-		u.beginRawSelector()
-		model, result, nextQuery, err := selectModelWithQuery(u.input, u.themedSelectorWriter(), runner.models, "", query, visible, u.width, ColorEnabled(u.out))
-		u.input.setRaw(false)
-		u.endRawSelector()
+		var model, nextQuery string
+		var result selectorResult
+		var err error
+		_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+			model, result, nextQuery, err = selectModelWithQuery(in, u.termView().ThemedSelectorWriter(), runner.models, "", query, visible, u.view.width, ColorEnabled(u.view.out))
+			return nil
+		})
 		query = nextQuery
 		if err != nil || result != selectorAccepted {
 			return "", "", false, result == selectorBack, err
@@ -361,7 +365,7 @@ func (u *UI) persistProviderPreference(writer RuntimePreferenceWriter, id, provi
 		return
 	}
 	if err := writer.PersistProvider(provider, model, thinking); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist provider preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist provider preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
@@ -372,7 +376,7 @@ func (u *UI) createAgentWithProvider(ctx context.Context, model, thinking string
 		Backend(string) (session.CreationBackend, error)
 		CreateConfigured(context.Context, string, string, ...session.CreationBackend) (session.Summary, error)
 	}); ok {
-		if u.providerFactory == nil {
+		if u.providers.factory == nil {
 			return manager.CreateConfigured(ctx, model, thinking)
 		}
 		backend, err := manager.Backend(u.activeAgent)
@@ -388,30 +392,30 @@ func (u *UI) createAgentWithProvider(ctx context.Context, model, thinking string
 // SetProviderInstances installs the configured identities without mutating the
 // process-wide protocol registry. Call before starting the UI.
 func (u *UI) SetProviderInstances(kinds map[string]string) {
-	u.providerKinds = make(map[string]string, len(kinds))
+	u.providers.kinds = make(map[string]string, len(kinds))
 	seen := map[string]bool{}
-	u.providerNames = llm.Names()
-	for _, name := range u.providerNames {
+	u.providers.names = llm.Names()
+	for _, name := range u.providers.names {
 		seen[name] = true
 	}
 	for name, kind := range kinds {
-		u.providerKinds[name] = kind
+		u.providers.kinds[name] = kind
 		if !seen[name] {
-			u.providerNames = append(u.providerNames, name)
+			u.providers.names = append(u.providers.names, name)
 		}
 	}
-	sort.Strings(u.providerNames)
+	sort.Strings(u.providers.names)
 }
 
 func (u *UI) availableProviderNames() []string {
-	if u.providerNames == nil {
+	if u.providers.names == nil {
 		return llm.Names()
 	}
-	return append([]string(nil), u.providerNames...)
+	return append([]string(nil), u.providers.names...)
 }
 
 func (u *UI) providerKind(name string) string {
-	if kind := u.providerKinds[name]; kind != "" {
+	if kind := u.providers.kinds[name]; kind != "" {
 		return kind
 	}
 	return name

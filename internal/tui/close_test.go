@@ -96,14 +96,14 @@ func TestClosedAgentSharedTabCleanupAndBrowserFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.FlushEvents()
-			u.screenMu.Lock()
-			u.drafts[id], u.drafts["main"] = "discard worker draft", "keep main draft"
+			u.view.mu.Lock()
+			u.inputController.drafts[id], u.inputController.drafts["main"] = "discard worker draft", "keep main draft"
 			u.views[id].response.diffList = []string{"worker diff"}
 			u.views[id].queue.expanded = true
-			u.screenMu.Unlock()
-			u.questions = []*questionRequest{{agentID: id, result: make(chan questionResult, 1)}}
-			u.approvals[id] = []*approvalRequest{{result: make(chan approvalResult, 1)}}
-			u.modeDecisions = []*modeDecisionRequest{{agentID: id}}
+			u.view.mu.Unlock()
+			u.inputController.questions = []*questionRequest{{agentID: id, result: make(chan questionResult, 1)}}
+			u.inputController.approvals[id] = []*approvalRequest{{result: make(chan approvalResult, 1)}}
+			u.inputController.modeDecisions = []*modeDecisionRequest{{agentID: id}}
 			if viaCommand {
 				u.handleAgentCommand(context.Background(), []string{"/agent", "close", id, "--yes"})
 			} else {
@@ -120,11 +120,11 @@ func TestClosedAgentSharedTabCleanupAndBrowserFallback(t *testing.T) {
 				t.Fatalf("browser snapshot: %+v", presentation)
 			}
 			h.FlushEvents()
-			u.handlePendingAgentClosures()
-			if u.activeAgent != "main" || len(u.views) != 1 || u.views[id] != nil || u.drafts[id] != "" || u.drafts["main"] != "keep main draft" {
-				t.Fatalf("tab cleanup: active=%s views=%v drafts=%v", u.activeAgent, u.views, u.drafts)
+			u.inputCtrl().HandlePendingAgentClosures()
+			if u.activeAgent != "main" || len(u.views) != 1 || u.views[id] != nil || u.inputController.drafts[id] != "" || u.inputController.drafts["main"] != "keep main draft" {
+				t.Fatalf("tab cleanup: active=%s views=%v drafts=%v", u.activeAgent, u.views, u.inputController.drafts)
 			}
-			if len(u.questions) != 0 || len(u.approvals[id]) != 0 || len(u.modeDecisions) != 0 {
+			if len(u.inputController.questions) != 0 || len(u.inputController.approvals[id]) != 0 || len(u.inputController.modeDecisions) != 0 {
 				t.Fatal("closed tab retained dialogs")
 			}
 			main, _ := h.Runner("main")
@@ -159,9 +159,9 @@ func TestSavePendingClosureNormalizesViewsDraftsAndActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.FlushEvents()
-	u.screenMu.Lock()
-	u.drafts[id], u.drafts["main"] = "worker draft", "main draft"
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	u.inputController.drafts[id], u.inputController.drafts["main"] = "worker draft", "main draft"
+	u.view.mu.Unlock()
 	if got := u.RemotePresentation(); len(got.Views) != 2 {
 		t.Fatal("closing tab removed before exit")
 	} else {
@@ -196,16 +196,16 @@ func TestCloseWithdrawsApprovalWaitingQuestionAndDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-p.started
-	u.screenMu.Lock()
-	u.drafts[id] = "question draft"
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	u.inputController.drafts[id] = "question draft"
+	u.view.mu.Unlock()
 	answered := make(chan error, 1)
 	go func() {
 		_, err := u.AgentQuestioner(id)(context.Background(), []question.Question{{Text: "Which database?"}})
 		answered <- err
 	}()
 	deadline := time.Now().Add(time.Second)
-	for len(h.PendingInteractions()) == 0 || !u.hasPendingQuestion(id) {
+	for len(h.PendingInteractions()) == 0 || !u.inputController.HasPendingQuestion(id) {
 		if time.Now().After(deadline) {
 			t.Fatal("question did not open")
 		}
@@ -222,7 +222,7 @@ func TestCloseWithdrawsApprovalWaitingQuestionAndDraft(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("question remained blocked after close")
 	}
-	if len(h.PendingInteractions()) != 0 || u.hasPendingQuestion(id) {
+	if len(h.PendingInteractions()) != 0 || u.inputController.HasPendingQuestion(id) {
 		t.Fatal("closed agent retained human interaction")
 	}
 	close(p.release)
@@ -234,11 +234,11 @@ func TestCloseWithdrawsApprovalWaitingQuestionAndDraft(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	h.FlushEvents()
-	u.handlePendingAgentClosures()
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.activeAgent != "main" || u.drafts[id] != "" {
-		t.Fatalf("withdrawn question retained tab or draft: %s %v", u.activeAgent, u.drafts)
+	u.inputCtrl().HandlePendingAgentClosures()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.activeAgent != "main" || u.inputController.drafts[id] != "" {
+		t.Fatalf("withdrawn question retained tab or draft: %s %v", u.activeAgent, u.inputController.drafts)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestClosedTabsReconcileAtBarrierWithoutCloseNotification(t *testing.T) {
 	barrier = make(chan struct{})
 	m.events <- session.Event{Barrier: barrier}
 	<-barrier
-	u.handlePendingAgentClosures()
+	u.inputCtrl().HandlePendingAgentClosures()
 	if u.activeAgent != "main" || u.views["agent-1"] != nil {
 		t.Fatalf("lost close retained stale tab: %s %v", u.activeAgent, u.views)
 	}

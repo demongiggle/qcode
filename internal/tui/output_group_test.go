@@ -22,11 +22,11 @@ import (
 
 func groupedTestUI() (*UI, *agentDisplay, *bytes.Buffer) {
 	var output bytes.Buffer
-	u := &UI{width: 80, unicode: true, activeAgent: "main", views: map[string]*agentView{}}
+	u := &UI{activeAgent: "main", views: map[string]*agentView{}, view: TerminalView{width: 80, unicode: true}}
 	d := &agentDisplay{ui: u, id: "main", history: newHistoryWriter(&output)}
-	u.display = d
-	u.responseWriter = NewMarkdownWriter(d, true, u.width)
-	u.views["main"] = &agentView{id: "main", display: d, response: u.responseWriter}
+	u.view.display = d
+	u.view.responseWriter = NewMarkdownWriter(d, true, u.view.width)
+	u.views["main"] = &agentView{id: "main", display: d, response: u.view.responseWriter}
 	return u, d, &output
 }
 
@@ -41,7 +41,7 @@ func plainGroupLines(d *agentDisplay) []string {
 func TestRuntimeNoticesBesideAssistantText(t *testing.T) {
 	u, d, _ := groupedTestUI()
 	const message = "Conversation compacted."
-	w := u.responseWriter
+	w := u.view.responseWriter
 	w.BeginResponse()
 	fmt.Fprintln(w, message)
 	w.EndResponse()
@@ -79,7 +79,7 @@ func TestOutputGroupTransitions(t *testing.T) {
 			t.Run(first+"/"+second, func(t *testing.T) {
 				u, d, _ := groupedTestUI()
 				emit := func(kind, text string) {
-					w := u.responseWriter
+					w := u.view.responseWriter
 					switch kind {
 					case "thinking", "answer":
 						w.BeginResponse()
@@ -96,7 +96,7 @@ func TestOutputGroupTransitions(t *testing.T) {
 						logger.SetVerbose(false)
 						logger.StartActivity(trace.Activity{Action: "read", Completed: text}).End(nil)
 					case "notice":
-						u.printSystemMessage(text)
+						u.view.PrintSystemMessage(text)
 					}
 				}
 				emit(first, "first")
@@ -125,13 +125,13 @@ func TestToolGroupKeepsTracePreviewAndDiffAdjacent(t *testing.T) {
 				u, d, _ := groupedTestUI()
 				logger := trace.NewAnimated(d, false)
 				logger.SetVerbose(verbose)
-				u.responseWriter.EnableDiffs()
-				u.printSystemMessage("before")
+				u.view.responseWriter.EnableDiffs()
+				u.view.PrintSystemMessage("before")
 				activity := logger.StartActivity(trace.Activity{Action: "edit", Start: "Editing x", Completed: "Edited x"})
 				span := logger.Start("tool", "edit", nil)
 				span.End(result.err)
 				activity.EndWithOutput(result.err, result.output)
-				u.responseWriter.WriteDiff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new")
+				u.view.responseWriter.WriteDiff("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new")
 				lines := plainGroupLines(d)
 				if lines[0] != "before" || lines[1] != "" {
 					t.Fatalf("missing tool boundary: %#v", lines)
@@ -149,7 +149,7 @@ func TestToolGroupKeepsTracePreviewAndDiffAdjacent(t *testing.T) {
 					t.Fatal("missing output preview")
 				}
 				before := len(lines)
-				if _, _, ok := u.responseWriter.WriteStoredDiff(0); !ok {
+				if _, _, ok := u.view.responseWriter.WriteStoredDiff(0); !ok {
 					t.Fatal("stored diff unavailable")
 				}
 				lines = plainGroupLines(d)
@@ -183,10 +183,10 @@ func TestEmptyStreamsAndSpinnerRedrawsDoNotAddSeparators(t *testing.T) {
 	}{{true, 80}, {false, 80}, {false, 0}} {
 		t.Run(fmt.Sprintf("%v/%d", mode.styled, mode.width), func(t *testing.T) {
 			u, d, output := groupedTestUI()
-			u.responseWriter = NewMarkdownWriter(d, mode.styled, mode.width)
-			u.printSystemMessage("before")
+			u.view.responseWriter = NewMarkdownWriter(d, mode.styled, mode.width)
+			u.view.PrintSystemMessage("before")
 			original := output.String()
-			w := u.responseWriter
+			w := u.view.responseWriter
 			w.BeginResponse()
 			w.BeginThinking()
 			fmt.Fprint(w, "\n \t\n")
@@ -202,7 +202,7 @@ func TestEmptyStreamsAndSpinnerRedrawsDoNotAddSeparators(t *testing.T) {
 			if got := plainGroupLines(d); !reflect.DeepEqual(got, []string{"before"}) {
 				t.Fatalf("spinner committed lines: %#v", got)
 			}
-			u.printSystemMessage("during spinner")
+			u.view.PrintSystemMessage("during spinner")
 			task.End()
 			if got := plainGroupLines(d); !reflect.DeepEqual(got, []string{"before", "", "during spinner"}) {
 				t.Fatalf("notice archived the spinner: %#v", got)
@@ -215,21 +215,21 @@ func TestFullWidthProgressRedrawDoesNotShiftTranscript(t *testing.T) {
 	for _, width := range []int{20, 80} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			u, _ := layoutFixture(t)
-			u.width = width
-			d := u.display.(*agentDisplay)
+			u.view.width = width
+			d := u.view.display.(*agentDisplay)
 			for i := 0; i < 30; i++ {
 				fmt.Fprintf(d, "transcript %d\n", i)
 			}
 			group := d.NewOutputGroup()
 			prefix := strings.Repeat("x", width-1)
 			fmt.Fprintf(group, "\r%s|", prefix)
-			previous := append([]string(nil), u.inputScreenRows...)
-			before, err := u.out.Stat()
+			previous := append([]string(nil), u.view.inputScreenRows...)
+			before, err := u.view.out.Stat()
 			if err != nil {
 				t.Fatal(err)
 			}
 			fmt.Fprintf(group, "\r%s/", prefix)
-			data, err := os.ReadFile(u.out.Name())
+			data, err := os.ReadFile(u.view.out.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -239,7 +239,7 @@ func TestFullWidthProgressRedrawDoesNotShiftTranscript(t *testing.T) {
 			}
 			changed := 0
 			for row := range previous {
-				if previous[row] != u.inputScreenRows[row] {
+				if previous[row] != u.view.inputScreenRows[row] {
 					changed++
 				}
 			}
@@ -254,13 +254,13 @@ func TestActivitySpinnerSharesTheCompletedGroupBoundary(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
 		t.Run(fmt.Sprint(verbose), func(t *testing.T) {
 			u, d, _ := groupedTestUI()
-			u.printSystemMessage("before")
+			u.view.PrintSystemMessage("before")
 			logger := trace.NewAnimated(d, false)
 			logger.SetVerbose(verbose)
 			activity := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading x", Completed: "Read x"})
 			span := logger.Start("tool", "read", map[string]any{"arguments": `{"path":"x"}`})
-			u.fixedInput = true
-			snapshot := u.displaySnapshotLocked(false)
+			u.view.fixedInput = true
+			snapshot := u.termView().DisplaySnapshotLocked(false)
 			if !snapshot.live || snapshot.lines[len(snapshot.lines)-1].text != "  ▸ Reading x" {
 				t.Fatalf("missing live action: %#v", snapshot)
 			}
@@ -318,7 +318,7 @@ func TestGroupedMarkdownPreservesFormattingAcrossChunks(t *testing.T) {
 		if output.String() != baseline.String() {
 			t.Fatalf("grouping changed formatting, styled=%v:\n%q\nwant %q", styled, output.String(), baseline.String())
 		}
-		u.printSystemMessage("after")
+		u.view.PrintSystemMessage("after")
 		lines := plainGroupLines(d)
 		if lines[len(lines)-2] != "" || lines[len(lines)-1] != "after" {
 			t.Fatalf("missing boundary after Markdown table: %#v", lines)
@@ -351,9 +351,9 @@ func TestBashOutputIsOneGroup(t *testing.T) {
 		t.Run(result.name, func(t *testing.T) {
 			u, d, _ := groupedTestUI()
 			u.runner = groupedShellRunner{output: result.output, err: result.err}
-			u.printSystemMessage("before")
+			u.view.PrintSystemMessage("before")
 			u.runBashCommand(context.Background(), "echo example")
-			u.printSystemMessage("after")
+			u.view.PrintSystemMessage("after")
 			want := []string{"before", "", "Running shell command (Ctrl+C to cancel): echo example"}
 			if result.output != "" {
 				want = append(want, "Shell output:")
@@ -372,10 +372,10 @@ func TestBashOutputIsOneGroup(t *testing.T) {
 
 func TestCommandHelpAndPromptsUseSeparateGroups(t *testing.T) {
 	u, d, _ := groupedTestUI()
-	u.printSystemMessage("before")
+	u.view.PrintSystemMessage("before")
 	d.AddLine(reset + "> /help")
 	u.printCommandHelp(nil)
-	u.printSystemMessage("after")
+	u.view.PrintSystemMessage("after")
 	lines := plainGroupLines(d)
 	if !reflect.DeepEqual(lines[:4], []string{"before", "", "> /help", ""}) {
 		t.Fatalf("prompt boundaries = %#v", lines[:4])
@@ -520,7 +520,7 @@ func TestAgentStreamingKeepsSingleGroupBoundaries(t *testing.T) {
 				if err := runner.Run(context.Background(), "request"); err != nil {
 					t.Fatal(err)
 				}
-				u.printSystemMessage("Completed")
+				u.view.PrintSystemMessage("Completed")
 				lines := plainGroupLines(d)
 				joined := strings.Join(lines, "\n")
 				if lines[0] == "" || lines[len(lines)-1] != "Completed" || strings.Contains(joined, "\n\n\n") || strings.Contains(joined, "Waiting") {

@@ -64,10 +64,10 @@ func freshPersistenceManager(views AgentViewTarget) *persistenceManager {
 func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *testing.T) {
 	u, old := persistenceUI(t)
 	u.activeAgent, u.verbose = "agent-1", true
-	u.drafts["main"], u.drafts["agent-1"] = "main draft", "tab draft"
+	u.inputController.drafts["main"], u.inputController.drafts["agent-1"] = "main draft", "tab draft"
 	u.views["main"].display.AddLine("old transcript")
-	u.consultationCursor, u.delegationCursor, u.steeringCursor = 7, 8, 9
-	u.queue.expanded, u.pendingTab = true, 1
+	u.cursors.consultation, u.cursors.delegation, u.cursors.steering = 7, 8, 9
+	u.view.queue.expanded, u.inputController.pendingTab = true, 1
 	store, err := session.Open(t.TempDir(), u.root)
 	if err != nil {
 		t.Fatal(err)
@@ -94,12 +94,12 @@ func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *test
 		t.Fatal(err)
 	}
 	for _, key := range []byte("\t" + arrowUpSequence + "\r" + arrowDownSequence + "\r") {
-		u.input.data <- key
+		u.inputController.input.data <- key
 	}
 	u.resumeSession()
 	defer u.shutdownAgentManager()
 	newID := u.persistence.Current().ID
-	if newID == oldID || u.activeAgent != "main" || len(u.views) != 1 || len(u.drafts) != 0 || u.consultationCursor != 0 || u.delegationCursor != 0 || u.steeringCursor != 0 || u.pendingTab != 0 || u.queue.expanded || !u.verbose || u.inputLabel != inputPrompt || u.model != "fresh-model" {
+	if newID == oldID || u.activeAgent != "main" || len(u.views) != 1 || len(u.inputController.drafts) != 0 || u.cursors.consultation != 0 || u.cursors.delegation != 0 || u.cursors.steering != 0 || u.inputController.pendingTab != 0 || u.view.queue.expanded || !u.verbose || u.view.inputLabel != inputPrompt || u.model != "fresh-model" {
 		t.Fatal("fresh composer retained departing state")
 	}
 	select {
@@ -110,7 +110,7 @@ func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *test
 	if failed, departed := u.persistence.SaveStatus(); failed || departed || u.persistence.Current().Preview != "" || !u.persistence.Current().Saved.IsZero() {
 		t.Fatal("autosave bookkeeping not reset", u.persistence.Current())
 	}
-	if lines := strings.Join(u.display.Lines(), "\n"); strings.Contains(lines, "old transcript") {
+	if lines := strings.Join(u.view.display.Lines(), "\n"); strings.Contains(lines, "old transcript") {
 		t.Fatal("old transcript still shown", lines)
 	}
 	if _, err := store.Load(oldID); !errors.Is(err, os.ErrNotExist) {
@@ -147,7 +147,7 @@ func TestDeleteCurrentSessionGuardsAndPreparationFailuresKeepConversation(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			u.drafts["main"] = "keep draft"
+			u.inputController.drafts["main"] = "keep draft"
 			u.views["main"].display.AddLine("keep history")
 			var staged *persistenceManager
 			builds := 0
@@ -196,7 +196,7 @@ func TestDeleteCurrentSessionGuardsAndPreparationFailuresKeepConversation(t *tes
 				}
 			}
 			closed, err := u.deleteSession(id)
-			if err == nil || closed || u.persistence.Current().ID != id || u.manager != old || u.drafts["main"] != "keep draft" || !strings.Contains(strings.Join(u.views["main"].display.Lines(), "\n"), "keep history") {
+			if err == nil || closed || u.persistence.Current().ID != id || u.manager != old || u.inputController.drafts["main"] != "keep draft" || !strings.Contains(strings.Join(u.views["main"].display.Lines(), "\n"), "keep history") {
 				t.Fatal("failure lost conversation", closed, err)
 			}
 			if _, err := store.Load(id); err != nil {

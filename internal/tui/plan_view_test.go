@@ -68,13 +68,9 @@ func TestPlanShowDoesNotAddPlanToHistory(t *testing.T) {
 	display := newHistoryWriter(io.Discard)
 	display.AddLine("existing output")
 	u := &UI{
-		fixedInput: true,
-		input:      input,
-		out:        out,
-		width:      80,
-		height:     12,
-		display:    display,
-		runner:     &planViewTestRunner{plan: "latest plan text"},
+		inputController: InputController{input: input},
+		runner:          &planViewTestRunner{plan: "latest plan text"},
+		view:            TerminalView{fixedInput: true, out: out, width: 80, height: 12, display: display},
 	}
 
 	u.handlePlanCommand(context.Background(), []string{"/plan", "show"})

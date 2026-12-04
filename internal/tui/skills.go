@@ -24,13 +24,13 @@ func (u *UI) chooseSkills() {
 	if !ok {
 		return
 	}
-	u.printSystemMessage(u.skillLocationHint(ColorEnabled(u.out)))
+	u.view.PrintSystemMessage(u.skillLocationHint(ColorEnabled(u.view.out)))
 	if !u.ensureSkillCatalog() {
 		return
 	}
 	runner := u.runner
-	if runner == nil || len(u.skills) == 0 {
-		u.printSystemMessage(dim + "No workspace skills are available." + reset)
+	if runner == nil || len(u.skills.items) == 0 {
+		u.view.PrintSystemMessage(dim + "No workspace skills are available." + reset)
 		return
 	}
 	initial := make(map[int]int)
@@ -43,33 +43,34 @@ func (u *UI) chooseSkills() {
 				modes[skill.Name] = skillLazy
 			}
 		}
-		for i, skill := range u.skills {
+		for i, skill := range u.skills.items {
 			if mode, found := modes[skill.Name]; found {
 				initial[i] = mode
 			}
 		}
 	}
-	u.printSystemMessage(formatSkillSelectionModes("Currently enabled", selectedSkillNames(u.skills, initial), alwaysSkillNames(u.skills, initial), u.width, u.unicode, ColorEnabled(u.out), dim))
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-	visible := min(12, max(3, u.height-6))
-	src := skillContextSourceFromRunner(runner, u.skills)
-	names, alwaysNames, summaries, accepted, err := selectSkills(u.input, u.themedSelectorWriter(), redaction.Copy(u.redaction, redaction.Terminal, u.skills), initial, visible, u.width, ColorEnabled(u.out), u.unicode, src)
+	u.view.PrintSystemMessage(formatSkillSelectionModes("Currently enabled", selectedSkillNames(u.skills.items, initial), alwaysSkillNames(u.skills.items, initial), u.view.width, u.view.unicode, ColorEnabled(u.view.out), dim))
+	var names, alwaysNames []string
+	var summaries []prompt.SkillSummary
+	var accepted bool
+	var err error
+	visible := min(12, max(3, u.view.height-6))
+	src := skillContextSourceFromRunner(runner, u.skills.items)
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		names, alwaysNames, summaries, accepted, err = selectSkills(in, u.termView().ThemedSelectorWriter(), redaction.Copy(u.view.redaction, redaction.Terminal, u.skills.items), initial, visible, u.view.width, ColorEnabled(u.view.out), u.view.unicode, src)
+		return nil
+	})
 	if err != nil {
 		return
 	}
 	if !accepted {
-		u.printSystemMessage(dim + "Skill selection cancelled." + reset)
+		u.view.PrintSystemMessage(dim + "Skill selection cancelled." + reset)
 		return
 	}
 	// Resolve displayed selections against original skill metadata,
 	// preserving size/autoload flags and applying the chosen modes.
-	byName := make(map[string]prompt.SkillSummary, len(u.skills))
-	for _, skill := range u.skills {
+	byName := make(map[string]prompt.SkillSummary, len(u.skills.items))
+	for _, skill := range u.skills.items {
 		byName[skill.Name] = skill
 	}
 	alwaysSet := map[string]bool{}
@@ -87,7 +88,7 @@ func (u *UI) chooseSkills() {
 	}
 	bodies, bodyErr := u.loadAlwaysBodies(alwaysNames)
 	if bodyErr != nil {
-		u.printSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
 		for i := range summaries {
 			summaries[i].AlwaysLoad = false
 		}
@@ -97,7 +98,7 @@ func (u *UI) chooseSkills() {
 	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
 	}
-	u.printSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.width, u.unicode, ColorEnabled(u.out), green))
+	u.view.PrintSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.view.width, u.view.unicode, ColorEnabled(u.view.out), green))
 }
 
 func (u *UI) setSkillCommand(fields []string) {
@@ -110,17 +111,17 @@ func (u *UI) setSkillCommand(fields []string) {
 	}
 	runner := u.runner
 	if runner == nil {
-		u.printSystemMessage(dim + "Skill selection is unavailable." + reset)
+		u.view.PrintSystemMessage(dim + "Skill selection is unavailable." + reset)
 		return
 	}
-	names, alwaysNames, summaries, err := resolveSkillSelection(u.skills, strings.Split(strings.Join(fields[1:], " "), ","))
+	names, alwaysNames, summaries, err := resolveSkillSelection(u.skills.items, strings.Split(strings.Join(fields[1:], " "), ","))
 	if err != nil {
-		u.printSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
 	bodies, bodyErr := u.loadAlwaysBodies(alwaysNames)
 	if bodyErr != nil {
-		u.printSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
 		for i := range summaries {
 			summaries[i].AlwaysLoad = false
 		}
@@ -135,8 +136,8 @@ func (u *UI) setSkillCommand(fields []string) {
 	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
 	}
-	u.drawStatusBar()
-	u.printSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.width, u.unicode, ColorEnabled(u.out), green))
+	u.termView().DrawStatusBar()
+	u.view.PrintSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.view.width, u.view.unicode, ColorEnabled(u.view.out), green))
 }
 
 func resolveSkillSelection(catalog []prompt.SkillSummary, requested []string) (names, alwaysNames []string, summaries []prompt.SkillSummary, err error) {
@@ -196,9 +197,9 @@ func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, error) {
 	if len(alwaysNames) == 0 {
 		return nil, nil
 	}
-	u.screenMu.Lock()
-	loader := u.skillBodyLoader
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	loader := u.skills.bodyLoader
+	u.view.mu.Unlock()
 	if loader == nil {
 		return nil, fmt.Errorf("skill body loader is unavailable")
 	}
@@ -206,9 +207,9 @@ func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, error) {
 }
 
 func (u *UI) applySkillSelection(target settingsTarget, runner Runner, names, always []string, summaries []prompt.SkillSummary, bodies map[string]string) bool {
-	u.screenMu.Lock()
-	onSkills := u.onSkills
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	onSkills := u.skills.onSkills
+	u.view.mu.Unlock()
 	return u.applyActiveSettings(target, func(editor session.AgentSettings) error {
 		standalone, ok := runner.(interface{ SetSkills([]prompt.SkillSummary) })
 		if editor == nil && !ok {
@@ -232,12 +233,12 @@ func (u *UI) persistSkillsPreference(selected, always []string) {
 		return
 	}
 	if err := writer.PersistSelectedSkills(selected, always); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist skill selection: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist skill selection: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
 func (u *UI) skillLocationHint(color bool) string {
-	locations := u.skillLocations
+	locations := u.skills.locations
 	if len(locations) == 0 {
 		return skillLocationHint(u.root, color)
 	}
@@ -581,22 +582,21 @@ func skillLazyTokens(skill prompt.SkillSummary) int {
 // other.
 func skillContextSourceFromRunner(runner any, skills []prompt.SkillSummary) skillContextSource {
 	sys := skillSysTokens()
-	type capacityProvider interface{ ContextCapacity() (int, bool) }
-	type remainingProvider interface{ ContextRemaining() (int, bool, bool) }
-	type selectedProvider interface{ SelectedSkills() []prompt.SkillSummary }
-	capRunner, hasCap := runner.(capacityProvider)
-	remRunner, hasRem := runner.(remainingProvider)
-	if !hasCap || !hasRem {
+	ctxRunner, ok := runner.(interface {
+		ContextCapacity() (int, bool)
+		ContextRemaining() (int, bool, bool)
+	})
+	if !ok {
 		return skillContextSource{sys: sys}
 	}
-	total, known := capRunner.ContextCapacity()
-	remaining, knownRem, _ := remRunner.ContextRemaining()
+	total, known := ctxRunner.ContextCapacity()
+	remaining, knownRem, _ := ctxRunner.ContextRemaining()
 	if !known || !knownRem || total <= 0 {
 		return skillContextSource{sys: sys}
 	}
 	usedCurrent := total * (100 - remaining) / 100
 	var mustCurrent, lazyCurrent int
-	if selRunner, ok := runner.(selectedProvider); ok {
+	if selRunner, ok := runner.(selectedSkillsRunner); ok {
 		for _, skill := range selRunner.SelectedSkills() {
 			if skill.AlwaysLoad {
 				mustCurrent += skillMustTokens(skill)

@@ -39,32 +39,35 @@ func (u *UI) selectRemoteMode(current RemoteMode) (RemoteMode, bool, error) {
 			break
 		}
 	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() { u.input.setRaw(false); u.endRawSelector() }()
-	for {
-		rows := renderRemoteModeMenu(u.themedSelectorWriter(), modes, selected, u.width, ColorEnabled(u.out))
-		key, err := readSelectorKey(u.input)
-		if err != nil {
-			clearSelector(u.themedSelectorWriter(), rows)
-			return "", false, err
-		}
-		switch key {
-		case "\r", "\n":
-			clearSelector(u.themedSelectorWriter(), rows)
-			return modes[selected], true, nil
-		case string([]byte{ctrlC}), "\x1b":
-			clearSelector(u.themedSelectorWriter(), rows)
-			return "", false, nil
-		case arrowUpSequence, arrowDownSequence:
-			if key == arrowUpSequence {
-				selected = (selected - 1 + len(modes)) % len(modes)
-			} else {
-				selected = (selected + 1) % len(modes)
+	var mode RemoteMode
+	var accepted bool
+	err := u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		for {
+			rows := renderRemoteModeMenu(u.termView().ThemedSelectorWriter(), modes, selected, u.view.width, ColorEnabled(u.view.out))
+			key, err := readSelectorKey(in)
+			if err != nil {
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				return err
 			}
-			clearSelector(u.themedSelectorWriter(), rows)
+			switch key {
+			case "\r", "\n":
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				mode, accepted = modes[selected], true
+				return nil
+			case string([]byte{ctrlC}), "\x1b":
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				return nil
+			case arrowUpSequence, arrowDownSequence:
+				if key == arrowUpSequence {
+					selected = (selected - 1 + len(modes)) % len(modes)
+				} else {
+					selected = (selected + 1) % len(modes)
+				}
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+			}
 		}
-	}
+	})
+	return mode, accepted, err
 }
 
 func renderRemoteModeMenu(out interface{ Write([]byte) (int, error) }, modes []RemoteMode, selected, width int, color bool) int {
@@ -94,35 +97,39 @@ func renderRemoteModeMenu(out interface{ Write([]byte) (int, error) }, modes []R
 
 func (u *UI) selectRemoteNetwork(networks []RemoteNetwork) (bool, RemoteNetwork, bool, error) {
 	selected := 0
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() { u.input.setRaw(false); u.endRawSelector() }()
-	for {
-		rows := renderRemoteNetworkMenu(u.themedSelectorWriter(), networks, selected, u.width, ColorEnabled(u.out))
-		key, err := readSelectorKey(u.input)
-		if err != nil {
-			clearSelector(u.themedSelectorWriter(), rows)
-			return false, RemoteNetwork{}, false, err
-		}
-		switch key {
-		case "\r", "\n":
-			clearSelector(u.themedSelectorWriter(), rows)
-			return true, networks[selected], false, nil
-		case string([]byte{ctrlC}):
-			clearSelector(u.themedSelectorWriter(), rows)
-			return false, RemoteNetwork{}, false, nil
-		case "\x1b":
-			clearSelector(u.themedSelectorWriter(), rows)
-			return false, RemoteNetwork{}, true, nil
-		case arrowUpSequence, arrowDownSequence:
-			if key == arrowUpSequence {
-				selected = (selected - 1 + len(networks)) % len(networks)
-			} else {
-				selected = (selected + 1) % len(networks)
+	var accepted, back bool
+	var chosen RemoteNetwork
+	err := u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		for {
+			rows := renderRemoteNetworkMenu(u.termView().ThemedSelectorWriter(), networks, selected, u.view.width, ColorEnabled(u.view.out))
+			key, err := readSelectorKey(in)
+			if err != nil {
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				return err
 			}
-			clearSelector(u.themedSelectorWriter(), rows)
+			switch key {
+			case "\r", "\n":
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				accepted, chosen = true, networks[selected]
+				return nil
+			case string([]byte{ctrlC}):
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				return nil
+			case "\x1b":
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+				back = true
+				return nil
+			case arrowUpSequence, arrowDownSequence:
+				if key == arrowUpSequence {
+					selected = (selected - 1 + len(networks)) % len(networks)
+				} else {
+					selected = (selected + 1) % len(networks)
+				}
+				clearSelector(u.termView().ThemedSelectorWriter(), rows)
+			}
 		}
-	}
+	})
+	return accepted, chosen, back, err
 }
 
 func renderRemoteNetworkMenu(out interface{ Write([]byte) (int, error) }, networks []RemoteNetwork, selected, width int, color bool) int {
@@ -154,38 +161,40 @@ func (u *UI) showRemoteActive(status RemoteStatus) error {
 	// Keep this page modal while agent output streams in the background. The
 	// raw selector prevents fixed-layout redraws from replacing the QR page.
 	u.armRemoteMenu()
-	u.beginRawSelector()
+	u.termView().BeginRawSelector()
 	defer func() {
 		u.setRemoteMenuActive(false)
-		u.input.setRaw(false)
-		u.endRawSelector()
+		if in := u.inputController.Reader(); in != nil {
+			in.setRaw(false)
+		}
+		u.termView().EndRawSelector()
 	}()
 	for {
-		u.screenMu.Lock()
-		loginHeight := max(1, u.commandViewHeightLocked()-staticRows-1)
-		u.screenMu.Unlock()
+		u.view.mu.Lock()
+		loginHeight := max(1, u.termView().CommandViewHeightLocked()-staticRows-1)
+		u.view.mu.Unlock()
 		if notice != "" {
-			loginHeight = max(1, loginHeight-len(strings.Split(wrapANSI(notice, u.width, ""), "\n")))
+			loginHeight = max(1, loginHeight-len(strings.Split(wrapANSI(notice, u.view.width, ""), "\n")))
 		}
-		u.screenMu.Lock()
-		loginRows := u.remoteLoginRows(u.width, loginHeight)
+		u.view.mu.Lock()
+		loginRows := u.remoteLoginRows(u.view.width, loginHeight)
 		loginURL := ""
-		if u.remoteLogin != nil {
-			loginURL = u.remoteLogin.URL
+		if u.remote.login != nil {
+			loginURL = u.remote.login.URL
 		}
-		u.screenMu.Unlock()
-		rows := renderRemoteActiveMenu(u.themedSelectorWriter(), status, selected, loginRows, loginURL, notice, u.width, ColorEnabled(u.out))
-		key, err := readSelectorKey(u.input)
+		u.view.mu.Unlock()
+		rows := renderRemoteActiveMenu(u.termView().ThemedSelectorWriter(), status, selected, loginRows, loginURL, notice, u.view.width, ColorEnabled(u.view.out))
+		key, err := readSelectorKey(u.inputController.Reader())
 		if err != nil {
-			clearSelector(u.themedSelectorWriter(), rows)
+			clearSelector(u.termView().ThemedSelectorWriter(), rows)
 			return err
 		}
 		switch key {
 		case remoteMenuWake:
-			clearSelector(u.themedSelectorWriter(), rows)
+			clearSelector(u.termView().ThemedSelectorWriter(), rows)
 			return nil
 		case string([]byte{ctrlC}), "\x1b":
-			clearSelector(u.themedSelectorWriter(), rows)
+			clearSelector(u.termView().ThemedSelectorWriter(), rows)
 			return nil
 		case arrowUpSequence, arrowDownSequence:
 			if key == arrowUpSequence {
@@ -193,9 +202,9 @@ func (u *UI) showRemoteActive(status RemoteStatus) error {
 			} else {
 				selected = (selected + 1) % 3
 			}
-			clearSelector(u.themedSelectorWriter(), rows)
+			clearSelector(u.termView().ThemedSelectorWriter(), rows)
 		case "\r", "\n":
-			clearSelector(u.themedSelectorWriter(), rows)
+			clearSelector(u.termView().ThemedSelectorWriter(), rows)
 			if selected == remoteAccept {
 				u.clearRemoteLogin()
 				return nil
@@ -220,42 +229,47 @@ func (u *UI) showRemoteActive(status RemoteStatus) error {
 				return nil
 			}
 			u.clearRemoteLogin()
-			if err := u.remoteService.Stop(); err != nil {
+			if err := u.remote.service.Stop(); err != nil {
 				return err
 			}
-			u.drawStatusBar()
-			u.printSystemMessage(green + "Remote connection closed." + reset)
+			u.termView().DrawStatusBar()
+			u.view.PrintSystemMessage(green + "Remote connection closed." + reset)
 			return nil
 		}
 	}
 }
 
 func (u *UI) setRemoteMenuActive(active bool) {
-	u.remoteMenuMu.Lock()
-	u.remoteMenuActive, u.remoteMenuWake = active, false
-	u.remoteMenuMu.Unlock()
+	u.remote.menuMu.Lock()
+	u.remote.menuActive, u.remote.menuWake = active, false
+	u.remote.menuMu.Unlock()
 }
 
 func (u *UI) armRemoteMenu() {
 	u.setRemoteMenuActive(true)
-	u.input.setRaw(true)
-	u.remoteMenuMu.Lock()
-	wake := u.remoteMenuActive && u.remoteMenuWake
-	u.remoteMenuMu.Unlock()
-	if wake && u.input != nil {
-		u.input.wakeRaw()
+	in := u.inputController.Reader()
+	if in != nil {
+		in.setRaw(true)
+	}
+	u.remote.menuMu.Lock()
+	wake := u.remote.menuActive && u.remote.menuWake
+	u.remote.menuMu.Unlock()
+	if wake && in != nil {
+		in.wakeRaw()
 	}
 }
 
 func (u *UI) dismissRemoteMenuForInput() {
-	u.remoteMenuMu.Lock()
-	active := u.remoteMenuActive && !u.remoteMenuWake
+	u.remote.menuMu.Lock()
+	active := u.remote.menuActive && !u.remote.menuWake
 	if active {
-		u.remoteMenuWake = true
+		u.remote.menuWake = true
 	}
-	u.remoteMenuMu.Unlock()
-	if active && u.input != nil {
-		u.input.wakeRaw()
+	u.remote.menuMu.Unlock()
+	if active {
+		if in := u.inputController.Reader(); in != nil {
+			in.wakeRaw()
+		}
 	}
 }
 
@@ -317,14 +331,14 @@ func (u *UI) confirmRemoteClose(status RemoteStatus) (remoteCloseResult, error) 
 		for index, row := range rows {
 			if index == 1+int(selected) {
 				row = ">" + row[1:]
-				if ColorEnabled(u.out) {
+				if ColorEnabled(u.view.out) {
 					row = cyan + bold + row + reset
 				}
 			}
-			printSelectorRow(u.themedSelectorWriter(), truncateDiffLine(row, u.width, false))
+			printSelectorRow(u.termView().ThemedSelectorWriter(), truncateDiffLine(row, u.view.width, false))
 		}
-		key, err := readSelectorKey(u.input)
-		clearSelector(u.themedSelectorWriter(), len(rows))
+		key, err := readSelectorKey(u.inputController.Reader())
+		clearSelector(u.termView().ThemedSelectorWriter(), len(rows))
 		if err != nil {
 			return remoteCloseCancelled, err
 		}

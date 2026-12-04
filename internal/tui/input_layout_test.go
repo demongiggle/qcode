@@ -51,20 +51,22 @@ func layoutFixture(t *testing.T) (*UI, func() string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { out.Close() })
-	u := &UI{fixedInput: true, out: out, width: 80, height: 24, inputLabel: inputPrompt,
-		activeAgent: "main", drafts: map[string]string{}, views: map[string]*agentView{},
-		manager: &layoutManager{states: map[string]session.Status{"main": session.StatusRunning, "agent-1": session.StatusIdle}}}
-	u.display = &agentDisplay{ui: u, id: "main", history: newHistoryWriter(io.Discard)}
+	u := &UI{
+		activeAgent: "main", inputController: InputController{drafts: map[string]string{}}, views: map[string]*agentView{},
+		manager: &layoutManager{states: map[string]session.Status{"main": session.StatusRunning, "agent-1": session.StatusIdle}},
+		view:    TerminalView{fixedInput: true, out: out, width: 80, height: 24, inputLabel: inputPrompt},
+	}
+	u.view.display = &agentDisplay{ui: u, id: "main", history: newHistoryWriter(io.Discard)}
 	return u, func() string {
-		return strings.Join(u.inputScreenRows, "\n")
+		return strings.Join(u.view.inputScreenRows, "\n")
 	}
 }
 
 func TestFixedInputSurvivesStreamingAndFiltersCandidates(t *testing.T) {
 	u, frame := layoutFixture(t)
-	u.renderInput(inputPrompt, "/", 1)
+	u.termView().RenderInput(inputPrompt, "/", 1)
 	for i := 0; i < 40; i++ {
-		_, _ = u.display.Write([]byte("streamed output\n"))
+		_, _ = u.view.display.Write([]byte("streamed output\n"))
 	}
 	got := frame()
 	for _, want := range []string{"(Steer)> /", "  /agent", "  /exit", "  /history", "(type to", "streamed output"} {
@@ -72,14 +74,14 @@ func TestFixedInputSurvivesStreamingAndFiltersCandidates(t *testing.T) {
 			t.Fatalf("missing %q in frame %q", want, got)
 		}
 	}
-	if strings.Contains(strings.Join(u.display.Lines(), "\n"), "/agent") {
+	if strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "/agent") {
 		t.Fatal("suggestions leaked into history")
 	}
-	u.renderInput(inputPrompt, "/h", 2)
+	u.termView().RenderInput(inputPrompt, "/h", 2)
 	if !strings.Contains(frame(), "  /help") || strings.Contains(frame(), "  /agent") {
 		t.Fatal("filter did not replace panel")
 	}
-	u.renderInput(inputPrompt, "", 0)
+	u.termView().RenderInput(inputPrompt, "", 0)
 	if strings.Contains(frame(), "  /help") {
 		t.Fatal("clearing draft left suggestions")
 	}
@@ -87,18 +89,18 @@ func TestFixedInputSurvivesStreamingAndFiltersCandidates(t *testing.T) {
 
 func TestFixedPromptUsesActiveAgentState(t *testing.T) {
 	u, frame := layoutFixture(t)
-	u.renderInput(inputPrompt, "draft", 3)
+	u.termView().RenderInput(inputPrompt, "draft", 3)
 	if !strings.Contains(frame(), "(Steer)> draft") {
 		t.Fatal("running prompt missing")
 	}
 	u.activeAgent = "agent-1"
-	u.renderInput(inputPrompt, "other draft", 2)
+	u.termView().RenderInput(inputPrompt, "other draft", 2)
 	if strings.Contains(frame(), "(Steer)>") || !strings.Contains(frame(), "> other draft") {
 		t.Fatal("idle tab inherited queue state")
 	}
 	u.activeAgent = "main"
 	u.manager.(*layoutManager).states["main"] = session.StatusCompleted
-	u.renderInput(inputPrompt, "draft", 3)
+	u.termView().RenderInput(inputPrompt, "draft", 3)
 	if strings.Contains(frame(), "(Steer)>") {
 		t.Fatal("completed task retained queue prompt")
 	}
@@ -276,19 +278,19 @@ func TestFixedScreenPreventsRightMarginWrap(t *testing.T) {
 	for _, immediate := range []bool{false, true} {
 		for _, physicalWidth := range []int{12, 11} {
 			u, _ := layoutFixture(t)
-			u.width, u.height = 12, 4
-			u.writeFixedScreenLocked([]string{"", "Tabs        ", strings.Repeat("界", 6), ">           ", "Status      "}, 3, 3)
-			data, err := os.ReadFile(u.out.Name())
+			u.view.width, u.view.height = 12, 4
+			u.termView().WriteFixedScreenLocked([]string{"", "Tabs        ", strings.Repeat("界", 6), ">           ", "Status      "}, 3, 3)
+			data, err := os.ReadFile(u.view.out.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			scrolls, wrap, x, y := marginScreen(string(data), physicalWidth, u.height, immediate)
+			scrolls, wrap, x, y := marginScreen(string(data), physicalWidth, u.view.height, immediate)
 			if scrolls != 0 || !wrap || x != 2 || y != 2 {
 				t.Errorf("width=%d immediate=%v: scrolls=%d wrap=%v cursor=%d,%d", physicalWidth, immediate, scrolls, wrap, x, y)
 			}
 			legacy := strings.NewReplacer("\x1b[?7l", "", "\x1b[?7h", "").Replace(string(data))
-			legacyScrolls, _, _, _ := marginScreen(legacy, physicalWidth, u.height, immediate)
-			if (immediate || physicalWidth < u.width) && legacyScrolls == 0 {
+			legacyScrolls, _, _, _ := marginScreen(legacy, physicalWidth, u.view.height, immediate)
+			if (immediate || physicalWidth < u.view.width) && legacyScrolls == 0 {
 				t.Fatal("terminal model did not reproduce unguarded row painting scrolling the screen")
 			}
 		}
@@ -355,13 +357,13 @@ func marginScreen(text string, width, height int, immediate bool) (scrolls int, 
 func TestFixedLayoutSmallAndWrappedDraft(t *testing.T) {
 	u, _ := layoutFixture(t)
 	for _, height := range []int{1, 2, 3, 4, 8, 24} {
-		u.height, u.width = height, 12
-		u.renderInput(inputPrompt, strings.Repeat("x", 120), 120)
-		if u.inputCursorRow < 1 || u.inputCursorColumn < 1 {
+		u.view.height, u.view.width = height, 12
+		u.termView().RenderInput(inputPrompt, strings.Repeat("x", 120), 120)
+		if u.view.inputCursorRow < 1 || u.view.inputCursorColumn < 1 {
 			t.Fatal("cursor not restored")
 		}
-		if len(u.inputScreenRows) != height+1 {
-			t.Fatalf("screen rows = %d, want %d", len(u.inputScreenRows), height+1)
+		if len(u.view.inputScreenRows) != height+1 {
+			t.Fatalf("screen rows = %d, want %d", len(u.view.inputScreenRows), height+1)
 		}
 	}
 }
@@ -369,14 +371,14 @@ func TestFixedLayoutSmallAndWrappedDraft(t *testing.T) {
 func TestFixedHistoryStaysPausedWhileInputChanges(t *testing.T) {
 	u, frame := layoutFixture(t)
 	for i := 0; i < 60; i++ {
-		u.display.AddLine("history row")
+		u.view.display.AddLine("history row")
 	}
-	u.renderInput(inputPrompt, "/", 1)
-	u.paintFixedLocked(1)
-	anchor := u.activeViewportLocked().anchor
-	_, _ = u.display.Write([]byte("new streamed content\n"))
-	u.renderInput(inputPrompt, "/h", 2)
-	if !u.activeViewportLocked().browsing || u.activeViewportLocked().anchor != anchor {
+	u.termView().RenderInput(inputPrompt, "/", 1)
+	u.termView().PaintFixedLocked(1)
+	anchor := u.termView().ActiveViewportLocked().anchor
+	_, _ = u.view.display.Write([]byte("new streamed content\n"))
+	u.termView().RenderInput(inputPrompt, "/h", 2)
+	if !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != anchor {
 		t.Fatal("stream or suggestions moved the reading position")
 	}
 	if !strings.Contains(frame(), "(Steer)> /h") {
@@ -387,19 +389,19 @@ func TestFixedHistoryStaysPausedWhileInputChanges(t *testing.T) {
 func TestFixedInputUpdatesOnlyChangedRows(t *testing.T) {
 	u, _ := layoutFixture(t)
 	u.manager.(*layoutManager).states["main"] = session.StatusIdle
-	u.renderInput(inputPrompt, "a", 1)
-	if err := u.out.Sync(); err != nil {
+	u.termView().RenderInput(inputPrompt, "a", 1)
+	if err := u.view.out.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	before, err := u.out.Stat()
+	before, err := u.view.out.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.renderInput(inputPrompt, "ab", 2)
-	if err := u.out.Sync(); err != nil {
+	u.termView().RenderInput(inputPrompt, "ab", 2)
+	if err := u.view.out.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.ReadFile(u.out.Name())
+	after, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,43 +425,43 @@ func TestQueuedPanelStaysVisibleAndPagesIndependently(t *testing.T) {
 		{RequestID: "request-3", Prompt: "second queued prompt\nwith another line"},
 		{RequestID: "request-4", Prompt: "third queued prompt " + strings.Repeat("long ", 20)},
 	}}
-	u.width, u.height = 32, 17
-	u.renderInput(inputPrompt, "draft", 5)
+	u.view.width, u.view.height = 32, 17
+	u.termView().RenderInput(inputPrompt, "draft", 5)
 	if got := frame(); !strings.Contains(got, "Queued | Alt+Q expand") || !strings.Contains(got, "1. first queued") || !strings.Contains(got, "2. second queued") || !strings.Contains(got, "(Steer)> draft") {
 		t.Fatalf("reserved queue area = %q", got)
 	}
 	for i := 0; i < 30; i++ {
-		u.display.AddLine("streamed output")
+		u.view.display.AddLine("streamed output")
 	}
 	if !strings.Contains(frame(), "Queued | Alt+Q expand") || !strings.Contains(frame(), "1. first queued") {
 		t.Fatal("streamed output displaced queue panel")
 	}
-	u.showPage(1)
-	historyAnchor := u.activeViewportLocked().anchor
-	u.toggleQueuePanel()
+	u.termView().ShowPage(1)
+	historyAnchor := u.termView().ActiveViewportLocked().anchor
+	u.termView().ToggleQueuePanel()
 	if got := frame(); !strings.Contains(got, "Alt+Q close") || !strings.Contains(got, "1. first queued") {
 		t.Fatalf("expanded panel = %q", got)
 	}
-	u.showPage(-1)
-	if !u.activeQueueLocked().expanded || u.activeQueueLocked().anchorID == "request-2" || !u.activeViewportLocked().browsing || u.activeViewportLocked().anchor != historyAnchor {
-		t.Fatalf("queue paging changed history: queue=%+v history=%+v", u.activeQueueLocked(), u.activeViewportLocked())
+	u.termView().ShowPage(-1)
+	if !u.termView().ActiveQueueLocked().expanded || u.termView().ActiveQueueLocked().anchorID == "request-2" || !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != historyAnchor {
+		t.Fatalf("queue paging changed history: queue=%+v history=%+v", u.termView().ActiveQueueLocked(), u.termView().ActiveViewportLocked())
 	}
-	u.toggleQueuePanel()
+	u.termView().ToggleQueuePanel()
 	if !strings.Contains(frame(), "1. first queued") || !strings.Contains(frame(), "2. second queued") {
 		t.Fatal("folded queue area lost queued message text")
 	}
-	u.showPage(1)
-	if !u.activeViewportLocked().browsing {
+	u.termView().ShowPage(1)
+	if !u.termView().ActiveViewportLocked().browsing {
 		t.Fatal("Page Up did not return to transcript after collapsing queue")
 	}
-	u.width, u.height = 12, 8
-	u.renderInput(inputPrompt, strings.Repeat("x", 200), 200)
+	u.view.width, u.view.height = 12, 8
+	u.termView().RenderInput(inputPrompt, strings.Repeat("x", 200), 200)
 	if !strings.Contains(frame(), "Q Alt+Q") {
 		t.Fatal("tall draft or small width hid the queue shortcut")
 	}
 	manager.queued["main"] = nil
-	u.renderInput(inputPrompt, "draft", 5)
-	if strings.Contains(frame(), "Alt+Q") || u.activeQueueLocked().expanded {
+	u.termView().RenderInput(inputPrompt, "draft", 5)
+	if strings.Contains(frame(), "Alt+Q") || u.termView().ActiveQueueLocked().expanded {
 		t.Fatal("drained queue retained panel state")
 	}
 }
@@ -474,16 +476,16 @@ func TestSmallExpandedPanelsFallbackToHistory(t *testing.T) {
 		{RequestID: "only", Prompt: "queued work"},
 	}}
 	for i := 0; i < 40; i++ {
-		u.display.AddLine("history line")
+		u.view.display.AddLine("history line")
 	}
-	u.renderInput(inputPrompt, "draft", 5)
-	u.toggleQueuePanel()
-	if !u.activeQueueLocked().expanded {
+	u.termView().RenderInput(inputPrompt, "draft", 5)
+	u.termView().ToggleQueuePanel()
+	if !u.termView().ActiveQueueLocked().expanded {
 		t.Fatal("queue did not expand")
 	}
-	u.showPage(1)
-	if !u.activeViewportLocked().browsing {
-		t.Fatalf("small expanded queue blocked history paging: queue=%+v history=%+v", u.activeQueueLocked(), u.activeViewportLocked())
+	u.termView().ShowPage(1)
+	if !u.termView().ActiveViewportLocked().browsing {
+		t.Fatalf("small expanded queue blocked history paging: queue=%+v history=%+v", u.termView().ActiveQueueLocked(), u.termView().ActiveViewportLocked())
 	}
 }
 
@@ -498,17 +500,17 @@ func (smallTodoRunner) LatestTodoText() (string, bool) { return "todo", true }
 func TestSmallExpandedTodoFallbackToHistory(t *testing.T) {
 	u, _ := layoutFixture(t)
 	for i := 0; i < 40; i++ {
-		u.display.AddLine("history line")
+		u.view.display.AddLine("history line")
 	}
 	u.runner = smallTodoRunner{}
-	u.renderInput(inputPrompt, "draft", 5)
-	u.toggleTodoPanel()
-	if !u.activeTodoLocked().expanded {
+	u.termView().RenderInput(inputPrompt, "draft", 5)
+	u.termView().ToggleTodoPanel()
+	if !u.termView().ActiveTodoLocked().expanded {
 		t.Fatal("todo did not expand")
 	}
-	u.showPage(1)
-	if !u.activeViewportLocked().browsing {
-		t.Fatalf("small expanded todo blocked history paging: todo=%+v history=%+v", u.activeTodoLocked(), u.activeViewportLocked())
+	u.termView().ShowPage(1)
+	if !u.termView().ActiveViewportLocked().browsing {
+		t.Fatalf("small expanded todo blocked history paging: todo=%+v history=%+v", u.termView().ActiveTodoLocked(), u.termView().ActiveViewportLocked())
 	}
 }
 
@@ -540,7 +542,7 @@ func TestPendingPanelSeparatesSteeringAndQueuedWork(t *testing.T) {
 	for _, unicodeEnabled := range []bool{true, false} {
 		t.Run(map[bool]string{true: "unicode", false: "ascii"}[unicodeEnabled], func(t *testing.T) {
 			u, frame := layoutFixture(t)
-			u.unicode = unicodeEnabled
+			u.view.unicode = unicodeEnabled
 			manager := &pendingLayoutManager{layoutManager: u.manager.(*layoutManager)}
 			u.manager = manager
 			manager.queued = map[string][]session.QueuedPrompt{"main": {
@@ -548,7 +550,7 @@ func TestPendingPanelSeparatesSteeringAndQueuedWork(t *testing.T) {
 				{RequestID: "first", Intent: session.IntentQueue, Source: "terminal", Actor: "local-tui", Prompt: "after that please commit the code"},
 				{RequestID: "second", Intent: session.IntentQueue, Source: "terminal", Actor: "local-tui", Prompt: "The commit message should be as short as possible"},
 			}}
-			u.renderInput(inputPrompt, "draft 你好", 8)
+			u.termView().RenderInput(inputPrompt, "draft 你好", 8)
 			want := "Steer\n ╰─ adjust the button to be more flexible\n\nQueued | Alt+Q expand\n │  1. after that please commit the code\n ╰─ 2. The commit message should be as short as possible"
 			if !unicodeEnabled {
 				want = strings.ReplaceAll(strings.ReplaceAll(want, "╰─", "+-"), "│", "|")
@@ -556,18 +558,18 @@ func TestPendingPanelSeparatesSteeringAndQueuedWork(t *testing.T) {
 			if got := frame(); !strings.Contains(got, want) || strings.Contains(got, "terminal:") || strings.Contains(got, "(pending)") {
 				t.Fatalf("pending panel does not match requested layout:\n%s", got)
 			}
-			u.toggleQueuePanel()
-			if !u.handlePendingPanelKey(lineedit.KeyDown) || u.activeQueueLocked().selectedID != "first" {
+			u.termView().ToggleQueuePanel()
+			if !u.termView().HandlePendingPanelKey(lineedit.KeyDown) || u.termView().ActiveQueueLocked().selectedID != "first" {
 				t.Fatal("section headings changed item selection")
 			}
 			if !strings.Contains(frame(), ">  "+map[bool]string{true: "│", false: "|"}[unicodeEnabled]+"  1. after that please commit") {
 				t.Fatalf("selected queued prompt is not marked: %s", frame())
 			}
-			u.handlePendingPanelKey(lineedit.KeyDelete)
-			if manager.cancelledID != "first" || len(manager.queued["main"]) != 2 || u.drafts["main"] != "draft 你好" {
+			u.termView().HandlePendingPanelKey(lineedit.KeyDelete)
+			if manager.cancelledID != "first" || len(manager.queued["main"]) != 2 || u.inputController.drafts["main"] != "draft 你好" {
 				t.Fatal("tree panel removal changed selection or composer draft")
 			}
-			u.handlePendingPanelKey(lineedit.KeyEscape)
+			u.termView().HandlePendingPanelKey(lineedit.KeyEscape)
 			if !strings.Contains(frame(), "1. The commit message") || strings.Contains(frame(), "after that please commit") {
 				t.Fatalf("collapsed panel did not refresh after removal: %s", frame())
 			}
@@ -582,24 +584,24 @@ func TestHistoryBoundaryNavigatesTranscriptWithExpandedQueue(t *testing.T) {
 		{RequestID: "second", Prompt: "next prompt"},
 	}}
 	for i := 0; i < 40; i++ {
-		u.display.AddLine("transcript line")
+		u.view.display.AddLine("transcript line")
 	}
-	u.renderInput(inputPrompt, "draft", 3)
-	u.showPage(1)
-	u.toggleQueuePanel()
-	u.showPage(-1)
-	queue := *u.activeQueueLocked()
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	u.termView().ShowPage(1)
+	u.termView().ToggleQueuePanel()
+	u.termView().ShowPage(-1)
+	queue := *u.termView().ActiveQueueLocked()
 	if queue.anchorRow == 0 {
 		t.Fatal("queue fixture did not scroll")
 	}
-	u.showHistoryBoundary(true)
-	oldest := historyRows(u.display.Snapshot(), u.width)[0]
-	if !u.activeViewportLocked().browsing || u.activeViewportLocked().anchor != oldest.position {
-		t.Fatalf("Home did not reach transcript beginning: %+v", u.activeViewportLocked())
+	u.termView().ShowHistoryBoundary(true)
+	oldest := historyRows(u.view.display.Snapshot(), u.view.width)[0]
+	if !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != oldest.position {
+		t.Fatalf("Home did not reach transcript beginning: %+v", u.termView().ActiveViewportLocked())
 	}
-	u.showHistoryBoundary(false)
-	if u.activeViewportLocked().browsing || *u.activeQueueLocked() != queue {
-		t.Fatalf("End changed queue or left history paused: queue=%+v history=%+v", u.activeQueueLocked(), u.activeViewportLocked())
+	u.termView().ShowHistoryBoundary(false)
+	if u.termView().ActiveViewportLocked().browsing || *u.termView().ActiveQueueLocked() != queue {
+		t.Fatalf("End changed queue or left history paused: queue=%+v history=%+v", u.termView().ActiveQueueLocked(), u.termView().ActiveViewportLocked())
 	}
 }
 
@@ -610,22 +612,22 @@ func TestQueuedPanelStateIsPerTabAndEscapesPromptControls(t *testing.T) {
 		"main":    {{RequestID: "request-2", Prompt: "safe\x1b[2J text"}},
 		"agent-1": {{RequestID: "request-3", Prompt: "other tab"}},
 	}
-	u.views["main"] = &agentView{id: "main", display: u.display.(*agentDisplay)}
+	u.views["main"] = &agentView{id: "main", display: u.view.display.(*agentDisplay)}
 	u.views["agent-1"] = &agentView{id: "agent-1", display: &agentDisplay{ui: u, id: "agent-1", history: newHistoryWriter(io.Discard)}}
-	u.renderInput(inputPrompt, "draft", 5)
-	u.toggleQueuePanel()
+	u.termView().RenderInput(inputPrompt, "draft", 5)
+	u.termView().ToggleQueuePanel()
 	if strings.Contains(frame(), "\x1b[2J") || !strings.Contains(frame(), "<ESC>[2J") {
 		t.Fatalf("unsafe prompt text rendered: %q", frame())
 	}
 	u.activeAgent = "agent-1"
-	u.display = u.views["agent-1"].display
-	u.renderInput(inputPrompt, "other", 5)
+	u.view.display = u.views["agent-1"].display
+	u.termView().RenderInput(inputPrompt, "other", 5)
 	if !strings.Contains(frame(), "Alt+Q expand") || strings.Contains(frame(), "Alt+Q close") || !strings.Contains(frame(), "other tab") {
 		t.Fatal("expanded state leaked into other tab")
 	}
 	u.activeAgent = "main"
-	u.display = u.views["main"].display
-	u.renderInput(inputPrompt, "draft", 5)
+	u.view.display = u.views["main"].display
+	u.termView().RenderInput(inputPrompt, "draft", 5)
 	if !strings.Contains(frame(), "Alt+Q close") {
 		t.Fatal("main tab lost expanded state")
 	}

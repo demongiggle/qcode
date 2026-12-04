@@ -241,7 +241,7 @@ func TestThemeRecolorsRetainedHistoryForEveryAgentView(t *testing.T) {
 func TestThemePreferencePersistsFromChildAndReportsErrors(t *testing.T) {
 	var output bytes.Buffer
 	recorder := &runtimePreferenceRecorder{themeErr: os.ErrPermission}
-	u := &UI{display: newHistoryWriter(&output), runtimePreferences: recorder, activeAgent: "agent-2"}
+	u := &UI{runtimePreferences: recorder, activeAgent: "agent-2", view: TerminalView{display: newHistoryWriter(&output)}}
 	if err := u.SetTheme("dracula"); err != nil {
 		t.Fatal(err)
 	}
@@ -249,8 +249,8 @@ func TestThemePreferencePersistsFromChildAndReportsErrors(t *testing.T) {
 	if recorder.themeCalls != 1 || recorder.theme != "dracula" {
 		t.Fatalf("theme persistence = %+v", recorder)
 	}
-	if u.currentTheme().ID != "dracula" {
-		t.Fatalf("active theme reverted after persistence failure: %q", u.currentTheme().ID)
+	if u.view.CurrentTheme().ID != "dracula" {
+		t.Fatalf("active theme reverted after persistence failure: %q", u.view.CurrentTheme().ID)
 	}
 	if !strings.Contains(output.String(), "Warning: unable to persist theme preference") {
 		t.Fatalf("save failure was not reported: %q", output.String())
@@ -263,20 +263,20 @@ func TestThemeOutputStaysColorlessWithoutTTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	u := &UI{out: out, themePalette: qtheme.Default()}
+	u := &UI{view: TerminalView{out: out, themePalette: qtheme.Default()}}
 	if err := u.SetTheme("dracula"); err != nil {
 		t.Fatal(err)
 	}
 	input := cyan + "prompt" + reset
-	if got := u.themeOutput(input); got != input {
+	if got := u.view.ThemeOutput(input); got != input {
 		t.Fatalf("non-TTY output changed: %q", got)
 	}
-	if got := u.outputTheme().ID; got != "default" {
+	if got := u.view.OutputTheme().ID; got != "default" {
 		t.Fatalf("non-TTY history palette = %q, want Auto", got)
 	}
 	history := newHistoryWriter(io.Discard)
 	_, _ = history.Write([]byte(input + "\n"))
-	rows := historyRowsForTheme(history.Snapshot(), 80, u.outputTheme())
+	rows := historyRowsForTheme(history.Snapshot(), 80, u.view.OutputTheme())
 	if len(rows) == 0 || !strings.Contains(rows[0].text, cyan) || strings.Contains(rows[0].text, "38;2") {
 		t.Fatalf("non-TTY history gained theme color: %+v", rows)
 	}

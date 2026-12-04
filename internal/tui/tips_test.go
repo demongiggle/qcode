@@ -73,8 +73,8 @@ func TestFormatTipStaysWithinTwoLinesOnNarrowTerminals(t *testing.T) {
 
 func TestPrintHeaderShowsTipWithoutToolSummary(t *testing.T) {
 	var out bytes.Buffer
-	u := &UI{runner: statusRunner{}, display: newHistoryWriter(&out), width: 80, statusActive: true}
-	u.printHeader()
+	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true}}
+	u.termView().PrintHeader()
 	got := out.String()
 	if strings.Contains(got, "Tools enabled:") || strings.Contains(got, "Tools disabled:") {
 		t.Fatalf("header should omit tools block: %q", got)
@@ -87,8 +87,8 @@ func TestPrintHeaderShowsTipWithoutToolSummary(t *testing.T) {
 
 func TestPrintTipWritesTipLine(t *testing.T) {
 	var out bytes.Buffer
-	u := &UI{runner: statusRunner{}, display: newHistoryWriter(&out), width: 80}
-	u.printTip()
+	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80}}
+	u.termView().PrintTip()
 	got := out.String()
 	if !strings.Contains(got, "Tip: ") {
 		t.Fatalf("printTip output missing tip: %q", got)

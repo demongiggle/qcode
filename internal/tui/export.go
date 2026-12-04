@@ -43,18 +43,18 @@ func (u *UI) GenerateExport(argument string) (ExportDocument, error) {
 		return ExportDocument{}, err
 	}
 	now := time.Now()
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	manager, active, root := u.manager, u.activeAgent, u.root
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	document := ExportDocument{Filename: "qcode-session-" + mode + "-" + now.Format("20060102-150405.000000000") + ".html"}
 	if mode == "raw" {
 		views, rawActive := u.exportViews()
 		for i := range views {
-			views[i].history.lines = filterLines(u.redaction, redaction.Exports, views[i].history.lines)
-			views[i].history.current = u.redaction.Text(redaction.Exports, views[i].history.current)
-			views[i].name = u.redaction.Text(redaction.Exports, views[i].name)
+			views[i].history.lines = filterLines(u.view.redaction, redaction.Exports, views[i].history.lines)
+			views[i].history.current = u.view.redaction.Text(redaction.Exports, views[i].history.current)
+			views[i].name = u.view.redaction.Text(redaction.Exports, views[i].name)
 		}
-		document.Data = renderSessionHTML(u.redaction.Text(redaction.Exports, root), rawActive, now, views)
+		document.Data = renderSessionHTML(u.view.redaction.Text(redaction.Exports, root), rawActive, now, views)
 		return document, nil
 	}
 	var records []session.WorkRecord
@@ -65,12 +65,12 @@ func (u *UI) GenerateExport(argument string) (ExportDocument, error) {
 			records = reader.WorkRecords()
 		}
 	}
-	records = redaction.Copy(u.redaction, redaction.Exports, records)
-	summaries = redaction.Copy(u.redaction, redaction.Exports, summaries)
+	records = redaction.Copy(u.view.redaction, redaction.Exports, records)
+	summaries = redaction.Copy(u.view.redaction, redaction.Exports, summaries)
 	for i := range summaries {
-		summaries[i].Name = u.redaction.Text(redaction.Exports, summaries[i].Name)
+		summaries[i].Name = u.view.redaction.Text(redaction.Exports, summaries[i].Name)
 	}
-	document.Data, err = renderPrettyExport(u.redaction.Text(redaction.Exports, root), active, now, summaries, records)
+	document.Data, err = renderPrettyExport(u.view.redaction.Text(redaction.Exports, root), active, now, summaries, records)
 	return document, err
 }
 
@@ -100,9 +100,9 @@ func (u *UI) exportSession(argument string) (string, error) {
 }
 
 func (u *UI) exportViews() ([]exportView, string) {
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	manager := u.manager
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	var summaries []session.Summary
 	if manager != nil {
 		summaries = manager.List()
@@ -114,8 +114,8 @@ func (u *UI) exportViews() ([]exportView, string) {
 		orderedIDs = append(orderedIDs, summary.ID)
 	}
 
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	active := u.activeAgent
 	seen := make(map[string]bool, len(orderedIDs))
 	for _, id := range orderedIDs {

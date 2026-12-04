@@ -26,19 +26,19 @@ func TestFixedTaskIndicatorDoesNotRebuildIdleHistory(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			u, _ := layoutFixture(t)
 			u.manager.(*layoutManager).states["main"] = status
-			history := &countedHistory{historyDisplay: u.display}
-			u.display = history
-			u.renderInput(inputPrompt, "draft", 3)
-			initial, _ := u.out.Stat()
+			history := &countedHistory{historyDisplay: u.view.display}
+			u.view.display = history
+			u.termView().RenderInput(inputPrompt, "draft", 3)
+			initial, _ := u.view.out.Stat()
 			history.snapshots = 0
 			for i := 0; i < 10; i++ {
-				u.drawTaskIndicator()
-				u.refreshStatusBar()
+				u.termView().DrawTaskIndicator()
+				u.termView().RefreshStatusBar()
 			}
 			if history.snapshots != 0 {
 				t.Fatalf("idle ticks rebuilt history %d times", history.snapshots)
 			}
-			final, _ := u.out.Stat()
+			final, _ := u.view.out.Stat()
 			if final.Size() != initial.Size() {
 				t.Fatal("idle ticks wrote unchanged screen rows")
 			}
@@ -56,19 +56,19 @@ func TestFixedTaskIndicatorRestoresInvalidFrameOnce(t *testing.T) {
 		t.Run(fmt.Sprintf("height=%d", height), func(t *testing.T) {
 			u, _ := layoutFixture(t)
 			u.manager.(*layoutManager).states["main"] = session.StatusCompleted
-			history := &countedHistory{historyDisplay: u.display}
-			u.display = history
-			u.renderInput(inputPrompt, "draft", 3)
-			u.height = height
-			u.inputFrame = ""
-			u.drawTaskIndicator()
-			if u.inputFrame == "" || len(u.inputScreenRows) != height+1 {
+			history := &countedHistory{historyDisplay: u.view.display}
+			u.view.display = history
+			u.termView().RenderInput(inputPrompt, "draft", 3)
+			u.view.height = height
+			u.view.inputFrame = ""
+			u.termView().DrawTaskIndicator()
+			if u.view.inputFrame == "" || len(u.view.inputScreenRows) != height+1 {
 				t.Fatal("invalid screen frame was not restored")
 			}
 			history.snapshots = 0
-			initial, _ := u.out.Stat()
-			u.drawTaskIndicator()
-			final, _ := u.out.Stat()
+			initial, _ := u.view.out.Stat()
+			u.termView().DrawTaskIndicator()
+			final, _ := u.view.out.Stat()
 			if history.snapshots != 0 || initial.Size() != final.Size() {
 				t.Fatal("restored idle screen kept repainting")
 			}
@@ -87,16 +87,16 @@ func TestFixedTaskIndicatorAnimatesOnlyItsRow(t *testing.T) {
 	now := time.UnixMilli(0)
 	u.manager = &indicatorManager{layoutManager: u.manager.(*layoutManager),
 		progress: &session.Progress{Summary: "Waiting for model response", StartedAt: now}}
-	history := &countedHistory{historyDisplay: u.display}
-	u.display = history
-	u.renderInput(inputPrompt, "unfinished draft", 5)
-	u.drawFixedTaskIndicatorLocked(now)
-	previous := append([]string(nil), u.inputScreenRows...)
-	row, column := u.inputCursorRow, u.inputCursorColumn
-	before, _ := u.out.Stat()
+	history := &countedHistory{historyDisplay: u.view.display}
+	u.view.display = history
+	u.termView().RenderInput(inputPrompt, "unfinished draft", 5)
+	u.termView().DrawFixedTaskIndicatorLocked(now)
+	previous := append([]string(nil), u.view.inputScreenRows...)
+	row, column := u.view.inputCursorRow, u.view.inputCursorColumn
+	before, _ := u.view.out.Stat()
 	history.snapshots = 0
-	u.drawFixedTaskIndicatorLocked(now.Add(1100 * time.Millisecond))
-	data, err := os.ReadFile(u.out.Name())
+	u.termView().DrawFixedTaskIndicatorLocked(now.Add(1100 * time.Millisecond))
+	data, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,27 +109,27 @@ func TestFixedTaskIndicatorAnimatesOnlyItsRow(t *testing.T) {
 	if history.snapshots != 0 {
 		t.Fatal("spinner animation rebuilt history")
 	}
-	if !strings.Contains(u.inputScreenRows[u.inputTaskRow], "1s") || previous[u.inputTaskRow] == u.inputScreenRows[u.inputTaskRow] {
+	if !strings.Contains(u.view.inputScreenRows[u.view.inputTaskRow], "1s") || previous[u.view.inputTaskRow] == u.view.inputScreenRows[u.view.inputTaskRow] {
 		t.Fatal("indicator did not advance")
 	}
 	for i := range previous {
-		if i != u.inputTaskRow && previous[i] != u.inputScreenRows[i] {
+		if i != u.view.inputTaskRow && previous[i] != u.view.inputScreenRows[i] {
 			t.Fatalf("indicator changed screen row %d", i)
 		}
 	}
-	if u.inputCursorRow != row || u.inputCursorColumn != column {
+	if u.view.inputCursorRow != row || u.view.inputCursorColumn != column {
 		t.Fatal("indicator moved the input cursor")
 	}
 	for _, mode := range []string{"history", "raw"} {
 		t.Run(mode, func(t *testing.T) {
-			u.activeViewportLocked().browsing = mode == "history"
+			u.termView().ActiveViewportLocked().browsing = mode == "history"
 			if mode == "raw" {
-				u.commandViewActive = true
+				u.view.commandViewActive = true
 			}
-			u.drawFixedTaskIndicatorLocked(now)
-			initial, _ := u.out.Stat()
-			u.drawFixedTaskIndicatorLocked(now.Add(time.Second))
-			final, _ := u.out.Stat()
+			u.termView().DrawFixedTaskIndicatorLocked(now)
+			initial, _ := u.view.out.Stat()
+			u.termView().DrawFixedTaskIndicatorLocked(now.Add(time.Second))
+			final, _ := u.view.out.Stat()
 			if final.Size() != initial.Size() || history.snapshots != 0 {
 				t.Fatal("animation repainted a paused or modal view")
 			}
@@ -149,15 +149,16 @@ func BenchmarkFixedIdleRefresh(b *testing.B) {
 			for i := 0; i < lines; i++ {
 				history.AddLine(fmt.Sprintf("\x1b[36mConversation line %d: \x1b[0m%s", i, strings.Repeat("context ", 20)))
 			}
-			u := &UI{fixedInput: true, out: out, width: 100, height: 30,
-				inputLabel: inputPrompt, display: history,
-				manager: &layoutManager{states: map[string]session.Status{"main": session.StatusCompleted}}, activeAgent: "main"}
-			u.paintFixedLocked(0)
+			u := &UI{
+				manager: &layoutManager{states: map[string]session.Status{"main": session.StatusCompleted}}, activeAgent: "main",
+				view: TerminalView{fixedInput: true, out: out, width: 100, height: 30, inputLabel: inputPrompt, display: history},
+			}
+			u.termView().PaintFixedLocked(0)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				u.drawTaskIndicator()
-				u.refreshStatusBar()
+				u.termView().DrawTaskIndicator()
+				u.termView().RefreshStatusBar()
 			}
 		})
 	}
@@ -207,8 +208,8 @@ func TestTaskIndicatorExplainsOperationAndElapsedTime(t *testing.T) {
 
 func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.unicode = true
-	d := u.display.(*agentDisplay)
+	u.view.unicode = true
+	d := u.view.display.(*agentDisplay)
 	now := time.UnixMilli(5000)
 	started := now.Add(-3 * time.Second)
 
@@ -231,7 +232,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 				Status:   session.StatusRunning,
 				Progress: &session.Progress{Summary: tc.phase, StartedAt: started},
 			}
-			compact := plainHistoryText(u.fixedTaskIndicatorMessageLocked(summary, now))
+			compact := plainHistoryText(u.termView().FixedTaskIndicatorMessageLocked(summary, now))
 			if !strings.Contains(compact, "Waiting (") {
 				t.Fatalf("compact indicator missing Waiting: %q", compact)
 			}
@@ -239,7 +240,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 				t.Fatalf("compact indicator leaked model detail: %q", compact)
 			}
 			d.details = true
-			expanded := plainHistoryText(u.fixedTaskIndicatorMessageLocked(summary, now))
+			expanded := plainHistoryText(u.termView().FixedTaskIndicatorMessageLocked(summary, now))
 			if !strings.Contains(expanded, "Waiting (") || !strings.Contains(expanded, "3s") || !strings.Contains(expanded, tc.phase) {
 				t.Fatalf("expanded indicator missing Waiting or detail: %q", expanded)
 			}
@@ -248,7 +249,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 
 	d.details = false
 	d.live = nil
-	compacting := plainHistoryText(u.fixedTaskIndicatorMessageLocked(session.Summary{
+	compacting := plainHistoryText(u.termView().FixedTaskIndicatorMessageLocked(session.Summary{
 		Status:   session.StatusRunning,
 		Progress: &session.Progress{Summary: "Compacting conversation...", StartedAt: started},
 	}, now))

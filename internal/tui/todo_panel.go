@@ -52,18 +52,22 @@ func todoAllDone(items []todoItem) bool {
 	return true
 }
 
-func (u *UI) activeTodoLocked() *todoPanel {
-	if view := u.views[u.activeAgent]; view != nil {
+func (v *TerminalView) ActiveTodoLocked() *todoPanel {
+	if view := v.activeView(); view != nil {
 		return &view.todo
 	}
-	return &u.todo
+	return &v.todo
 }
 
-// todoSnapshotLocked reads the active agent's checklist. Callers must hold
-// screenMu. It returns the redacted items, the done count, the mutation
+// TodoSnapshotLocked reads the active agent's checklist. Callers must hold
+// TerminalView.mu. It returns the redacted items, the done count, the mutation
 // version, and whether a list exists.
-func (u *UI) todoSnapshotLocked() (items []todoItem, done int, version uint64, ok bool) {
-	source, ok := u.runner.(todoSnapshotController)
+func (v *TerminalView) TodoSnapshotLocked() (items []todoItem, done int, version uint64, ok bool) {
+	host := v.currentHost()
+	if host == nil {
+		return nil, 0, 0, false
+	}
+	source, ok := host.Runner().(todoSnapshotController)
 	if !ok || source == nil {
 		return nil, 0, 0, false
 	}
@@ -79,7 +83,7 @@ func (u *UI) todoSnapshotLocked() (items []todoItem, done int, version uint64, o
 		}
 		title := ""
 		if i < len(titles) {
-			title = u.redaction.Text(redaction.Terminal, titles[i])
+			title = v.redaction.Text(redaction.Terminal, titles[i])
 		}
 		items[i] = todoItem{id: ids[i], title: title, status: status}
 		if status == "done" {
@@ -89,10 +93,14 @@ func (u *UI) todoSnapshotLocked() (items []todoItem, done int, version uint64, o
 	return items, done, version, true
 }
 
-// todoTextLocked returns the redacted rendered checklist for archival and
-// /todo show. Callers must hold screenMu.
-func (u *UI) todoTextLocked() (string, bool) {
-	source, ok := u.runner.(todoSnapshotController)
+// TodoTextLocked returns the redacted rendered checklist for archival and
+// /todo show. Callers must hold TerminalView.mu.
+func (v *TerminalView) TodoTextLocked() (string, bool) {
+	host := v.currentHost()
+	if host == nil {
+		return "", false
+	}
+	source, ok := host.Runner().(todoSnapshotController)
 	if !ok || source == nil {
 		return "", false
 	}
@@ -100,7 +108,7 @@ func (u *UI) todoTextLocked() (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return u.redaction.Text(redaction.Terminal, text), true
+	return v.redaction.Text(redaction.Terminal, text), true
 }
 
 type todoDisplayRow struct {
@@ -185,34 +193,31 @@ func todoHeader(done, total, width int, expanded bool) string {
 	return fmt.Sprintf("Todo %d/%d | Alt+T %s", done, total, action)
 }
 
-func (u *UI) toggleTodoPanel() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.questionnaireActive {
+func (v *TerminalView) ToggleTodoPanel() {
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
 		return
 	}
-	items, _, _, ok := u.todoSnapshotLocked()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	items, _, _, ok := v.TodoSnapshotLocked()
 	if !ok || len(items) == 0 || todoAllDone(items) {
 		return
 	}
-	panel := u.activeTodoLocked()
+	panel := v.ActiveTodoLocked()
 	panel.expanded = !panel.expanded
 	if !panel.expanded {
 		panel.anchor = 0
 	}
-	u.repaintActiveLocked(0)
+	v.RepaintActiveLocked(0)
 }
 
-// handleTodoPanelKey collapses an expanded todo panel on Esc. It runs after
-// the queue panel handler so an expanded queue keeps its Up/Down/Delete
-// navigation. Callers must not hold screenMu.
-func (u *UI) handleTodoPanelKey(key rune) bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.questionnaireActive {
+func (v *TerminalView) HandleTodoPanelKey(key rune) bool {
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
 		return false
 	}
-	panel := u.activeTodoLocked()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	panel := v.ActiveTodoLocked()
 	if !panel.expanded {
 		return false
 	}
@@ -221,24 +226,20 @@ func (u *UI) handleTodoPanelKey(key rune) bool {
 	}
 	panel.expanded = false
 	panel.anchor = 0
-	u.repaintActiveLocked(0)
+	v.RepaintActiveLocked(0)
 	return true
 }
 
-// maybeArchiveTodo locks screenMu and runs the completion check for one view.
-func (u *UI) maybeArchiveTodo(viewID string) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	u.maybeArchiveTodoLocked(viewID)
+func (v *TerminalView) MaybeArchiveTodo(viewID string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.MaybeArchiveTodoLocked(viewID)
 }
 
-// discardActiveTodo drops the active tab's checklist panel state without
-// archiving it to the transcript. /new uses it so a fresh session starts
-// with no visible or cached todo.
-func (u *UI) discardActiveTodo() {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	panel := u.activeTodoLocked()
+func (v *TerminalView) DiscardActiveTodo() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	panel := v.ActiveTodoLocked()
 	panel.hasLive = false
 	panel.completed = false
 	panel.expanded = false
@@ -247,24 +248,19 @@ func (u *UI) discardActiveTodo() {
 	panel.lastVersion = 0
 }
 
-// maybeArchiveTodoLocked archives the finished checklist to the transcript
-// once, then hides the panel. A list counts as finished when every item is
-// done or when the list disappears after being visible (cleared via /new).
-// Only the active tab archives directly; background tabs archive when they
-// become active via switchAgent. Callers must hold screenMu.
-func (u *UI) maybeArchiveTodoLocked(viewID string) {
-	if u.todoArchiving {
+func (v *TerminalView) MaybeArchiveTodoLocked(viewID string) {
+	if v.todoArchiving {
 		return
 	}
-	view := u.views[viewID]
+	view := v.views()[viewID]
 	if view == nil || view.display == nil {
 		return
 	}
-	if viewID != u.activeAgent {
+	if viewID != v.activeAgentID() {
 		return
 	}
 	panel := &view.todo
-	items, _, version, ok := u.todoSnapshotLocked()
+	items, _, version, ok := v.TodoSnapshotLocked()
 	if ok && len(items) > 0 {
 		if todoAllDone(items) {
 			if !panel.completed {
@@ -273,8 +269,8 @@ func (u *UI) maybeArchiveTodoLocked(viewID string) {
 				panel.anchor = 0
 				panel.hasLive = false
 				panel.lastText = ""
-				if text, ok := u.todoTextLocked(); ok && strings.TrimSpace(text) != "" {
-					u.archiveTodoLocked(view, text)
+				if text, ok := v.TodoTextLocked(); ok && strings.TrimSpace(text) != "" {
+					v.archiveTodoLocked(view, text)
 				}
 			}
 			return
@@ -283,7 +279,7 @@ func (u *UI) maybeArchiveTodoLocked(viewID string) {
 		if !panel.hasLive || panel.lastVersion != version {
 			panel.hasLive = true
 			panel.lastVersion = version
-			if text, ok := u.todoTextLocked(); ok {
+			if text, ok := v.TodoTextLocked(); ok {
 				panel.lastText = text
 			}
 		}
@@ -296,19 +292,17 @@ func (u *UI) maybeArchiveTodoLocked(viewID string) {
 		last := panel.lastText
 		panel.lastText = ""
 		if strings.TrimSpace(last) != "" {
-			u.archiveTodoLocked(view, last)
+			v.archiveTodoLocked(view, last)
 		}
 	}
 }
 
-// archiveTodoLocked appends the finished checklist to the tab's transcript as
-// its own group. Callers must hold screenMu.
-func (u *UI) archiveTodoLocked(view *agentView, text string) {
+func (v *TerminalView) archiveTodoLocked(view *agentView, text string) {
 	if view == nil || view.display == nil || strings.TrimSpace(text) == "" {
 		return
 	}
-	u.todoArchiving = true
-	defer func() { u.todoArchiving = false }()
+	v.todoArchiving = true
+	defer func() { v.todoArchiving = false }()
 	heading, items, _ := strings.Cut(text, "\n")
 	message := strings.TrimPrefix(heading, "# ")
 	if items = strings.TrimPrefix(items, "\n"); items != "" {

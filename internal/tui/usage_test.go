@@ -14,22 +14,22 @@ func TestStatusBarRefreshesWhileIdleWithoutManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	u := &UI{out: out, runner: tokenRunner{}, width: 120, height: 24, statusActive: true}
-	u.drawStatusBar()
+	u := &UI{runner: tokenRunner{}, view: TerminalView{out: out, width: 120, height: 24, statusActive: true}}
+	u.termView().DrawStatusBar()
 	initial, _ := out.Stat()
-	u.refreshStatusBar()
+	u.termView().RefreshStatusBar()
 	unchanged, _ := out.Stat()
 	if unchanged.Size() != initial.Size() {
 		t.Fatal("unchanged status was repainted")
 	}
 	u.runner = tokenRunner{usage: llm.SessionUsage{InputTokens: 1200, OutputTokens: 340, TotalTokens: 1540}}
-	stop := u.watchTaskIndicator()
+	stop := u.termView().WatchTaskIndicator()
 	defer stop()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		u.screenMu.Lock()
-		updated := strings.Contains(u.statusBarText, "I:1.2K O:340")
-		u.screenMu.Unlock()
+		u.view.mu.Lock()
+		updated := strings.Contains(u.view.statusBarText, "I:1.2K O:340")
+		u.view.mu.Unlock()
 		if updated {
 			break
 		}
@@ -43,29 +43,29 @@ func TestStatusBarRefreshesWhileIdleWithoutManager(t *testing.T) {
 func TestFixedStatusRefreshUpdatesFooterWithoutRebuildingHistory(t *testing.T) {
 	u, _ := layoutFixture(t)
 	u.runner = tokenRunner{}
-	history := &countedHistory{historyDisplay: u.display}
-	u.display = history
-	u.renderInput(inputPrompt, "draft", 2)
-	previous := append([]string(nil), u.inputScreenRows...)
+	history := &countedHistory{historyDisplay: u.view.display}
+	u.view.display = history
+	u.termView().RenderInput(inputPrompt, "draft", 2)
+	previous := append([]string(nil), u.view.inputScreenRows...)
 	history.snapshots = 0
 	u.runner = tokenRunner{usage: llm.SessionUsage{InputTokens: 1200, OutputTokens: 340, TotalTokens: 1540}}
-	u.refreshStatusBar()
+	u.termView().RefreshStatusBar()
 	if history.snapshots != 0 {
 		t.Fatal("status refresh rebuilt history")
 	}
-	if !strings.Contains(u.statusBarText, "I:1.2K O:340") || !strings.Contains(strings.Join(u.inputScreenRows, "\n"), "I:1.2K O:340") {
+	if !strings.Contains(u.view.statusBarText, "I:1.2K O:340") || !strings.Contains(strings.Join(u.view.inputScreenRows, "\n"), "I:1.2K O:340") {
 		t.Fatal("status update missing from the screen cache")
 	}
-	for row := 1; row <= u.height-statusBarLineCount(u.statusBarText); row++ {
-		if previous[row] != u.inputScreenRows[row] {
+	for row := 1; row <= u.view.height-statusBarLineCount(u.view.statusBarText); row++ {
+		if previous[row] != u.view.inputScreenRows[row] {
 			t.Fatalf("status update changed row %d above the footer", row)
 		}
 	}
-	data, err := os.ReadFile(u.out.Name())
+	data, err := os.ReadFile(u.view.out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen := newFixedScreen(u.width, u.height)
+	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
 	var rendered strings.Builder
 	for _, row := range screen.rows {
@@ -94,7 +94,7 @@ func TestSessionUsageLabels(t *testing.T) {
 		{llm.SessionUsage{InputTokens: 1200, OutputTokens: 340, TotalTokens: 1540}, "I:1.2K O:340 T:1.5K"},
 		{llm.SessionUsage{InputTokens: 120, OutputTokens: 30, TotalTokens: 150, Missing: 1}, "I:120 O:30? T:150"},
 	} {
-		u := &UI{runner: tokenRunner{usage: tc.usage}, width: 80}
+		u := &UI{runner: tokenRunner{usage: tc.usage}, view: TerminalView{width: 80}}
 		if got := u.usageLabel(); got != tc.want {
 			t.Fatalf("got %q want %q", got, tc.want)
 		}
@@ -105,7 +105,7 @@ func TestSessionUsageLabels(t *testing.T) {
 			}
 		}
 	}
-	u := &UI{runner: tokenRunner{usage: llm.SessionUsage{InputTokens: 120, OutputTokens: 30, TotalTokens: 150}}, width: 120, unicode: true}
+	u := &UI{runner: tokenRunner{usage: llm.SessionUsage{InputTokens: 120, OutputTokens: 30, TotalTokens: 150}}, view: TerminalView{width: 120, unicode: true}}
 	if !strings.Contains(u.usageLabel(), "Σ:150") {
 		t.Fatal(u.usageLabel())
 	}

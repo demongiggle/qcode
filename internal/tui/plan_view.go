@@ -181,13 +181,13 @@ type planViewWriter struct {
 func (w planViewWriter) firstOutputRow() int { return max(2, w.start) }
 
 func (w planViewWriter) paintRow(line string) string {
-	return (themeWriter{palette: w.ui.outputTheme(), color: true, width: w.ui.width}).paintRow(line)
+	return (themeWriter{palette: w.ui.view.OutputTheme(), color: true, width: w.ui.view.width}).paintRow(line)
 }
 
 func (w planViewWriter) Write(data []byte) (int, error) {
-	w.ui.screenMu.Lock()
-	defer w.ui.screenMu.Unlock()
-	return w.ui.out.Write(data)
+	w.ui.view.mu.Lock()
+	defer w.ui.view.mu.Unlock()
+	return w.ui.view.out.Write(data)
 }
 
 func (u *UI) showPlanView(ctx context.Context, plan string) error {
@@ -199,48 +199,36 @@ func (u *UI) showSkillPlanView(ctx context.Context, draft string) error {
 }
 
 func (u *UI) showTodoView(ctx context.Context, todo string) error {
-	todo = u.redaction.Text(redaction.Terminal, todo)
-	if u.input == nil || u.out == nil || !u.fixedInput {
+	todo = u.view.redaction.Text(redaction.Terminal, todo)
+	if u.inputController.Reader() == nil || u.view.out == nil || !u.view.fixedInput {
 		return fmt.Errorf("todo view requires an interactive terminal")
 	}
-
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-
-	u.screenMu.Lock()
-	width := u.width
-	start := u.latestPromptStartLocked()
-	visible := u.commandViewHeightLocked()
-	u.screenMu.Unlock()
-	writer := planViewWriter{ui: u, start: start}
-	return showTodoPager(u.input, writer, todo, width, visible, ColorEnabled(u.out))
+	return u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		width := u.view.width
+		start := u.termView().LatestPromptStartLocked()
+		visible := u.termView().CommandViewHeightLocked()
+		u.view.mu.Unlock()
+		writer := planViewWriter{ui: u, start: start}
+		return showTodoPager(in, writer, todo, width, visible, ColorEnabled(u.view.out))
+	})
 }
 
 func (u *UI) showPlanViewWith(ctx context.Context, plan string, skillDraft bool) error {
-	plan = u.redaction.Text(redaction.Terminal, plan)
-	if u.input == nil || u.out == nil || !u.fixedInput {
+	plan = u.view.redaction.Text(redaction.Terminal, plan)
+	if u.inputController.Reader() == nil || u.view.out == nil || !u.view.fixedInput {
 		return fmt.Errorf("plan view requires an interactive terminal")
 	}
-
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-
-	u.screenMu.Lock()
-	width := u.width
-	start := u.latestPromptStartLocked()
-	visible := u.commandViewHeightLocked()
-	u.screenMu.Unlock()
-	writer := planViewWriter{ui: u, start: start}
-	if skillDraft {
-		return showSkillPlanPager(u.input, writer, plan, width, visible, ColorEnabled(u.out), u.unicode)
-	}
-	return showPlanPager(u.input, writer, plan, width, visible, ColorEnabled(u.out))
+	return u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		u.view.mu.Lock()
+		width := u.view.width
+		start := u.termView().LatestPromptStartLocked()
+		visible := u.termView().CommandViewHeightLocked()
+		u.view.mu.Unlock()
+		writer := planViewWriter{ui: u, start: start}
+		if skillDraft {
+			return showSkillPlanPager(in, writer, plan, width, visible, ColorEnabled(u.view.out), u.view.unicode)
+		}
+		return showPlanPager(in, writer, plan, width, visible, ColorEnabled(u.view.out))
+	})
 }

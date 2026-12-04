@@ -20,10 +20,6 @@ const (
 	selectorBack
 )
 
-type selectorEscapeReader interface {
-	readSelectorEscapeTail() []byte
-}
-
 func readSelectorKey(in io.Reader) (string, error) {
 	var first [1]byte
 	if _, err := io.ReadFull(in, first[:]); err != nil {
@@ -46,7 +42,7 @@ func readSelectorKey(in io.Reader) (string, error) {
 	// A terminal does not delimit a standalone Escape key. Interactive input
 	// therefore waits briefly for a possible CSI tail, while finite readers
 	// used by tests can continue relying on EOF as the delimiter.
-	if reader, ok := in.(selectorEscapeReader); ok {
+	if reader, ok := in.(interface{ readSelectorEscapeTail() []byte }); ok {
 		return string(append(first[:], reader.readSelectorEscapeTail()...)), nil
 	}
 	var tail [2]byte

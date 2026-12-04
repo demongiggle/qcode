@@ -23,7 +23,7 @@ func TestRemoteLoginIsTerminalOnly(t *testing.T) {
 	}
 	defer out.Close()
 	u := New(nil, out, nil, "test", "model", ".")
-	u.fixedInput, u.width, u.height = true, 160, 65
+	u.view.fixedInput, u.view.width, u.view.height = true, 160, 65
 	login := RemoteLogin{URL: "https://host.tailnet.ts.net/qcode/ab#login=private-login-token", ExpiresAt: time.Now().Add(time.Minute)}
 	u.showRemoteLogin(login)
 	defer u.clearRemoteLogin()
@@ -36,14 +36,14 @@ func TestRemoteLoginIsTerminalOnly(t *testing.T) {
 	}
 	remote, _ := json.Marshal(u.RemotePresentation())
 	persisted, _ := json.Marshal(u.snapshotPresentation())
-	exported := renderExportTranscript(u.display.ExportSnapshot())
+	exported := renderExportTranscript(u.view.display.ExportSnapshot())
 	for name, content := range map[string]string{"remote": string(remote), "saved": string(persisted), "export": exported} {
 		if strings.Contains(content, "private-login-token") || strings.Contains(content, "30;47") {
 			t.Fatalf("%s contains login credentials", name)
 		}
 	}
 	u.clearRemoteLogin()
-	if u.remoteLogin != nil || u.remoteLoginTimer != nil || len(u.remoteQR) != 0 {
+	if u.remote.login != nil || u.remote.loginTimer != nil || len(u.remote.qr) != 0 {
 		t.Fatal("login display was not cleared")
 	}
 }
@@ -54,7 +54,7 @@ func TestRemoteLoginPanelExpiryAndSizing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := &UI{remoteLogin: &login, remoteQR: terminalQR(qr.Bitmap())}
+	u := &UI{remote: remoteMirror{login: &login, qr: terminalQR(qr.Bitmap())}}
 	for _, size := range []struct{ width, height int }{{80, 45}, {40, 24}, {10, 3}} {
 		rows := u.remoteLoginRows(size.width, size.height)
 		if len(rows) > size.height {
@@ -69,7 +69,7 @@ func TestRemoteLoginPanelExpiryAndSizing(t *testing.T) {
 				qrRows++
 			}
 		}
-		if qrRows != 0 && qrRows != len(u.remoteQR) {
+		if qrRows != 0 && qrRows != len(u.remote.qr) {
 			t.Fatal("QR code was cropped")
 		}
 	}
@@ -86,9 +86,9 @@ func TestRemoteLoginExpiryTimerDoesNotClearReplacement(t *testing.T) {
 	u.showRemoteLogin(RemoteLogin{URL: "https://host/#login=new", ExpiresAt: time.Now().Add(time.Minute)})
 	defer u.clearRemoteLogin()
 	time.Sleep(25 * time.Millisecond)
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	if u.remoteLogin == nil || !strings.Contains(u.remoteLogin.URL, "new") {
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	if u.remote.login == nil || !strings.Contains(u.remote.login.URL, "new") {
 		t.Fatal("old expiry cleared replacement")
 	}
 }
@@ -172,7 +172,7 @@ func TestOpenRemoteLinkHasNoExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := &UI{remoteLogin: &login, remoteQR: terminalQR(qr.Bitmap())}
+	u := &UI{remote: remoteMirror{login: &login, qr: terminalQR(qr.Bitmap())}}
 	rows := strings.Join(u.remoteLoginRows(80, 40), "\n")
 	if !strings.Contains(rows, "NO AUTH") || !strings.Contains(rows, login.URL) || strings.Contains(rows, "expired") {
 		t.Fatalf("open remote link rows = %q", rows)

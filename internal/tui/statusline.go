@@ -137,26 +137,26 @@ func (u *UI) SetStatuslineHidden(hidden []string) {
 			}
 		}
 	}
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	if len(normalized) == 0 {
-		u.statuslineHidden = nil
+		u.view.statuslineHidden = nil
 		return
 	}
-	u.statuslineHidden = append([]string(nil), normalized...)
+	u.view.statuslineHidden = append([]string(nil), normalized...)
 }
 
 // StatuslineHidden returns the current hidden-segment denylist in canonical
 // order. The result is a copy.
 func (u *UI) StatuslineHidden() []string {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	return append([]string(nil), u.statuslineHidden...)
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	return append([]string(nil), u.view.statuslineHidden...)
 }
 
 // statuslineHiddenLocked returns the hidden set assuming screenMu is held.
 func (u *UI) statuslineHiddenLocked() map[string]bool {
-	return statusHiddenSet(u.statuslineHidden)
+	return statusHiddenSet(u.view.statuslineHidden)
 }
 
 // statusSeparator is the divider between status bar segments.
@@ -564,7 +564,7 @@ func (u *UI) handleStatuslineCommand(fields []string) {
 	}
 	if len(args) == 2 && (strings.EqualFold(args[1], "on") || strings.EqualFold(args[1], "off")) {
 		if !isValidStatuslineID(args[0]) {
-			u.printSystemMessage(yellow + "Unknown statusline segment: " + sanitizeDiffLine(args[0], "<ESC>") + ". Use /statusline to list segments." + reset)
+			u.view.PrintSystemMessage(yellow + "Unknown statusline segment: " + sanitizeDiffLine(args[0], "<ESC>") + ". Use /statusline to list segments." + reset)
 			return
 		}
 		current := append([]string(nil), u.StatuslineHidden()...)
@@ -598,7 +598,7 @@ func (u *UI) handleStatuslineCommand(fields []string) {
 		u.applyStatuslineHidden(next)
 		return
 	}
-	u.printSystemMessage(yellow + "Usage: /statusline [<name> on|off] [hide|show a,b] [show|reset]" + reset)
+	u.view.PrintSystemMessage(yellow + "Usage: /statusline [<name> on|off] [hide|show a,b] [show|reset]" + reset)
 }
 
 func (u *UI) applyStatuslineVerb(verb string, names []string) {
@@ -609,13 +609,13 @@ func (u *UI) applyStatuslineVerb(verb string, names []string) {
 			continue
 		}
 		if !isValidStatuslineID(name) {
-			u.printSystemMessage(yellow + "Unknown statusline segment: " + sanitizeDiffLine(raw, "<ESC>") + ". Use /statusline to list segments." + reset)
+			u.view.PrintSystemMessage(yellow + "Unknown statusline segment: " + sanitizeDiffLine(raw, "<ESC>") + ". Use /statusline to list segments." + reset)
 			return
 		}
 		cleaned = append(cleaned, name)
 	}
 	if len(cleaned) == 0 {
-		u.printSystemMessage(yellow + "Usage: /statusline " + verb + " <name[,name...]>" + reset)
+		u.view.PrintSystemMessage(yellow + "Usage: /statusline " + verb + " <name[,name...]>" + reset)
 		return
 	}
 	current := statusHiddenSet(u.StatuslineHidden())
@@ -644,32 +644,32 @@ func (u *UI) printStatuslineSummary() {
 			visible = append(visible, option.id)
 		}
 	}
-	color := u.out != nil && ColorEnabled(u.out)
+	color := u.view.out != nil && ColorEnabled(u.view.out)
 	hiddenText := statuslineSelectionText(hidden)
 	visibleText := statuslineSelectionText(visible)
 	if !color {
-		u.printSystemMessage(fmt.Sprintf("Statusline hidden: %s; visible: %s", hiddenText, visibleText))
+		u.view.PrintSystemMessage(fmt.Sprintf("Statusline hidden: %s; visible: %s", hiddenText, visibleText))
 		return
 	}
-	u.printSystemMessage(fmt.Sprintf("%sStatusline hidden:%s %s%s%s; %svisible:%s %s%s%s", bold+cyan, reset, dim, hiddenText, reset, bold+cyan, reset, green, visibleText, reset))
+	u.view.PrintSystemMessage(fmt.Sprintf("%sStatusline hidden:%s %s%s%s; %svisible:%s %s%s%s", bold+cyan, reset, dim, hiddenText, reset, bold+cyan, reset, green, visibleText, reset))
 }
 
 func (u *UI) applyStatuslineHidden(hidden []string) {
 	normalized, err := normalizeStatuslineHidden(hidden)
 	if err != nil {
-		u.printSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
-	u.screenMu.Lock()
-	u.statuslineHidden = append([]string(nil), normalized...)
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	u.view.statuslineHidden = append([]string(nil), normalized...)
+	u.view.mu.Unlock()
 	u.persistStatuslinePreference(normalized)
-	u.drawStatusBar()
+	u.termView().DrawStatusBar()
 	if len(normalized) == 0 {
-		u.printSystemMessage(green + "Statusline: showing all segments." + reset)
+		u.view.PrintSystemMessage(green + "Statusline: showing all segments." + reset)
 		return
 	}
-	u.printSystemMessage(fmt.Sprintf("%sStatusline hidden: %s%s", green, statuslineSelectionText(normalized), reset))
+	u.view.PrintSystemMessage(fmt.Sprintf("%sStatusline hidden: %s%s", green, statuslineSelectionText(normalized), reset))
 }
 
 func (u *UI) persistStatuslinePreference(hidden []string) {
@@ -678,7 +678,7 @@ func (u *UI) persistStatuslinePreference(hidden []string) {
 		return
 	}
 	if err := writer.PersistStatuslineHidden(hidden); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist statusline preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Warning: unable to persist statusline preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }
 
@@ -689,23 +689,23 @@ func (u *UI) chooseStatusline() {
 	for i, option := range options {
 		initial[i] = !hidden[option.id]
 	}
-	if u.input == nil || u.terminal == nil {
-		u.printSystemMessage(dim + "Statusline selection is unavailable." + reset)
+	if u.inputController.Reader() == nil || u.inputController.Terminal() == nil {
+		u.view.PrintSystemMessage(dim + "Statusline selection is unavailable." + reset)
 		return
 	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	defer func() {
-		u.input.setRaw(false)
-		u.endRawSelector()
-	}()
-	visible := min(12, max(3, u.height-6))
-	enabled, accepted, err := selectStatusline(u.input, u.themedSelectorWriter(), options, initial, visible, u.width, ColorEnabled(u.out))
+	visible := min(12, max(3, u.view.height-6))
+	var enabled []bool
+	var accepted bool
+	var err error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		enabled, accepted, err = selectStatusline(in, u.termView().ThemedSelectorWriter(), options, initial, visible, u.view.width, ColorEnabled(u.view.out))
+		return nil
+	})
 	if err != nil {
 		return
 	}
 	if !accepted {
-		u.printSystemMessage(dim + "Statusline selection cancelled." + reset)
+		u.view.PrintSystemMessage(dim + "Statusline selection cancelled." + reset)
 		return
 	}
 	hiddenNext := []string{}

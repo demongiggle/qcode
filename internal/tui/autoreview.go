@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"qcode/internal/config"
@@ -38,6 +39,64 @@ func normalizeAutoreviewRuns(runs int) int {
 // automatic delegation callback to main when the reviewer finishes.
 const autoreviewDelegationSource = "delegation"
 
+// autoreviewHost is the collaborator contract consumed by AutoreviewController.
+// It isolates the autoreview loop and /autoreview command from UI internals so
+// AutoreviewController can be tested independently.
+type autoreviewHost interface {
+	Manager() AgentController
+	ActiveAgentID() string
+	Display() historyDisplay
+	WorkingDirectory() string
+	PickReviewer(ctx context.Context, currentProvider, currentModel string) (provider, model string, ok bool)
+	PersistAutoreviewPreference(enabled bool)
+	PersistAutoreviewModel(provider, model string)
+	PersistAutoreviewRuns(runs int)
+	DrawStatusBar()
+	PrintSystemMessage(message string)
+}
+
+// AutoreviewController owns automatic review configuration, reviewer tab
+// lifecycle, and the bounded review-loop state machine. Its mutex is a leaf
+// lock and is never held while invoking host callbacks or manager methods.
+type AutoreviewController struct {
+	mu         sync.RWMutex
+	host       autoreviewHost
+	enabled    bool
+	provider   string
+	model      string
+	reviewerID string
+	runs       int
+	round      int
+}
+
+// NewAutoreviewController creates a standalone AutoreviewController bound to host.
+func NewAutoreviewController(host autoreviewHost) *AutoreviewController {
+	return &AutoreviewController{host: host}
+}
+
+// SetHost binds the collaborator host if not already configured.
+func (c *AutoreviewController) SetHost(host autoreviewHost) {
+	c.mu.Lock()
+	c.host = host
+	c.mu.Unlock()
+}
+
+func (c *AutoreviewController) ensureHost(host autoreviewHost) *AutoreviewController {
+	c.mu.Lock()
+	if c.host == nil {
+		c.host = host
+	}
+	c.mu.Unlock()
+	return c
+}
+
+func (c *AutoreviewController) currentHost() autoreviewHost {
+	c.mu.RLock()
+	host := c.host
+	c.mu.RUnlock()
+	return host
+}
+
 // autoreviewBadge returns the AR status badge. It is always rendered first
 // when autoreview is enabled and is never hidden by /statusline. It uses the
 // same foreground-only segment style as the rest of the status bar (no
@@ -52,75 +111,87 @@ func autoreviewBadge(color bool) string {
 	return yellow + bold + "[AR]" + reset
 }
 
-// AutoreviewEnabled reports whether automatic review is on.
-func (u *UI) AutoreviewEnabled() bool {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	return u.autoreviewEnabled
+// Enabled reports whether automatic review is on.
+func (c *AutoreviewController) Enabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.enabled
 }
 
-// AutoreviewReviewer returns the configured reviewer provider/model.
-func (u *UI) AutoreviewReviewer() (provider, model string) {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	return u.autoreviewProvider, u.autoreviewModel
+// Reviewer returns the configured reviewer provider/model.
+func (c *AutoreviewController) Reviewer() (provider, model string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.provider, c.model
 }
 
-// AutoreviewRuns returns the configured maximum number of reviewer passes.
-func (u *UI) AutoreviewRuns() int {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	return normalizeAutoreviewRuns(u.autoreviewRuns)
+// Runs returns the configured maximum number of reviewer passes.
+func (c *AutoreviewController) Runs() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return normalizeAutoreviewRuns(c.runs)
 }
 
-// SetAutoreview installs persisted autoreview state at startup. Empty
+// Round returns the current in-flight reviewer pass (0 when idle).
+func (c *AutoreviewController) Round() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.round
+}
+
+// ReviewerID returns the active reusable reviewer agent ID, if any.
+func (c *AutoreviewController) ReviewerID() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.reviewerID
+}
+
+// Status reports enabled/provider/model atomically.
+func (c *AutoreviewController) Status() (bool, string, string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.enabled, c.provider, c.model
+}
+
+// Configure installs persisted autoreview state at startup. Empty
 // provider/model clears the reviewer; runs <= 0 uses the default limit.
-func (u *UI) SetAutoreview(enabled bool, provider, model string, runs int) {
-	u.screenMu.Lock()
-	u.autoreviewEnabled = enabled
-	u.autoreviewProvider = strings.TrimSpace(provider)
-	u.autoreviewModel = strings.TrimSpace(model)
-	u.autoreviewRuns = normalizeAutoreviewRuns(runs)
+func (c *AutoreviewController) Configure(enabled bool, provider, model string, runs int) {
+	c.mu.Lock()
+	c.enabled = enabled
+	c.provider = strings.TrimSpace(provider)
+	c.model = strings.TrimSpace(model)
+	c.runs = normalizeAutoreviewRuns(runs)
 	if !enabled {
-		u.autoreviewRound = autoreviewRoundIdle
+		c.round = autoreviewRoundIdle
 	}
-	u.screenMu.Unlock()
-	u.syncAutoreviewToMain()
+	c.mu.Unlock()
+	c.SyncToMain()
 }
 
-// syncAutoreviewToMain schedules the prompt change for main's next run.
+// SyncToMain schedules the prompt change for main's next run.
 // Main may not exist yet at startup or during restore.
-func (u *UI) syncAutoreviewToMain() {
-	u.screenMu.Lock()
-	manager, enabled := u.manager, u.autoreviewEnabled
-	u.screenMu.Unlock()
+func (c *AutoreviewController) SyncToMain() {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
+	manager := host.Manager()
 	if manager == nil {
 		return
 	}
+	enabled := c.Enabled()
 	value, ok := manager.Runner("main")
 	if !ok {
 		return
 	}
-	if controller, ok := value.(autoreviewController); ok {
+	if controller, ok := value.(interface{ SetAutoreviewEnabled(bool) }); ok {
 		controller.SetAutoreviewEnabled(enabled)
 	}
 }
 
-// autoreviewStatusLocked reports enabled/provider/model assuming screenMu held.
-func (u *UI) autoreviewStatusLocked() (bool, string, string) {
-	return u.autoreviewEnabled, u.autoreviewProvider, u.autoreviewModel
-}
-
-// withAutoreviewPrefix prepends the AR badge first when enabled. Plain
-// rendering joins with a space; colored rendering uses the dimmed middle-dot
-// separator for consistency with the rest of the bar. Callers hold screenMu
-// when rendering the status bar (like statusBar itself); direct reads match
-// the existing statusBar field access pattern and avoid reentrant locking.
-func (u *UI) withAutoreviewPrefix(bar string) string {
-	enabled := u.autoreviewEnabled
-	unicode := u.unicode
-	out := u.out
-	return autoreviewPrefixFor(bar, enabled, unicode, out != nil && ColorEnabled(out))
+// StatusPrefix prepends the AR badge first when enabled.
+func (c *AutoreviewController) StatusPrefix(bar string, unicode, color bool) string {
+	return autoreviewPrefixFor(bar, c.Enabled(), unicode, color)
 }
 
 func autoreviewPrefixFor(bar string, enabled, unicode, color bool) string {
@@ -138,99 +209,65 @@ func autoreviewPrefixFor(bar string, enabled, unicode, color bool) string {
 	return badge + sep + bar
 }
 
-func (u *UI) persistAutoreviewPreference(enabled bool) {
-	writer, main := u.runtimePreferenceTarget()
-	if writer == nil || !main {
-		return
-	}
-	if err := writer.PersistAutoreview(enabled); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist autoreview preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-	}
-}
-
-func (u *UI) persistAutoreviewModel(provider, model string) {
-	writer, main := u.runtimePreferenceTarget()
-	if writer == nil || !main {
-		return
-	}
-	if err := writer.PersistAutoreviewModel(provider, model); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist autoreview reviewer: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-	}
-}
-
-func (u *UI) persistAutoreviewRuns(runs int) {
-	writer, main := u.runtimePreferenceTarget()
-	if writer == nil || !main {
-		return
-	}
-	if err := writer.PersistAutoreviewRuns(runs); err != nil {
-		u.printSystemMessage(yellow + "Warning: unable to persist autoreview runs: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-	}
-}
-
-// handleAutoreviewCommand implements /autoreview [on|off]. Bare /autoreview
+// HandleCommand implements /autoreview [on|off|runs [n]]. Bare /autoreview
 // opens the reviewer provider/model picker. It is main-tab only but
 // intentionally works while main is busy: the toggle applies immediately and
 // the next idle transition picks it up.
-func (u *UI) handleAutoreviewCommand(ctx context.Context, fields []string) {
-	if u.manager != nil {
-		u.screenMu.Lock()
-		active := u.activeAgent
-		u.screenMu.Unlock()
-		if active != "" && active != "main" {
-			u.printSystemMessage(yellow + "Autoreview is configured from the main tab." + reset)
+func (c *AutoreviewController) HandleCommand(ctx context.Context, fields []string) {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
+	if host.Manager() != nil {
+		if active := host.ActiveAgentID(); active != "" && active != "main" {
+			host.PrintSystemMessage(yellow + "Autoreview is configured from the main tab." + reset)
 			return
 		}
 	}
 	if len(fields) >= 2 && fields[1] == "runs" {
-		u.handleAutoreviewRunsCommand(fields[2:])
+		c.HandleRunsCommand(fields[2:])
 		return
 	}
 	if len(fields) == 2 && (fields[1] == "on" || fields[1] == "off") {
 		enabled := fields[1] == "on"
-		u.screenMu.Lock()
-		hasReviewer := strings.TrimSpace(u.autoreviewProvider) != "" && strings.TrimSpace(u.autoreviewModel) != ""
-		u.screenMu.Unlock()
+		provider, model := c.Reviewer()
+		hasReviewer := strings.TrimSpace(provider) != "" && strings.TrimSpace(model) != ""
 		if enabled && !hasReviewer {
-			if !u.pickAutoreviewReviewer(ctx) {
-				u.printSystemMessage(yellow + "Autoreview needs a reviewer model; pick one with /autoreview." + reset)
+			if !c.pickReviewer(ctx, host) {
+				host.PrintSystemMessage(yellow + "Autoreview needs a reviewer model; pick one with /autoreview." + reset)
 				return
 			}
-			u.screenMu.Lock()
-			hasReviewer = strings.TrimSpace(u.autoreviewProvider) != "" && strings.TrimSpace(u.autoreviewModel) != ""
-			u.screenMu.Unlock()
-			if !hasReviewer {
+			provider, model = c.Reviewer()
+			if strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" {
 				return
 			}
 			enabled = true
 		}
-		u.screenMu.Lock()
-		u.autoreviewEnabled = enabled
+		c.mu.Lock()
+		c.enabled = enabled
 		if !enabled {
-			u.autoreviewRound = autoreviewRoundIdle
+			c.round = autoreviewRoundIdle
 		}
-		provider, model := u.autoreviewProvider, u.autoreviewModel
-		u.screenMu.Unlock()
-		u.syncAutoreviewToMain()
-		u.persistAutoreviewPreference(enabled)
-		u.drawStatusBar()
+		provider, model = c.provider, c.model
+		c.mu.Unlock()
+		c.SyncToMain()
+		host.PersistAutoreviewPreference(enabled)
+		host.DrawStatusBar()
 		if enabled {
 			msg := "Autoreview on."
 			if provider != "" && model != "" {
 				msg += " Reviewer: " + provider + "/" + model + "."
 			}
-			msg += fmt.Sprintf(" Max reviews: %d.", u.AutoreviewRuns())
-			u.printSystemMessage(green + msg + reset)
+			msg += fmt.Sprintf(" Max reviews: %d.", c.Runs())
+			host.PrintSystemMessage(green + msg + reset)
 		} else {
-			u.printSystemMessage(green + "Autoreview off." + reset)
+			host.PrintSystemMessage(green + "Autoreview off." + reset)
 		}
 		return
 	}
 	if len(fields) == 1 {
-		if !u.pickAutoreviewReviewer(ctx) {
-			u.screenMu.Lock()
-			enabled, provider, model := u.autoreviewStatusLocked()
-			u.screenMu.Unlock()
+		if !c.pickReviewer(ctx, host) {
+			enabled, provider, model := c.Status()
 			state := "off"
 			if enabled {
 				state = "on"
@@ -239,149 +276,65 @@ func (u *UI) handleAutoreviewCommand(ctx context.Context, fields []string) {
 			if strings.TrimSpace(provider) != "" && strings.TrimSpace(model) != "" {
 				reviewer = provider + "/" + model
 			}
-			u.printSystemMessage("Autoreview: " + state + "; reviewer: " + reviewer + fmt.Sprintf("; runs: %d", u.AutoreviewRuns()))
+			host.PrintSystemMessage("Autoreview: " + state + "; reviewer: " + reviewer + fmt.Sprintf("; runs: %d", c.Runs()))
 			return
 		}
 		// Picker sets the reviewer and enables autoreview.
-		u.screenMu.Lock()
-		provider, model := u.autoreviewProvider, u.autoreviewModel
-		enabled := u.autoreviewEnabled
-		u.screenMu.Unlock()
-		u.drawStatusBar()
+		enabled, provider, model := c.Status()
+		host.DrawStatusBar()
 		if enabled && provider != "" && model != "" {
-			u.printSystemMessage(green + "Autoreview on. Reviewer: " + provider + "/" + model + "." + reset)
+			host.PrintSystemMessage(green + "Autoreview on. Reviewer: " + provider + "/" + model + "." + reset)
 		}
 		return
 	}
-	u.printSystemMessage(yellow + "Usage: /autoreview [on|off|runs [n]]" + reset)
+	host.PrintSystemMessage(yellow + "Usage: /autoreview [on|off|runs [n]]" + reset)
 }
 
-// handleAutoreviewRunsCommand shows or sets the maximum number of reviewer
-// passes per change. Values are validated and persisted to config.toml from
-// main so the limit survives restarts.
-func (u *UI) handleAutoreviewRunsCommand(args []string) {
+// HandleRunsCommand shows or sets the maximum number of reviewer passes per
+// change. Values are validated and persisted to config.toml from main so the
+// limit survives restarts.
+func (c *AutoreviewController) HandleRunsCommand(args []string) {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
 	if len(args) == 0 {
-		u.printSystemMessage(fmt.Sprintf("Autoreview runs: %d (max %d).", u.AutoreviewRuns(), config.MaxAutoReviewRuns))
+		host.PrintSystemMessage(fmt.Sprintf("Autoreview runs: %d (max %d).", c.Runs(), config.MaxAutoReviewRuns))
 		return
 	}
 	if len(args) != 1 {
-		u.printSystemMessage(yellow + fmt.Sprintf("Usage: /autoreview runs [1-%d]", config.MaxAutoReviewRuns) + reset)
+		host.PrintSystemMessage(yellow + fmt.Sprintf("Usage: /autoreview runs [1-%d]", config.MaxAutoReviewRuns) + reset)
 		return
 	}
 	runs, err := strconv.Atoi(args[0])
 	if err != nil || runs < 1 || runs > config.MaxAutoReviewRuns {
-		u.printSystemMessage(yellow + fmt.Sprintf("Autoreview runs must be between 1 and %d.", config.MaxAutoReviewRuns) + reset)
+		host.PrintSystemMessage(yellow + fmt.Sprintf("Autoreview runs must be between 1 and %d.", config.MaxAutoReviewRuns) + reset)
 		return
 	}
-	u.screenMu.Lock()
-	u.autoreviewRuns = runs
-	u.screenMu.Unlock()
-	u.persistAutoreviewRuns(runs)
-	u.printSystemMessage(green + fmt.Sprintf("Autoreview will run at most %d review(s) per change.", runs) + reset)
+	c.mu.Lock()
+	c.runs = runs
+	c.mu.Unlock()
+	host.PersistAutoreviewRuns(runs)
+	host.PrintSystemMessage(green + fmt.Sprintf("Autoreview will run at most %d review(s) per change.", runs) + reset)
 }
 
-// pickAutoreviewReviewer opens provider then model selectors for any
-// configured provider, bypassing the /agent allow-models roster. It stores
-// the choice, enables autoreview, and persists both. False means cancelled.
-func (u *UI) pickAutoreviewReviewer(ctx context.Context) bool {
-	if u.providerFactory == nil {
-		u.printSystemMessage(yellow + "Reviewer selection is unavailable in this mode." + reset)
+func (c *AutoreviewController) pickReviewer(ctx context.Context, host autoreviewHost) bool {
+	currentProvider, currentModel := c.Reviewer()
+	provider, model, ok := host.PickReviewer(ctx, currentProvider, currentModel)
+	if !ok || strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" {
 		return false
 	}
-	names := u.availableProviderNames()
-	if len(names) == 0 {
-		u.printSystemMessage(yellow + "No providers are available." + reset)
-		return false
-	}
-	u.screenMu.Lock()
-	current := strings.TrimSpace(u.autoreviewProvider)
-	u.screenMu.Unlock()
-	isAvailable := func(name string) bool { return u.isProviderSelectable(name, current) }
-	labels, disabled := u.providerLabelsWithAvailability(names, isAvailable)
-	currentLabel := ""
-	if current != "" {
-		currentLabel = u.providerLabel(current)
-	}
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	selectedDisplay, accepted, err := selectOptionWithDisabled(u.input, u.themedSelectorWriter(), labels, disabled, currentLabel, min(12, max(3, u.height-6)), u.width, ColorEnabled(u.out), "reviewer provider", false)
-	u.input.setRaw(false)
-	u.endRawSelector()
-	if err != nil {
-		u.printSystemMessage(yellow + "Unable to select reviewer provider: " + err.Error() + reset)
-		return false
-	}
-	if !accepted {
-		return false
-	}
-	provider, ok := u.resolveProviderID(stripProviderSetupSuffix(selectedDisplay), names)
-	if !ok {
-		u.printSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(selectedDisplay, "<ESC>") + reset)
-		return false
-	}
-	if !isAvailable(provider) {
-		if message := u.providerSetupHintMessage(provider); message != "" {
-			u.printSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
-		} else {
-			u.printSystemMessage(yellow + "Provider " + u.providerLabel(provider) + " needs setup first." + reset)
-		}
-		return false
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if u.input != nil {
-		u.input.setCancel(cancel)
-		defer u.input.setCancel(nil)
-	}
-	u.showTransientStatus(dim + "Preparing reviewer... Ctrl+C to cancel" + reset)
-	backend, endpoint, err := u.providerFactory(fetchCtx, provider)
-	var models []string
-	if err == nil {
-		if lister, ok := interface{}(backend).(interface {
-			Models(context.Context) ([]string, error)
-		}); ok && backend != nil {
-			models, err = lister.Models(fetchCtx)
-		} else if backend == nil {
-			err = fmt.Errorf("provider factory returned no backend")
-		} else {
-			err = fmt.Errorf("provider %s does not support model discovery", u.providerLabel(provider))
-		}
-	}
-	_ = endpoint
-	u.clearTransientStatus()
-	if err != nil {
-		u.printSystemMessage(yellow + "Unable to list reviewer models: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-		return false
-	}
-	if len(models) == 0 {
-		u.printSystemMessage(yellow + "The provider returned no models; reviewer unchanged." + reset)
-		return false
-	}
-	visible := min(12, max(3, u.height-6))
-	u.screenMu.Lock()
-	currentModel := u.autoreviewModel
-	u.screenMu.Unlock()
-	u.input.setRaw(true)
-	u.beginRawSelector()
-	selectedModel, result, _, selectErr := selectModelWithQuery(u.input, u.themedSelectorWriter(), models, currentModel, "", visible, u.width, ColorEnabled(u.out))
-	u.input.setRaw(false)
-	u.endRawSelector()
-	if selectErr != nil {
-		u.printSystemMessage(yellow + "Unable to select reviewer model: " + selectErr.Error() + reset)
-		return false
-	}
-	if result != selectorAccepted || strings.TrimSpace(selectedModel) == "" {
-		return false
-	}
-	u.screenMu.Lock()
-	u.autoreviewProvider = provider
-	u.autoreviewModel = strings.TrimSpace(selectedModel)
-	u.autoreviewEnabled = true
-	u.screenMu.Unlock()
-	u.syncAutoreviewToMain()
-	u.persistAutoreviewModel(provider, strings.TrimSpace(selectedModel))
-	u.persistAutoreviewPreference(true)
-	u.drawStatusBar()
+	provider = strings.TrimSpace(provider)
+	model = strings.TrimSpace(model)
+	c.mu.Lock()
+	c.provider = provider
+	c.model = model
+	c.enabled = true
+	c.mu.Unlock()
+	c.SyncToMain()
+	host.PersistAutoreviewModel(provider, model)
+	host.PersistAutoreviewPreference(true)
+	host.DrawStatusBar()
 	return true
 }
 
@@ -439,26 +392,8 @@ func truncateAutoreview(s string, max int) string {
 	return s[:max] + "…"
 }
 
-// autoreviewWorkdir resolves the workspace directory for git checks.
-func (u *UI) autoreviewWorkdir() string {
-	u.screenMu.Lock()
-	root := u.root
-	runner := u.runner
-	u.screenMu.Unlock()
-	cwd := root
-	if runner != nil {
-		if w, ok := runner.(interface{ WorkingDirectory() string }); ok {
-			if dir := strings.TrimSpace(w.WorkingDirectory()); dir != "" {
-				cwd = dir
-			}
-		}
-	}
-	return strings.TrimSpace(cwd)
-}
-
-// autoreviewHasGit reports whether the workspace root has version control.
-func (u *UI) autoreviewHasGit() bool {
-	cwd := u.autoreviewWorkdir()
+func (c *AutoreviewController) hasGit(host autoreviewHost) bool {
+	cwd := strings.TrimSpace(host.WorkingDirectory())
 	if cwd == "" {
 		return false
 	}
@@ -466,18 +401,21 @@ func (u *UI) autoreviewHasGit() bool {
 	return err == nil && st != nil
 }
 
-// maybeTriggerAutoreview starts a review when main becomes fully idle with an
-// empty queue, a finished todo checklist, and no delegated workers still
-// running. It is called from handleAgentEvent. Normal user tasks and
-// delegated-work callbacks start the first review (round 0->1) only when the
-// agent actually changed files, including delegated edits now attributed to
-// main's callback summary; read-only answers (e.g. "is this issue fixed" with
-// no edits) and tasks where the agent explicitly opts out never trigger a
-// review. The agent decides via its actions and via an explicit skip marker
-// in its final response (see AutoreviewSuffix). Reviewer callbacks advance the
-// bounded loop until autoreviewRuns passes have run.
-func (u *UI) maybeTriggerAutoreview(event session.Event) {
-	if u.manager == nil {
+// MaybeTrigger starts a review when main becomes fully idle with an empty
+// queue, a finished todo checklist, and no delegated workers still running.
+// It is called from handleAgentEvent. Normal user tasks and delegated-work
+// callbacks start the first review (round 0->1) only when the agent actually
+// changed files, including delegated edits now attributed to main's callback
+// summary; read-only answers and tasks where the agent explicitly opts out
+// never trigger a review. Reviewer callbacks advance the bounded loop until
+// runs passes have run.
+func (c *AutoreviewController) MaybeTrigger(event session.Event) {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
+	manager := host.Manager()
+	if manager == nil {
 		return
 	}
 	if event.Agent.ID != "main" {
@@ -489,18 +427,18 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 	if strings.TrimSpace(event.Agent.CurrentTask) == "/compact" {
 		return
 	}
-	u.screenMu.Lock()
-	enabled := u.autoreviewEnabled
-	provider := strings.TrimSpace(u.autoreviewProvider)
-	model := strings.TrimSpace(u.autoreviewModel)
-	runs := normalizeAutoreviewRuns(u.autoreviewRuns)
-	round := u.autoreviewRound
-	reviewerID := strings.TrimSpace(u.autoreviewReviewerID)
-	u.screenMu.Unlock()
+	c.mu.RLock()
+	enabled := c.enabled
+	provider := strings.TrimSpace(c.provider)
+	model := strings.TrimSpace(c.model)
+	runs := normalizeAutoreviewRuns(c.runs)
+	round := c.round
+	reviewerID := strings.TrimSpace(c.reviewerID)
+	c.mu.RUnlock()
 	if !enabled || provider == "" || model == "" {
 		return
 	}
-	summary, err := u.manager.Summary("main")
+	summary, err := manager.Summary("main")
 	if err != nil {
 		return
 	}
@@ -510,6 +448,7 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 	if summary.Status == session.StatusRunning || summary.Status == session.StatusWaitingForApproval || summary.Status == session.StatusClosing {
 		return
 	}
+	display := host.Display()
 	isReviewer := autoreviewIsReviewerCallback(event.Agent.CurrentTask, reviewerID, round)
 	if isReviewer {
 		// Reviewer callbacks advance the bounded loop without eligibility
@@ -517,13 +456,13 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 		// and the reviewer itself is read-only.
 		switch {
 		case round > 0 && round < runs:
-			u.startAutoreview(summary, round+1)
+			c.startReview(host, manager, summary, round+1)
 		case round > 0:
-			u.screenMu.Lock()
-			u.autoreviewRound = autoreviewRoundIdle
-			u.screenMu.Unlock()
-			transcript.PrintNotice(u.display, fmt.Sprintf("Autoreview finished after %d review(s).", round))
-			u.drawStatusBar()
+			c.mu.Lock()
+			c.round = autoreviewRoundIdle
+			c.mu.Unlock()
+			transcript.PrintNotice(display, fmt.Sprintf("Autoreview finished after %d review(s).", round))
+			host.DrawStatusBar()
 		default:
 			// Unexpected reviewer callback while idle; ignore.
 		}
@@ -534,59 +473,43 @@ func (u *UI) maybeTriggerAutoreview(event session.Event) {
 		// so a stale reviewer verdict cannot restart the loop. Clean skips
 		// stay silent to keep read-only answers quiet; explicit agent
 		// skips print so the decision is visible.
-		// Delegated edits are already attributed to main's callback
-		// summary via the manager, so no workspace-dirty fallback is
-		// needed here and global dirt would over-trigger on pristine
-		// questions.
 		if round != autoreviewRoundIdle {
-			u.screenMu.Lock()
-			u.autoreviewRound = autoreviewRoundIdle
-			u.screenMu.Unlock()
+			c.mu.Lock()
+			c.round = autoreviewRoundIdle
+			c.mu.Unlock()
 		}
 		if reason == autoreviewSkipAgent {
-			transcript.PrintNotice(u.display, "Autoreview skipped (agent requested no review).")
-			u.drawStatusBar()
+			transcript.PrintNotice(display, "Autoreview skipped (agent requested no review).")
+			host.DrawStatusBar()
 		}
 		return
 	}
 	// Defer new reviews while main's todo checklist is still unfinished or a
-	// delegated worker is still running. Main looks idle here (empty queue, no
-	// active task) after delegate_task ends its turn, but the todo stays
-	// half-done (one item doing) until the delegation callback resumes it.
-	// Reviewing now would judge partial changes and interleave the reviewer
-	// callback with todo continuation. The next main completion after the
-	// todo finishes and workers go idle retriggers the review.
-	if u.autoreviewTodoIncomplete() || u.autoreviewHasBusyWorkers(reviewerID) {
+	// delegated worker is still running.
+	if autoreviewTodoIncomplete(manager) || autoreviewHasBusyWorkers(manager, reviewerID) {
 		return
 	}
 	switch {
 	case round == autoreviewRoundIdle:
-		// Covers both fresh user work and delegated-work callbacks
-		// (isCallback) whose files were attributed to main. Starts the
-		// first review once.
-		u.startAutoreview(summary, autoreviewRoundFirst)
+		c.startReview(host, manager, summary, autoreviewRoundFirst)
 	case round != autoreviewRoundIdle:
 		// New work (user task or delegated completion) landed while a
 		// review chain was in flight; restart the chain for the latest
 		// task so every change gets reviewed once.
-		u.screenMu.Lock()
-		u.autoreviewRound = autoreviewRoundIdle
-		u.screenMu.Unlock()
-		u.startAutoreview(summary, autoreviewRoundFirst)
+		c.mu.Lock()
+		c.round = autoreviewRoundIdle
+		c.mu.Unlock()
+		c.startReview(host, manager, summary, autoreviewRoundFirst)
 	default:
 		// Unreachable; kept to avoid review storms on future rounds.
 	}
 }
 
-// autoreviewTodoIncomplete reports whether main still owns an unfinished
-// execution checklist. An empty or fully-done list (or unknown runner)
-// allows review; any todo/doing item defers it until the todo finishes and
-// produces its own completion event.
-func (u *UI) autoreviewTodoIncomplete() bool {
-	if u.manager == nil {
+func autoreviewTodoIncomplete(manager AgentController) bool {
+	if manager == nil {
 		return false
 	}
-	value, ok := u.manager.Runner("main")
+	value, ok := manager.Runner("main")
 	if !ok || value == nil {
 		return false
 	}
@@ -606,16 +529,11 @@ func (u *UI) autoreviewTodoIncomplete() bool {
 	return false
 }
 
-// autoreviewHasBusyWorkers reports whether any delegated worker (any agent
-// except main and the reusable reviewer) is still running or waiting for
-// approval. Main looks idle after delegate_task ends its turn, so without
-// this check a review would start on partial changes before the worker
-// callback merges its edits.
-func (u *UI) autoreviewHasBusyWorkers(reviewerID string) bool {
-	if u.manager == nil {
+func autoreviewHasBusyWorkers(manager AgentController, reviewerID string) bool {
+	if manager == nil {
 		return false
 	}
-	for _, summary := range u.manager.List() {
+	for _, summary := range manager.List() {
 		if summary.ID == "" || summary.ID == "main" {
 			continue
 		}
@@ -631,10 +549,7 @@ func (u *UI) autoreviewHasBusyWorkers(reviewerID string) bool {
 }
 
 // autoreviewIsReviewerCallback reports whether a main completion is the
-// automatic callback from the reusable reviewer tab. Reviewer callbacks
-// advance the bounded loop without eligibility checks. Normal delegation
-// callbacks fall through to the regular ChangedFiles gate so delegated
-// edits are reviewed once via attribution.
+// automatic callback from the reusable reviewer tab.
 func autoreviewIsReviewerCallback(currentTask, reviewerID string, round int) bool {
 	if !strings.Contains(currentTask, "Sub-agent callback") {
 		return false
@@ -647,7 +562,7 @@ func autoreviewIsReviewerCallback(currentTask, reviewerID string, round int) boo
 	return round > autoreviewRoundIdle
 }
 
-// autoreview skip reasons for maybeTriggerAutoreview.
+// autoreview skip reasons for MaybeTrigger.
 const (
 	autoreviewSkipNone  = ""
 	autoreviewSkipClean = "no file changes"
@@ -655,9 +570,7 @@ const (
 )
 
 // autoreviewSkipReason reports whether the just-finished main task should not
-// trigger a review. The agent decides: read-only work with no file changes
-// never triggers, and an explicit skip marker in the final response opts out
-// even when files changed.
+// trigger a review.
 func autoreviewSkipReason(summary session.Summary) (string, bool) {
 	if !autoreviewHasChanges(summary) {
 		return autoreviewSkipClean, true
@@ -668,7 +581,6 @@ func autoreviewSkipReason(summary session.Summary) (string, bool) {
 	return autoreviewSkipNone, false
 }
 
-// autoreviewHasChanges reports whether the last main request touched code.
 func autoreviewHasChanges(summary session.Summary) bool {
 	for _, path := range summary.ChangedFiles {
 		if strings.TrimSpace(path) != "" {
@@ -678,11 +590,6 @@ func autoreviewHasChanges(summary session.Summary) bool {
 	return false
 }
 
-// autoreviewAgentSkipped reports whether main's final response explicitly opts
-// out of review. Matching is case-insensitive and requires either a bracketed
-// tag or an explicit no-review phrase so ordinary prose (for example "I did
-// not skip review") never skips by accident. The prompt suffix tells the
-// model to lead with the tag so it survives LastOutcome head-truncation.
 func autoreviewAgentSkipped(outcome string) bool {
 	lowered := strings.ToLower(outcome)
 	for _, marker := range []string{
@@ -699,140 +606,130 @@ func autoreviewAgentSkipped(outcome string) bool {
 	return false
 }
 
-// startAutoreview ensures the reusable reviewer tab and submits reviewer pass
-// attempt with delegation source so completion enqueues a callback to main.
-// The loop is capped by the configured autoreview runs.
-func (u *UI) startAutoreview(mainSummary session.Summary, attempt int) {
-	u.screenMu.Lock()
-	total := normalizeAutoreviewRuns(u.autoreviewRuns)
-	u.screenMu.Unlock()
+func (c *AutoreviewController) startReview(host autoreviewHost, manager AgentController, mainSummary session.Summary, attempt int) {
+	total := c.Runs()
 	if attempt < 1 {
 		attempt = 1
 	}
 	if attempt > total {
 		attempt = total
 	}
-	reviewerID, ok := u.ensureAutoreviewReviewer()
+	display := host.Display()
+	reviewerID, ok := c.ensureReviewer(manager, display)
 	if !ok {
 		return
 	}
-	prompt := buildAutoreviewPrompt(mainSummary, u.autoreviewHasGit(), attempt, total)
+	prompt := buildAutoreviewPrompt(mainSummary, c.hasGit(host), attempt, total)
 	submitted := false
-	if prompter, ok := u.manager.(interface {
+	if prompter, ok := manager.(interface {
 		SubmitPrompt(session.PromptSubmission) (session.Submission, error)
 	}); ok {
-		intent := session.IntentQueue
 		_, err := prompter.SubmitPrompt(session.PromptSubmission{
 			AgentID: reviewerID,
 			Prompt:  prompt,
-			Intent:  intent,
+			Intent:  session.IntentQueue,
 			Source:  autoreviewDelegationSource,
 			Actor:   "main",
 		})
 		if err == nil {
 			submitted = true
 		} else {
-			transcript.PrintNotice(u.display, "Autoreview could not start review: "+err.Error())
+			transcript.PrintNotice(display, "Autoreview could not start review: "+err.Error())
 			return
 		}
 	}
 	if !submitted {
-		if _, err := u.manager.Submit(reviewerID, prompt); err != nil {
-			transcript.PrintNotice(u.display, "Autoreview could not start review: "+err.Error())
+		if _, err := manager.Submit(reviewerID, prompt); err != nil {
+			transcript.PrintNotice(display, "Autoreview could not start review: "+err.Error())
 			return
 		}
 	}
-	u.screenMu.Lock()
-	u.autoreviewRound = attempt
-	u.autoreviewReviewerID = reviewerID
-	u.screenMu.Unlock()
+	c.mu.Lock()
+	c.round = attempt
+	c.reviewerID = reviewerID
+	c.mu.Unlock()
 	label := fmt.Sprintf("Autoreview review %d/%d started", attempt, total)
 	if attempt >= total && total > 1 {
 		label = fmt.Sprintf("Autoreview final review %d/%d started", attempt, total)
 	}
-	transcript.PrintNotice(u.display, label+" with "+reviewerID+".")
-	u.drawStatusBar()
+	transcript.PrintNotice(display, label+" with "+reviewerID+".")
+	host.DrawStatusBar()
 }
 
-// ensureAutoreviewReviewer finds or creates the reusable reviewer tab with
-// the configured provider/model, bypassing the allow-models roster. Write
-// and edit stay disabled; shell remains for search/diff.
-func (u *UI) ensureAutoreviewReviewer() (string, bool) {
-	u.screenMu.Lock()
-	provider := strings.TrimSpace(u.autoreviewProvider)
-	model := strings.TrimSpace(u.autoreviewModel)
-	existing := strings.TrimSpace(u.autoreviewReviewerID)
-	u.screenMu.Unlock()
+func (c *AutoreviewController) ensureReviewer(manager AgentController, display historyDisplay) (string, bool) {
+	c.mu.RLock()
+	provider := strings.TrimSpace(c.provider)
+	model := strings.TrimSpace(c.model)
+	existing := strings.TrimSpace(c.reviewerID)
+	c.mu.RUnlock()
 	if provider == "" || model == "" {
-		transcript.PrintNotice(u.display, "Autoreview needs a reviewer model; pick one with /autoreview.")
+		transcript.PrintNotice(display, "Autoreview needs a reviewer model; pick one with /autoreview.")
 		return "", false
 	}
 	if existing != "" {
-		if summary, err := u.manager.Summary(existing); err == nil {
+		if summary, err := manager.Summary(existing); err == nil {
 			if summary.Status != session.StatusClosing && summary.Status != session.StatusClosed {
 				if summary.Model == model {
-					u.restrictReviewerTools(existing)
+					restrictReviewerTools(manager, existing)
 					return existing, true
 				}
 				// Reviewer model changed; close the stale tab when idle.
 				if summary.Status != session.StatusRunning && summary.Status != session.StatusWaitingForApproval {
-					_ = u.manager.Close(existing)
+					_ = manager.Close(existing)
 				} else {
-					u.restrictReviewerTools(existing)
+					restrictReviewerTools(manager, existing)
 					return existing, true
 				}
 			}
 		}
 	}
 	// Reuse any live tab already named review to avoid tab spam.
-	for _, summary := range u.manager.List() {
+	for _, summary := range manager.List() {
 		if strings.EqualFold(strings.TrimSpace(summary.Name), "review") && summary.Status != session.StatusClosing && summary.Status != session.StatusClosed {
 			if summary.Model == model {
-				u.screenMu.Lock()
-				u.autoreviewReviewerID = summary.ID
-				u.screenMu.Unlock()
-				u.restrictReviewerTools(summary.ID)
+				c.mu.Lock()
+				c.reviewerID = summary.ID
+				c.mu.Unlock()
+				restrictReviewerTools(manager, summary.ID)
 				return summary.ID, true
 			}
 		}
 	}
-	created, err := u.createAutoreviewReviewer(provider, model)
+	created, err := createAutoreviewReviewer(manager, provider, model)
 	if err != nil {
-		transcript.PrintNotice(u.display, "Autoreview could not create reviewer: "+err.Error())
+		transcript.PrintNotice(display, "Autoreview could not create reviewer: "+err.Error())
 		return "", false
 	}
-	u.screenMu.Lock()
-	u.autoreviewReviewerID = created.ID
-	u.screenMu.Unlock()
-	u.restrictReviewerTools(created.ID)
+	c.mu.Lock()
+	c.reviewerID = created.ID
+	c.mu.Unlock()
+	restrictReviewerTools(manager, created.ID)
 	return created.ID, true
 }
 
-func (u *UI) createAutoreviewReviewer(provider, model string) (session.Summary, error) {
-	type backendProvider interface {
-		Backend(string) (session.CreationBackend, error)
+func createAutoreviewReviewer(manager AgentController, provider, model string) (session.Summary, error) {
+	if creator, ok := manager.(interface {
 		CreateWithProvider(string, session.CreationBackend) (session.Summary, error)
-	}
-	if manager, ok := u.manager.(backendProvider); ok {
+	}); ok {
 		backend := session.CreationBackend{Provider: provider, ResolveProfile: true}
-		summary, err := manager.CreateWithProvider(model, backend)
+		summary, err := creator.CreateWithProvider(model, backend)
 		if err == nil {
-			_ = u.manager.Rename(summary.ID, "review")
+			_ = manager.Rename(summary.ID, "review")
 			return summary, nil
 		}
 		// Fall through to plain creation when the backend path fails.
 		_ = err
 	}
-	summary, err := u.manager.Create(model)
+	summary, err := manager.Create(model)
 	if err != nil {
 		return session.Summary{}, err
 	}
-	_ = u.manager.Rename(summary.ID, "review")
+	_ = manager.Rename(summary.ID, "review")
 	return summary, nil
 }
 
-func (u *UI) restrictReviewerTools(id string) {
-	value, ok := u.manager.Runner(id)
+func restrictReviewerTools(manager AgentController, id string) {
+	value, ok := manager.Runner(id)
 	if !ok {
 		return
 	}
@@ -846,4 +743,189 @@ func (u *UI) restrictReviewerTools(id string) {
 			runner.ToggleTool(name, false)
 		}()
 	}
+}
+
+// uiAutoreviewHost adapts *UI to autoreviewHost.
+type uiAutoreviewHost struct {
+	ui *UI
+}
+
+func (h uiAutoreviewHost) Manager() AgentController {
+	h.ui.view.Lock()
+	defer h.ui.view.Unlock()
+	return h.ui.manager
+}
+
+func (h uiAutoreviewHost) ActiveAgentID() string {
+	h.ui.view.Lock()
+	defer h.ui.view.Unlock()
+	return h.ui.activeAgent
+}
+
+func (h uiAutoreviewHost) Display() historyDisplay {
+	h.ui.view.Lock()
+	defer h.ui.view.Unlock()
+	return h.ui.view.display
+}
+
+func (h uiAutoreviewHost) WorkingDirectory() string {
+	h.ui.view.Lock()
+	cwd := h.ui.workingDirectory()
+	h.ui.view.Unlock()
+	return strings.TrimSpace(cwd)
+}
+
+func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, currentModel string) (string, string, bool) {
+	u := h.ui
+	if u.providers.factory == nil {
+		u.view.PrintSystemMessage(yellow + "Reviewer selection is unavailable in this mode." + reset)
+		return "", "", false
+	}
+	names := u.availableProviderNames()
+	if len(names) == 0 {
+		u.view.PrintSystemMessage(yellow + "No providers are available." + reset)
+		return "", "", false
+	}
+	current := strings.TrimSpace(currentProvider)
+	isAvailable := func(name string) bool { return u.isProviderSelectable(name, current) }
+	labels, disabled := u.providerLabelsWithAvailability(names, isAvailable)
+	currentLabel := ""
+	if current != "" {
+		currentLabel = u.providerLabel(current)
+	}
+	var selectedDisplay string
+	var accepted bool
+	var err error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, currentLabel, min(12, max(3, u.view.height-6)), u.view.width, u.view.ColorEnabled(), "reviewer provider", false)
+		return nil
+	})
+	if err != nil {
+		u.view.PrintSystemMessage(yellow + "Unable to select reviewer provider: " + err.Error() + reset)
+		return "", "", false
+	}
+	if !accepted {
+		return "", "", false
+	}
+	provider, ok := u.resolveProviderID(stripProviderSetupSuffix(selectedDisplay), names)
+	if !ok {
+		u.view.PrintSystemMessage(yellow + "Unknown provider: " + sanitizeDiffLine(selectedDisplay, "<ESC>") + reset)
+		return "", "", false
+	}
+	if !isAvailable(provider) {
+		if message := u.providerSetupHintMessage(provider); message != "" {
+			u.view.PrintSystemMessage(yellow + sanitizeDiffLine(message, "<ESC>") + reset)
+		} else {
+			u.view.PrintSystemMessage(yellow + "Provider " + u.providerLabel(provider) + " needs setup first." + reset)
+		}
+		return "", "", false
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if u.inputController.Reader() != nil {
+		u.inputController.SetCancel(cancel)
+		defer u.inputController.SetCancel(nil)
+	}
+	u.view.ShowTransientStatus(dim + "Preparing reviewer... Ctrl+C to cancel" + reset)
+	backend, _, err := u.providers.factory(fetchCtx, provider)
+	var models []string
+	if err == nil {
+		if lister, ok := interface{}(backend).(interface {
+			Models(context.Context) ([]string, error)
+		}); ok && backend != nil {
+			models, err = lister.Models(fetchCtx)
+		} else if backend == nil {
+			err = fmt.Errorf("provider factory returned no backend")
+		} else {
+			err = fmt.Errorf("provider %s does not support model discovery", u.providerLabel(provider))
+		}
+	}
+	u.view.ClearTransientStatus()
+	if err != nil {
+		u.view.PrintSystemMessage(yellow + "Unable to list reviewer models: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		return "", "", false
+	}
+	if len(models) == 0 {
+		u.view.PrintSystemMessage(yellow + "The provider returned no models; reviewer unchanged." + reset)
+		return "", "", false
+	}
+	visible := min(12, max(3, u.view.height-6))
+	var selectedModel string
+	var result selectorResult
+	var selectErr error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		selectedModel, result, _, selectErr = selectModelWithQuery(in, u.termView().ThemedSelectorWriter(), models, currentModel, "", visible, u.view.width, u.view.ColorEnabled())
+		return nil
+	})
+	if selectErr != nil {
+		u.view.PrintSystemMessage(yellow + "Unable to select reviewer model: " + selectErr.Error() + reset)
+		return "", "", false
+	}
+	if result != selectorAccepted || strings.TrimSpace(selectedModel) == "" {
+		return "", "", false
+	}
+	return provider, strings.TrimSpace(selectedModel), true
+}
+
+func (h uiAutoreviewHost) PersistAutoreviewPreference(enabled bool) {
+	writer, main := h.ui.runtimePreferenceTarget()
+	if writer == nil || !main {
+		return
+	}
+	if err := writer.PersistAutoreview(enabled); err != nil {
+		h.ui.view.PrintSystemMessage(yellow + "Warning: unable to persist autoreview preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+	}
+}
+
+func (h uiAutoreviewHost) PersistAutoreviewModel(provider, model string) {
+	writer, main := h.ui.runtimePreferenceTarget()
+	if writer == nil || !main {
+		return
+	}
+	if err := writer.PersistAutoreviewModel(provider, model); err != nil {
+		h.ui.view.PrintSystemMessage(yellow + "Warning: unable to persist autoreview reviewer: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+	}
+}
+
+func (h uiAutoreviewHost) PersistAutoreviewRuns(runs int) {
+	writer, main := h.ui.runtimePreferenceTarget()
+	if writer == nil || !main {
+		return
+	}
+	if err := writer.PersistAutoreviewRuns(runs); err != nil {
+		h.ui.view.PrintSystemMessage(yellow + "Warning: unable to persist autoreview runs: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+	}
+}
+
+func (h uiAutoreviewHost) DrawStatusBar() {
+	h.ui.termView().DrawStatusBar()
+}
+
+func (h uiAutoreviewHost) PrintSystemMessage(message string) {
+	h.ui.view.PrintSystemMessage(message)
+}
+
+func (u *UI) autoreviewCtrl() *AutoreviewController {
+	return u.autoreview.ensureHost(uiAutoreviewHost{u})
+}
+
+// AutoreviewEnabled reports whether automatic review is on.
+func (u *UI) AutoreviewEnabled() bool {
+	return u.autoreview.Enabled()
+}
+
+// AutoreviewReviewer returns the configured reviewer provider/model.
+func (u *UI) AutoreviewReviewer() (provider, model string) {
+	return u.autoreview.Reviewer()
+}
+
+// AutoreviewRuns returns the configured maximum number of reviewer passes.
+func (u *UI) AutoreviewRuns() int {
+	return u.autoreview.Runs()
+}
+
+// SetAutoreview installs persisted autoreview state at startup. Empty
+// provider/model clears the reviewer; runs <= 0 uses the default limit.
+func (u *UI) SetAutoreview(enabled bool, provider, model string, runs int) {
+	u.autoreviewCtrl().Configure(enabled, provider, model, runs)
 }

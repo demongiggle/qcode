@@ -163,7 +163,7 @@ func TestRemotePresentationIncludesQueuedPromptsPerAgent(t *testing.T) {
 		"main":    {{RequestID: "request-2", Prompt: "first\nsecond line"}},
 		"agent-1": {{RequestID: "request-3", Prompt: "other tab"}},
 	}
-	u.views["main"] = &agentView{id: "main", display: u.display.(*agentDisplay)}
+	u.views["main"] = &agentView{id: "main", display: u.view.display.(*agentDisplay)}
 	u.views["agent-1"] = &agentView{id: "agent-1", display: &agentDisplay{ui: u, id: "agent-1", history: newHistoryWriter(io.Discard)}}
 	presentation := u.RemotePresentation()
 	if len(presentation.Views) != 2 || presentation.Views[0].ID != "agent-1" || presentation.Views[0].QueuedPrompts[0].Prompt != "other tab" || presentation.Views[1].QueuedPrompts[0].Prompt != "first\nsecond line" {
@@ -263,17 +263,17 @@ func TestRemoteActiveScreenSavesQRFromMenu(t *testing.T) {
 	input.start()
 	var screen bytes.Buffer
 	terminal := lineedit.NewTerminal(readWriter{Reader: input, Writer: &screen}, inputPrompt)
-	u := &UI{input: input, terminal: terminal, width: 80, height: 24}
+	u := &UI{inputController: InputController{input: input, terminal: terminal}, view: TerminalView{width: 80, height: 24}}
 	u.showRemoteLogin(RemoteLogin{URL: "https://host/#login=secret", ExpiresAt: time.Now().Add(time.Minute)})
 	defer u.clearRemoteLogin()
 	if err := u.showRemoteActive(RemoteStatus{Running: true, Mode: RemoteModeTailscale, URL: "https://host/"}); err != nil {
 		t.Fatal(err)
 	}
 	shown := strings.ReplaceAll(screen.String(), "\r\n", "")
-	if u.remoteQRFile == "" || !strings.Contains(shown, "QR PNG:") || !strings.Contains(shown, filepath.Base(u.remoteQRFile)) {
+	if u.remote.qrFile == "" || !strings.Contains(shown, "QR PNG:") || !strings.Contains(shown, filepath.Base(u.remote.qrFile)) {
 		t.Fatalf("save action did not show QR PNG path: %q", screen.String())
 	}
-	if _, err := os.Stat(u.remoteQRFile); err != nil {
+	if _, err := os.Stat(u.remote.qrFile); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -292,7 +292,7 @@ func TestRemoteCloseConfirmationDistinguishesBackAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer out.Close()
-		u := &UI{input: input, terminal: terminal, out: out, width: 80}
+		u := &UI{inputController: InputController{input: input, terminal: terminal}, view: TerminalView{out: out, width: 80}}
 		result, err := u.confirmRemoteClose(RemoteStatus{Connections: 2})
 		if err != nil {
 			t.Fatal(err)
@@ -355,7 +355,7 @@ func TestRemoteCommandStartsSelectedMode(t *testing.T) {
 			}
 			defer out.Close()
 			service := &recordingRemoteService{}
-			u := &UI{input: input, terminal: terminal, out: out, display: newHistoryWriter(&messages), remoteService: service, width: 80}
+			u := &UI{inputController: InputController{input: input, terminal: terminal}, remote: remoteMirror{service: service}, view: TerminalView{out: out, display: newHistoryWriter(&messages), width: 80}}
 
 			u.handleRemoteCommand(context.Background(), []string{"/remote"})
 
@@ -390,7 +390,7 @@ func TestRemoteOwnerCommandsAreRejected(t *testing.T) {
 
 func TestRemoteConnectionLogsOnlyInVerboseMode(t *testing.T) {
 	var output bytes.Buffer
-	u := &UI{display: newHistoryWriter(&output), verbose: true}
+	u := &UI{verbose: true, view: TerminalView{display: newHistoryWriter(&output)}}
 	u.RemoteConnection("alice@example.com", true)
 	u.RemoteConnection("alice@example.com", false)
 	u.RemoteRequestRejected("GET", "/api/v1/events", "missing Tailscale-User-Login")
@@ -471,7 +471,7 @@ func TestRemoteAgentSettingsTargetBrowserTab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.rememberDraft("keep typing this in the terminal")
+	u.inputCtrl().RememberDraft("keep typing this in the terminal")
 	u.SetSkillCatalog([]prompt.SkillSummary{{Name: "review"}}, nil)
 	u.SetSkillBodyLoader(func([]string) (map[string]string, error) {
 		return map[string]string{"review": "review contents"}, nil
@@ -509,7 +509,7 @@ func TestRemoteAgentSettingsTargetBrowserTab(t *testing.T) {
 	if state := providerState(t, host, "main"); state.Model != "shared" || state.Thinking != "high" || len(main.SelectedSkills()) != 0 {
 		t.Fatalf("main settings changed: %+v", state)
 	}
-	if u.activeAgent != "main" || u.drafts["main"] != "keep typing this in the terminal" || len(u.input.injected) != 0 {
+	if u.activeAgent != "main" || u.inputController.drafts["main"] != "keep typing this in the terminal" || len(u.inputController.input.injected) != 0 {
 		t.Fatal("remote settings affected the terminal selection or draft")
 	}
 

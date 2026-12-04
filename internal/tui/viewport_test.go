@@ -16,17 +16,17 @@ import (
 
 func TestFixedComposerSeparatorPreservesTranscriptBlanks(t *testing.T) {
 	u, _ := layoutFixture(t)
-	_, _ = io.WriteString(u.display, "first\n\n\x1b[2m \t\x1b[0m\n")
-	before := u.display.Snapshot()
-	rows := u.renderHistoryRowsLocked(before)
+	_, _ = io.WriteString(u.view.display, "first\n\n\x1b[2m \t\x1b[0m\n")
+	before := u.view.display.Snapshot()
+	rows := u.termView().RenderHistoryRowsLocked(before)
 	if len(rows) != 1 || plainHistoryText(rows[0].text) != "first" {
 		t.Fatalf("trailing blank display rows remain: %+v", rows)
 	}
-	if after := u.display.Snapshot(); !reflect.DeepEqual(after, before) {
+	if after := u.view.display.Snapshot(); !reflect.DeepEqual(after, before) {
 		t.Fatal("composer spacing changed the retained transcript")
 	}
-	_, _ = io.WriteString(u.display, "second")
-	rows = u.renderHistoryRowsLocked(u.display.Snapshot())
+	_, _ = io.WriteString(u.view.display, "second")
+	rows = u.termView().RenderHistoryRowsLocked(u.view.display.Snapshot())
 	if len(rows) != 4 || plainHistoryText(rows[1].text) != "" || strings.TrimSpace(plainHistoryText(rows[2].text)) != "" || plainHistoryText(rows[3].text) != "second" {
 		t.Fatalf("appending content lost internal blank lines: %+v", rows)
 	}
@@ -142,21 +142,21 @@ func TestTranscriptLayoutsUseTwoRowPageOverlap(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fixed=%v", fixed), func(t *testing.T) {
 			u, out := pagingTestUI(t)
-			u.fixedInput = fixed
+			u.view.fixedInput = fixed
 			for i := 0; i < 40; i++ {
-				u.display.AddLine(fmt.Sprintf("line %d", i))
+				u.view.display.AddLine(fmt.Sprintf("line %d", i))
 			}
-			u.renderInput(inputPrompt, "draft", 5)
-			size := u.height - 3 - u.statusLinesLocked()
+			u.termView().RenderInput(inputPrompt, "draft", 5)
+			size := u.view.height - 3 - u.termView().StatusLinesLocked()
 			if fixed {
 				// The fixture has a single input row, a blank separator, and
 				// no queue or candidates.
-				size = u.inputCursorRow - 3
+				size = u.view.inputCursorRow - 3
 			}
 			if size <= 2 {
 				t.Fatalf("fixture has insufficient transcript rows: %d", size)
 			}
-			rows := historyRows(u.display.Snapshot(), u.width)
+			rows := historyRows(u.view.display.Snapshot(), u.view.width)
 			if fixed {
 				// The fixed composer provides its own separator instead of
 				// displaying the snapshot's empty unfinished tail.
@@ -164,14 +164,14 @@ func TestTranscriptLayoutsUseTwoRowPageOverlap(t *testing.T) {
 			}
 			tail := len(rows) - size
 			before := fileSize(t, out)
-			u.showPage(1)
+			u.termView().ShowPage(1)
 			want := rows[tail-size+2]
-			if !u.activeViewportLocked().browsing || u.activeViewportLocked().anchor != want.position {
-				t.Fatalf("PageUp viewport = %+v, want anchor %v", u.activeViewportLocked(), want.position)
+			if !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != want.position {
+				t.Fatalf("PageUp viewport = %+v, want anchor %v", u.termView().ActiveViewportLocked(), want.position)
 			}
 			if fixed {
-				if u.inputScreenRows[2] != want.text {
-					t.Fatalf("top screen row = %q, want %q", u.inputScreenRows[2], want.text)
+				if u.view.inputScreenRows[2] != want.text {
+					t.Fatalf("top screen row = %q, want %q", u.view.inputScreenRows[2], want.text)
 				}
 			} else {
 				data, err := os.ReadFile(out.Name())
@@ -182,8 +182,8 @@ func TestTranscriptLayoutsUseTwoRowPageOverlap(t *testing.T) {
 					t.Fatalf("PageUp did not render expected top row %q", want.text)
 				}
 			}
-			u.showPage(-1)
-			if u.activeViewportLocked().browsing {
+			u.termView().ShowPage(-1)
+			if u.termView().ActiveViewportLocked().browsing {
 				t.Fatal("PageDown did not restore live output")
 			}
 		})
@@ -194,27 +194,27 @@ func TestHistoryBoundaryJumpsPreserveDraftAndResumeLiveOutput(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fixed=%v", fixed), func(t *testing.T) {
 			u, out := pagingTestUI(t)
-			u.fixedInput = fixed
+			u.view.fixedInput = fixed
 			u.AddAgentView("main", "demo", "demo")
 			background, _ := u.AddAgentView("agent-1", "demo", "demo")
 			for i := 0; i < 40; i++ {
-				fmt.Fprintf(u.display, "line %d\n", i)
+				fmt.Fprintf(u.view.display, "line %d\n", i)
 			}
-			u.renderInput(inputPrompt, "draft", 3)
-			u.showPage(1)
-			u.input.route([]byte("\x1b[H"))
-			v := u.activeViewportLocked()
-			oldest := historyRows(u.display.Snapshot(), u.width)[0]
+			u.termView().RenderInput(inputPrompt, "draft", 3)
+			u.termView().ShowPage(1)
+			u.inputController.input.route([]byte("\x1b[H"))
+			v := u.termView().ActiveViewportLocked()
+			oldest := historyRows(u.view.display.Snapshot(), u.view.width)[0]
 			if !v.browsing || v.anchor != oldest.position {
 				t.Fatalf("Home viewport = %+v, want oldest position %v", v, oldest.position)
 			}
 			before := fileSize(t, out)
-			_, _ = io.WriteString(u.display, "latest streamed output\n")
+			_, _ = io.WriteString(u.view.display, "latest streamed output\n")
 			_, _ = io.WriteString(background, "background output\n")
 			if v.anchor != oldest.position || !v.browsing {
 				t.Fatal("streaming moved the Home position")
 			}
-			u.input.route([]byte("\x1b[F"))
+			u.inputController.input.route([]byte("\x1b[F"))
 			if v.browsing {
 				t.Fatal("End did not resume live output")
 			}
@@ -224,7 +224,7 @@ func TestHistoryBoundaryJumpsPreserveDraftAndResumeLiveOutput(t *testing.T) {
 			}
 			visible := string(data[before:])
 			if fixed {
-				screen := newFixedScreen(u.width, u.height)
+				screen := newFixedScreen(u.view.width, u.view.height)
 				screen.feed(string(data))
 				var rows strings.Builder
 				for _, row := range screen.rows {
@@ -236,11 +236,11 @@ func TestHistoryBoundaryJumpsPreserveDraftAndResumeLiveOutput(t *testing.T) {
 			if !strings.Contains(visible, "latest streamed output") || strings.Contains(visible, "background output") {
 				t.Fatal("End did not restore the active tab's latest output")
 			}
-			if u.inputText != "draft" || u.inputPosition != 3 {
-				t.Fatalf("history jump changed draft: text=%q position=%d", u.inputText, u.inputPosition)
+			if u.view.inputText != "draft" || u.view.inputPosition != 3 {
+				t.Fatalf("history jump changed draft: text=%q position=%d", u.view.inputText, u.view.inputPosition)
 			}
 			before = fileSize(t, out)
-			_, _ = io.WriteString(u.display, "live continuation\n")
+			_, _ = io.WriteString(u.view.display, "live continuation\n")
 			if fileSize(t, out) <= before {
 				t.Fatal("End did not resume subsequent streamed output")
 			}
@@ -253,11 +253,11 @@ func TestHistoryBoundaryOnEmptyAndShortHistory(t *testing.T) {
 		t.Run(text, func(t *testing.T) {
 			u, _ := pagingTestUI(t)
 			if text != "" {
-				u.display.AddLine(text)
+				u.view.display.AddLine(text)
 			}
-			u.showHistoryBoundary(true)
-			u.showHistoryBoundary(false)
-			if u.activeViewportLocked().browsing {
+			u.termView().ShowHistoryBoundary(true)
+			u.termView().ShowHistoryBoundary(false)
+			if u.termView().ActiveViewportLocked().browsing {
 				t.Fatal("End left short history paused")
 			}
 		})
@@ -359,16 +359,16 @@ func TestHistorySnapshotKeepsRewriteCursor(t *testing.T) {
 func TestApprovalReturnsToLiveBeforeReading(t *testing.T) {
 	u, out := pagingTestUI(t)
 	for i := 0; i < 40; i++ {
-		fmt.Fprintf(u.display, "line %d\n", i)
+		fmt.Fprintf(u.view.display, "line %d\n", i)
 	}
-	u.showPage(1)
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: strings.NewReader("\rn\r"), Writer: out}, "> ")
+	u.termView().ShowPage(1)
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: strings.NewReader("\rn\r"), Writer: out}, "> ")
 	before := fileSize(t, out)
 	_, approved, err := u.ApproveDirectory(context.Background(), "/tmp", "/tmp")
 	if err != nil || approved {
 		t.Fatalf("approval=%v err=%v", approved, err)
 	}
-	if u.viewport.browsing {
+	if u.view.viewport.browsing {
 		t.Fatal("approval remained in browsing mode")
 	}
 	data, _ := os.ReadFile(out.Name())
@@ -385,8 +385,8 @@ func pagingTestUI(t *testing.T) (*UI, *os.File) {
 	}
 	t.Cleanup(func() { _ = out.Close() })
 	u := New(nil, out, nil, "demo", "demo", ".")
-	u.height, u.width, u.statusActive = 12, 60, true
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: strings.NewReader(""), Writer: out}, "> ")
+	u.view.height, u.view.width, u.view.statusActive = 12, 60, true
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: strings.NewReader(""), Writer: out}, "> ")
 	return u, out
 }
 
@@ -407,21 +407,21 @@ func TestDisplayBuffersWhileBrowsingAndRestoresPartialTail(t *testing.T) {
 				u.AddAgentView("main", "demo", "demo")
 			}
 			for i := 0; i < 40; i++ {
-				fmt.Fprintf(u.display, "line %d\n", i)
+				fmt.Fprintf(u.view.display, "line %d\n", i)
 			}
-			u.showPage(1)
+			u.termView().ShowPage(1)
 			before := fileSize(t, out)
-			_, _ = io.WriteString(u.display, "new streamed line\npartial")
+			_, _ = io.WriteString(u.view.display, "new streamed line\npartial")
 			if fileSize(t, out) != before {
 				t.Fatal("stream overwrote browsing page")
 			}
-			u.resetPage()
+			u.termView().ResetPage()
 			data, _ := os.ReadFile(out.Name())
 			if !strings.Contains(string(data[before:]), "partial") {
 				t.Fatal("return to live lost partial line")
 			}
 			before = fileSize(t, out)
-			_, _ = io.WriteString(u.display, " continuation\n")
+			_, _ = io.WriteString(u.view.display, " continuation\n")
 			if fileSize(t, out) <= before {
 				t.Fatal("live output did not resume")
 			}
@@ -434,9 +434,9 @@ func TestCompletionAndBackgroundOutputPreserveViewport(t *testing.T) {
 	u.AddAgentView("main", "demo", "demo")
 	background, _ := u.AddAgentView("agent-1", "demo", "demo")
 	for i := 0; i < 40; i++ {
-		fmt.Fprintf(u.display, "line %d\n", i)
+		fmt.Fprintf(u.view.display, "line %d\n", i)
 	}
-	u.showPage(1)
+	u.termView().ShowPage(1)
 	anchor := u.views["main"].viewport.anchor
 	before := fileSize(t, out)
 	_, _ = io.WriteString(background, "background output\n")
@@ -450,12 +450,12 @@ func TestCompletionAndBackgroundOutputPreserveViewport(t *testing.T) {
 		t.Fatal("completion moved viewport")
 	}
 	// Tab selection changes only which viewport is resolved by repaint.
-	u.screenMu.Lock()
-	u.activeAgent, u.display = "agent-1", u.views["agent-1"].display
-	u.repaintActiveLocked(0)
-	u.activeAgent, u.display = "main", u.views["main"].display
-	u.repaintActiveLocked(0)
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	u.activeAgent, u.view.display = "agent-1", u.views["agent-1"].display
+	u.termView().RepaintActiveLocked(0)
+	u.activeAgent, u.view.display = "main", u.views["main"].display
+	u.termView().RepaintActiveLocked(0)
+	u.view.mu.Unlock()
 	if u.views["main"].viewport.anchor != anchor {
 		t.Fatal("tab repaint lost anchor")
 	}
@@ -465,26 +465,26 @@ func TestConcurrentPagingAndOutput(t *testing.T) {
 	u, _ := pagingTestUI(t)
 	u.AddAgentView("main", "demo", "demo")
 	for i := 0; i < 40; i++ {
-		fmt.Fprintf(u.display, "seed %d\n", i)
+		fmt.Fprintf(u.view.display, "seed %d\n", i)
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
-			fmt.Fprintf(u.display, "stream %d\n", i)
+			fmt.Fprintf(u.view.display, "stream %d\n", i)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 30; i++ {
-			u.showPage(1)
-			u.showPage(-1)
+			u.termView().ShowPage(1)
+			u.termView().ShowPage(-1)
 		}
 	}()
 	wg.Wait()
-	u.resetPage()
-	if len(u.display.Lines()) != 140 {
+	u.termView().ResetPage()
+	if len(u.view.display.Lines()) != 140 {
 		t.Fatal("paging dropped output")
 	}
 }
@@ -494,23 +494,23 @@ func TestHistoryBoundaryKeysEditPromptInLiveView(t *testing.T) {
 		t.Run(fmt.Sprintf("resumeKey=%q", resumeKey), func(t *testing.T) {
 			u, _ := pagingTestUI(t)
 			for i := 0; i < 40; i++ {
-				u.display.AddLine(fmt.Sprintf("line %d", i))
+				u.view.display.AddLine(fmt.Sprintf("line %d", i))
 			}
 			if resumeKey != "" {
-				u.input.route([]byte(pageUpSequence))
-				if !u.activeViewportLocked().browsing {
+				u.inputController.input.route([]byte(pageUpSequence))
+				if !u.termView().ActiveViewportLocked().browsing {
 					t.Fatal("PageUp did not enter history browsing")
 				}
-				u.input.route([]byte(resumeKey))
-				if u.activeViewportLocked().browsing {
+				u.inputController.input.route([]byte(resumeKey))
+				if u.termView().ActiveViewportLocked().browsing {
 					t.Fatal("history navigation did not restore live view")
 				}
 			}
-			u.input.route([]byte("draft\x1b[HX\x1b[FY\r"))
-			editor := lineedit.NewTerminal(readWriter{Reader: u.input, Writer: io.Discard}, inputPrompt)
+			u.inputController.input.route([]byte("draft\x1b[HX\x1b[FY\r"))
+			editor := lineedit.NewTerminal(readWriter{Reader: u.inputController.input, Writer: io.Discard}, inputPrompt)
 			line, err := editor.ReadLine()
-			if err != nil || line != "XdraftY" || u.activeViewportLocked().browsing {
-				t.Fatalf("Home/End must edit the live prompt: line=%q err=%v viewport=%+v", line, err, u.activeViewportLocked())
+			if err != nil || line != "XdraftY" || u.termView().ActiveViewportLocked().browsing {
+				t.Fatalf("Home/End must edit the live prompt: line=%q err=%v viewport=%+v", line, err, u.termView().ActiveViewportLocked())
 			}
 		})
 	}

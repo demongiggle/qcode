@@ -193,7 +193,7 @@ func TestUsageStatusNarrowASCIIUnicode(t *testing.T) {
 // /usage reads the active agent, so tab switches change the view.
 func TestUsageCommandActiveTabSwitching(t *testing.T) {
 	var output bytes.Buffer
-	u := &UI{display: newHistoryWriter(&output)}
+	u := &UI{view: TerminalView{display: newHistoryWriter(&output)}}
 	u.runner = tokenRunner{usage: llm.SessionUsage{Requests: 1, InputReported: 1, InputTokens: 100, OutputReported: 1, OutputTokens: 10, TotalTokens: 110}}
 	u.handleUsageCommand([]string{"/usage"})
 	first := output.String()
@@ -211,10 +211,10 @@ func TestUsageCommandSafeWhileRunning(t *testing.T) {
 	var output bytes.Buffer
 	usage := llm.SessionUsage{Requests: 2, InputReported: 2, InputTokens: 500, OutputReported: 2, OutputTokens: 50, TotalTokens: 550}
 	u := &UI{
-		display:     newHistoryWriter(&output),
 		runner:      tokenRunner{usage: usage},
 		manager:     &layoutManager{states: map[string]session.Status{"main": session.StatusRunning}},
 		activeAgent: "main",
+		view:        TerminalView{display: newHistoryWriter(&output)},
 	}
 	u.handleUsageCommand([]string{"/usage"})
 	if !strings.Contains(output.String(), "Input tokens: 500") {
@@ -262,7 +262,7 @@ func TestUsageCommandShowsReportedShareAndOutcomes(t *testing.T) {
 	s.AddResult(nil, context.Canceled)
 	s.Add(nil)
 	var out bytes.Buffer
-	u := UI{display: newHistoryWriter(&out), runner: diagnosticRunner{tokenRunner{usage: s}, llm.CacheComparisonRequested, &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}}}
+	u := UI{runner: diagnosticRunner{tokenRunner{usage: s}, llm.CacheComparisonRequested, &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}}, view: TerminalView{display: newHistoryWriter(&out)}}
 	u.handleUsageCommand([]string{"/usage"})
 	for _, want := range []string{
 		"<0.1% (based on 1/3 requests), 1 of 10000 input tokens cached",
@@ -286,7 +286,7 @@ func TestUsageCommandComparisonWithNoProviderReport(t *testing.T) {
 		{llm.CacheComparisonRetriedWithoutID, "retried without comparison after a cache-field rejection"},
 	} {
 		var out bytes.Buffer
-		u := UI{display: newHistoryWriter(&out), runner: diagnosticRunner{status: tc.status}}
+		u := UI{runner: diagnosticRunner{status: tc.status}, view: TerminalView{display: newHistoryWriter(&out)}}
 		u.handleUsageCommand([]string{"/usage"})
 		_, line, found := strings.Cut(out.String(), "Last cache comparison: ")
 		if found != (tc.want != "") || !strings.HasPrefix(line, tc.want) {
@@ -319,7 +319,7 @@ func TestUsageHelpListsCommand(t *testing.T) {
 		t.Fatal("usage without slash missing")
 	}
 	var output bytes.Buffer
-	u := &UI{display: newHistoryWriter(&output), width: 100}
+	u := &UI{view: TerminalView{display: newHistoryWriter(&output), width: 100}}
 	u.printCommandHelp(nil)
 	if !strings.Contains(output.String(), "/usage") {
 		t.Fatalf("help list missing /usage:\n%s", output.String())

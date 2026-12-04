@@ -18,8 +18,8 @@ func (statusRunner) RefreshContext(context.Context)      {}
 
 func TestStartupHeaderOmitsToolSummary(t *testing.T) {
 	var out bytes.Buffer
-	u := &UI{runner: statusRunner{}, display: newHistoryWriter(&out), width: 80, statusActive: true}
-	u.printHeader()
+	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true}}
+	u.termView().PrintHeader()
 	got := out.String()
 	if strings.Contains(got, "Tools enabled:") || strings.Contains(got, "Tools disabled:") {
 		t.Fatal(got)

@@ -13,7 +13,7 @@ type thinkLabelStub struct {
 }
 
 func (s thinkLabelStub) Run(context.Context, string) error { return nil }
-func (s thinkLabelStub) ThinkingLevel() string              { return s.level }
+func (s thinkLabelStub) ThinkingLevel() string             { return s.level }
 func (s thinkLabelStub) ThinkingCapability() llm.ThinkingCapability {
 	return s.capability
 }

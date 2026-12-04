@@ -236,14 +236,10 @@ func countAllowSelected(selected map[int]int) int {
 	return n
 }
 
-// allowedModelsReader is the optional manager capability for the roster.
-// control.Host implements it; test doubles may not.
-type allowedModelsReader interface {
+// allowedModelsController is the optional manager capability for reading and
+// updating the sub-agent allowed-models roster.
+type allowedModelsController interface {
 	AllowedAgentModels() []config.AllowedAgentModel
-}
-
-// allowedModelsWriter is the optional manager capability to update the roster.
-type allowedModelsWriter interface {
 	SetAllowedAgentModels([]config.AllowedAgentModel)
 }
 
@@ -299,11 +295,13 @@ func (u *UI) chooseAllowProvider(ctx context.Context) {
 				disabled[labels[i]] = true
 			}
 		}
-		u.input.setRaw(true)
-		u.beginRawSelector()
-		label, accepted, err := selectOptionWithDisabled(u.input, u.themedSelectorWriter(), labels, disabled, "", min(12, max(3, u.height-6)), u.width, ColorEnabled(u.out), "Allowed sub-agent models | Enter: edit | Esc: close", false)
-		u.input.setRaw(false)
-		u.endRawSelector()
+		var label string
+		var accepted bool
+		var err error
+		_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+			label, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, "", min(12, max(3, u.view.height-6)), u.view.width, ColorEnabled(u.view.out), "Allowed sub-agent models | Enter: edit | Esc: close", false)
+			return nil
+		})
 		if err != nil || !accepted {
 			return
 		}
@@ -320,8 +318,8 @@ func (u *UI) chooseAllowProvider(ctx context.Context) {
 }
 
 func (u *UI) currentAllowProvider() string {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
 	return strings.TrimSpace(u.provider)
 }
 
@@ -329,7 +327,7 @@ func (u *UI) currentAllowedForProvider(provider string) []config.AllowedAgentMod
 	if u.manager == nil {
 		return nil
 	}
-	reader, ok := u.manager.(allowedModelsReader)
+	reader, ok := u.manager.(allowedModelsController)
 	if !ok {
 		return nil
 	}
@@ -352,7 +350,7 @@ func (u *UI) listAllowModels(provider string) {
 	var entries []config.AllowedAgentModel
 	if provider != "" {
 		entries = u.currentAllowedForProvider(provider)
-	} else if reader, ok := u.manager.(allowedModelsReader); ok {
+	} else if reader, ok := u.manager.(allowedModelsController); ok {
 		entries = reader.AllowedAgentModels()
 	}
 	label := u.providerLabel(provider)
@@ -360,14 +358,14 @@ func (u *UI) listAllowModels(provider string) {
 		label = "all providers"
 	}
 	if len(entries) == 0 {
-		u.printSystemMessage(dim + "No allowed models for " + sanitizeDiffLine(label, "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
+		u.view.PrintSystemMessage(dim + "No allowed models for " + sanitizeDiffLine(label, "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
 		return
 	}
 	var lines []string
 	for _, entry := range entries {
 		lines = append(lines, fmt.Sprintf("  %s  %s", roleBadge(entry.Role), sanitizeDiffLine(entry.Provider+"/"+entry.Model, "<ESC>")))
 	}
-	u.printSystemMessage(dim + "Allowed models for " + sanitizeDiffLine(label, "<ESC>") + " (" + fmt.Sprint(len(entries)) + "):" + reset + "\n" + strings.Join(lines, "\n"))
+	u.view.PrintSystemMessage(dim + "Allowed models for " + sanitizeDiffLine(label, "<ESC>") + " (" + fmt.Sprint(len(entries)) + "):" + reset + "\n" + strings.Join(lines, "\n"))
 }
 
 func roleBadge(role string) string {
@@ -385,23 +383,19 @@ func roleBadge(role string) string {
 
 func (u *UI) clearAllowModels(provider string) {
 	if provider == "" {
-		u.printSystemMessage(yellow + "Provider is unknown." + reset)
+		u.view.PrintSystemMessage(yellow + "Provider is unknown." + reset)
 		return
 	}
 	if u.manager == nil {
-		u.printSystemMessage(yellow + "Agent tabs are unavailable." + reset)
+		u.view.PrintSystemMessage(yellow + "Agent tabs are unavailable." + reset)
 		return
 	}
-	reader, ok := u.manager.(allowedModelsReader)
+	ctrl, ok := u.manager.(allowedModelsController)
 	if !ok {
-		u.printSystemMessage(yellow + "Allowed models are unavailable in this mode." + reset)
+		u.view.PrintSystemMessage(yellow + "Allowed models are unavailable in this mode." + reset)
 		return
 	}
-	writer, ok := u.manager.(allowedModelsWriter)
-	if !ok {
-		u.printSystemMessage(yellow + "Allowed models are unavailable in this mode." + reset)
-		return
-	}
+	reader, writer := ctrl, ctrl
 	var kept []config.AllowedAgentModel
 	for _, entry := range reader.AllowedAgentModels() {
 		if provider != "*" && entry.Provider != provider {
@@ -413,24 +407,24 @@ func (u *UI) clearAllowModels(provider string) {
 	}
 	writer.SetAllowedAgentModels(kept)
 	u.persistAllowModelsPreference(kept)
-	u.printSystemMessage(green + "Cleared allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
+	u.view.PrintSystemMessage(green + "Cleared allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
 }
 
 func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	if !u.activeAgentConfigurable() {
 		return
 	}
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	runner := u.runner
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if provider == "" {
-		u.printSystemMessage(yellow + "Provider is unknown." + reset)
+		u.view.PrintSystemMessage(yellow + "Provider is unknown." + reset)
 		return
 	}
 	var models []string
 	var err error
 	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	u.input.setCancel(cancel)
+	u.inputController.SetCancel(cancel)
 	if available, hint := u.providerSetupStatus(provider); !available {
 		err = fmt.Errorf("%s", hint)
 	} else if provider == u.currentAllowProvider() {
@@ -439,9 +433,9 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 		} else {
 			err = fmt.Errorf("model discovery unavailable")
 		}
-	} else if u.providerFactory != nil {
+	} else if u.providers.factory != nil {
 		var prepared llm.Provider
-		prepared, _, err = u.providerFactory(fetchCtx, provider)
+		prepared, _, err = u.providers.factory(fetchCtx, provider)
 		if err == nil {
 			if lister, ok := prepared.(llm.ModelLister); ok {
 				models, err = lister.Models(fetchCtx)
@@ -452,13 +446,13 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	} else {
 		err = fmt.Errorf("provider preparation unavailable")
 	}
-	u.input.setCancel(nil)
+	u.inputController.SetCancel(nil)
 	cancel()
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		u.printSystemMessage(yellow + "Unable to discover models: " + sanitizeDiffLine(err.Error(), "<ESC>") + ". Saved selections are preserved." + reset)
+		u.view.PrintSystemMessage(yellow + "Unable to discover models: " + sanitizeDiffLine(err.Error(), "<ESC>") + ". Saved selections are preserved." + reset)
 	}
 	missing := map[string]bool{}
 	for _, entry := range u.currentAllowedForProvider(provider) {
@@ -468,14 +462,14 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 		}
 	}
 	if len(models) == 0 {
-		u.printSystemMessage(dim + "No models available for " + u.providerLabel(provider) + reset)
+		u.view.PrintSystemMessage(dim + "No models available for " + u.providerLabel(provider) + reset)
 		return
 	}
 	sorted := append([]string(nil), models...)
 	sort.Strings(sorted)
 	// Build initial selection from current roster for this provider.
 	initial := make(map[int]int)
-	if reader, ok := u.manager.(allowedModelsReader); ok {
+	if reader, ok := u.manager.(allowedModelsController); ok {
 		byModel := map[string]string{}
 		for _, entry := range reader.AllowedAgentModels() {
 			if entry.Provider == provider {
@@ -488,26 +482,28 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 			}
 		}
 	}
-	visible := min(12, max(3, u.height-6))
-	u.input.setRaw(true)
-	u.beginRawSelector()
+	visible := min(12, max(3, u.view.height-6))
 	displayModels := append([]string(nil), sorted...)
 	for i, name := range sorted {
 		if missing[name] {
 			displayModels[i] += " (not listed)"
 		}
 	}
-	selected, accepted, selErr := selectAllowModels(u.input, u.themedSelectorWriter(), displayModels, initial, visible, u.width, ColorEnabled(u.out), provider)
-	u.input.setRaw(false)
-	u.endRawSelector()
+	var selected map[int]int
+	var accepted bool
+	var selErr error
+	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
+		selected, accepted, selErr = selectAllowModels(in, u.termView().ThemedSelectorWriter(), displayModels, initial, visible, u.view.width, ColorEnabled(u.view.out), provider)
+		return nil
+	})
 	if selErr != nil {
 		if ctx.Err() == nil {
-			u.printSystemMessage(yellow + "Allowed model selection failed: " + sanitizeDiffLine(selErr.Error(), "<ESC>") + reset)
+			u.view.PrintSystemMessage(yellow + "Allowed model selection failed: " + sanitizeDiffLine(selErr.Error(), "<ESC>") + reset)
 		}
 		return
 	}
 	if !accepted {
-		u.printSystemMessage(dim + "Allowed model selection cancelled." + reset)
+		u.view.PrintSystemMessage(dim + "Allowed model selection cancelled." + reset)
 		return
 	}
 	var chosen []config.AllowedAgentModel
@@ -526,7 +522,7 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	}
 	// Merge with other providers' entries so saving for one provider keeps the rest.
 	var merged []config.AllowedAgentModel
-	if reader, ok := u.manager.(allowedModelsReader); ok {
+	if reader, ok := u.manager.(allowedModelsController); ok {
 		for _, entry := range reader.AllowedAgentModels() {
 			if provider != "*" && entry.Provider != provider {
 				merged = append(merged, entry)
@@ -537,12 +533,12 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	if merged == nil {
 		merged = []config.AllowedAgentModel{}
 	}
-	if writer, ok := u.manager.(allowedModelsWriter); ok {
+	if writer, ok := u.manager.(allowedModelsController); ok {
 		writer.SetAllowedAgentModels(merged)
 	}
 	u.persistAllowModelsPreference(merged)
 	if len(chosen) == 0 {
-		u.printSystemMessage(green + "Allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + " cleared. When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
+		u.view.PrintSystemMessage(green + "Allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + " cleared. When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
 		return
 	}
 	sort.Slice(chosen, func(i, j int) bool { return chosen[i].Model < chosen[j].Model })
@@ -550,8 +546,8 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	for _, entry := range chosen {
 		parts = append(parts, entry.Model+"("+entry.Role+")")
 	}
-	u.printSystemMessage(green + "Allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + ": " + sanitizeDiffLine(strings.Join(parts, ", "), "<ESC>") + reset)
-	u.printSystemMessage(dim + "main will call list_allow_agent_models to pick by hardness: hard->smart, routine->balanced, trivial->cheap" + reset)
+	u.view.PrintSystemMessage(green + "Allowed models for " + sanitizeDiffLine(u.providerLabel(provider), "<ESC>") + ": " + sanitizeDiffLine(strings.Join(parts, ", "), "<ESC>") + reset)
+	u.view.PrintSystemMessage(dim + "main will call list_allow_agent_models to pick by hardness: hard->smart, routine->balanced, trivial->cheap" + reset)
 }
 
 func (u *UI) persistAllowModelsPreference(entries []config.AllowedAgentModel) {
@@ -560,6 +556,6 @@ func (u *UI) persistAllowModelsPreference(entries []config.AllowedAgentModel) {
 		return
 	}
 	if err := writer.PersistAllowedAgentModels(entries); err != nil {
-		u.printSystemMessage(yellow + "Changes apply to this session only; unable to persist allowed models: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		u.view.PrintSystemMessage(yellow + "Changes apply to this session only; unable to persist allowed models: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }

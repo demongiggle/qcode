@@ -39,13 +39,13 @@ type cachedHistoryLine struct {
 	end  int // Exclusive end of this logical line in the wrapped rows.
 }
 
-func (u *UI) renderHistoryRowsLocked(snapshot historySnapshot) []historyRow {
-	cache := &u.rowCache
-	if view := u.views[u.activeAgent]; view != nil {
+func (v *TerminalView) RenderHistoryRowsLocked(snapshot historySnapshot) []historyRow {
+	cache := &v.rowCache
+	if view := v.activeView(); view != nil {
 		cache = &view.rowCache
 	}
-	rows := cache.render(snapshot, u.width, u.outputTheme())
-	if u.fixedInput {
+	rows := cache.render(snapshot, v.width, v.OutputTheme())
+	if v.fixedInput {
 		// The composer owns its separator. Omit trailing blank display rows
 		// so newline-terminated output does not add a second gap. The cache
 		// and retained transcript keep every original line.

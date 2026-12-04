@@ -214,20 +214,16 @@ func formatTip(width int, colorEnabled bool) string {
 	return tipVivid + line + reset
 }
 
-// printTip prints the startup tip below the header logo.
-func (u *UI) printTip() {
-	color := false
-	if u.out != nil {
-		color = ColorEnabled(u.out)
-	}
-	formatted := formatTip(u.width, color)
+// PrintTip prints the startup tip below the header logo.
+func (v *TerminalView) PrintTip() {
+	formatted := formatTip(v.width, v.ColorEnabled())
 	if formatted == "" {
 		return
 	}
-	if transcript.Grouped(u.display) {
-		u.printSystemMessage(formatted)
+	if transcript.Grouped(v.display) {
+		v.PrintSystemMessage(formatted)
 	} else {
-		fmt.Fprintln(u.display, formatted)
-		fmt.Fprintln(u.display)
+		fmt.Fprintln(v.display, formatted)
+		fmt.Fprintln(v.display)
 	}
 }

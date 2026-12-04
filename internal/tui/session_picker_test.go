@@ -740,7 +740,7 @@ func TestResumeAllowsConcurrentSessionAndReportsMetadataProblems(t *testing.T) {
 	if u.persistence.Current().ID != snap.ID {
 		t.Fatal("metadata problem blocked restore")
 	}
-	if !strings.Contains(strings.Join(u.display.Lines(), "\n"), "Session metadata:") {
+	if !strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "Session metadata:") {
 		t.Fatal("metadata error not reported")
 	}
 }

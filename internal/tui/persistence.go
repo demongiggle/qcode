@@ -91,15 +91,15 @@ func (u *UI) EnableSessions(store *session.Store, builders SessionBuilders) erro
 }
 
 func (u *UI) installSessionService(store *session.Store, snap session.Snapshot, builders SessionBuilders) {
-	store.SetDefaultSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return FilterSnapshot(u.redaction, snap) })
-	store.SetDefaultNameFilter(func(name string) string { return u.redaction.Text(redaction.Persistence, name) })
+	store.SetDefaultSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return FilterSnapshot(u.view.redaction, snap) })
+	store.SetDefaultNameFilter(func(name string) string { return u.view.redaction.Text(redaction.Persistence, name) })
 	adapter := sessionAdapter{ui: u, SessionBuilders: builders}
-	u.presentationMu.Lock()
+	u.remote.presentationMu.Lock()
 	u.persistence = &sessionPersistence{
 		Service: session.NewService(store, snap, adapter),
 		store:   store, requests: make(chan struct{}, 1),
 	}
-	u.presentationMu.Unlock()
+	u.remote.presentationMu.Unlock()
 }
 
 func presentationData(attachment *session.Attachment) (json.RawMessage, error) {
@@ -117,27 +117,24 @@ func presentationData(attachment *session.Attachment) (json.RawMessage, error) {
 }
 
 func (u *UI) snapshotPresentation() savedPresentation {
-	u.screenMu.Lock()
-	s := savedPresentation{Active: u.activeAgent, Verbose: u.verbose, Drafts: map[string]string{}}
-	for id, draft := range u.drafts {
-		s.Drafts[id] = draft
-	}
+	u.view.mu.Lock()
+	s := savedPresentation{Active: u.activeAgent, Verbose: u.verbose, Drafts: u.inputController.DraftsSnapshot()}
 	var views []*agentView
 	for _, v := range u.views {
 		views = append(views, v)
 	}
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	for _, v := range views {
 		// The renderer writes through screenMu, so acquire its lock first.
 		v.response.stateMu.Lock()
 		v.response.diffMu.Lock()
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		h := v.display.history
 		h.mu.Lock()
 		if v.id == "main" {
-			s.ConsultationCursor = u.consultationCursor
-			s.DelegationCursor = u.delegationCursor
-			s.SteeringCursor = u.steeringCursor
+			s.ConsultationCursor = u.cursors.consultation
+			s.DelegationCursor = u.cursors.delegation
+			s.SteeringCursor = u.cursors.steering
 		}
 		sv := savedView{ID: v.id, Provider: v.provider, Model: v.model, Unseen: v.unseen,
 			Browsing: v.viewport.browsing, AnchorLine: v.viewport.anchor.line, AnchorColumn: v.viewport.anchor.column,
@@ -151,7 +148,7 @@ func (u *UI) snapshotPresentation() savedPresentation {
 			sv.Table = append(sv.Table, savedTableLine{line.text, line.newline})
 		}
 		h.mu.Unlock()
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		v.response.diffMu.Unlock()
 		v.response.stateMu.Unlock()
 		s.Views = append(s.Views, sv)
@@ -262,9 +259,9 @@ func (u *UI) pollSessionSave() error {
 
 func (a sessionAdapter) Revision() uint64 {
 	u := a.ui
-	u.presentationMu.Lock()
-	defer u.presentationMu.Unlock()
-	return u.presentationSequence
+	u.remote.presentationMu.Lock()
+	defer u.remote.presentationMu.Unlock()
+	return u.remote.presentationSequence
 }
 
 func (a sessionAdapter) Agents() []session.Summary {
@@ -346,7 +343,7 @@ func (a sessionAdapter) Checkpoint() (session.Checkpoint, bool, error) {
 
 func (u *UI) reportSave(err error) {
 	if u.persistence != nil && u.persistence.ReportSave(err) {
-		u.printSystemMessage(yellow + "Session save failed: " + err.Error() + reset)
+		u.view.PrintSystemMessage(yellow + "Session save failed: " + err.Error() + reset)
 	}
 }
 
@@ -375,9 +372,9 @@ func (u *UI) watchSessions() func() {
 
 func (u *UI) requestSessionSave() {
 	// Agent events can arrive while startup is installing persistence.
-	u.presentationMu.Lock()
+	u.remote.presentationMu.Lock()
 	p := u.persistence
-	u.presentationMu.Unlock()
+	u.remote.presentationMu.Unlock()
 	if p != nil {
 		select {
 		case p.requests <- struct{}{}:
@@ -409,7 +406,7 @@ func (u *UI) resumeSession() {
 func (u *UI) resumeSessionID(requestedID string) {
 	p := u.persistence
 	if p == nil {
-		u.printSystemMessage("Session resume is unavailable.")
+		u.view.PrintSystemMessage("Session resume is unavailable.")
 		return
 	}
 	currentID := p.Current().ID
@@ -420,22 +417,21 @@ func (u *UI) resumeSessionID(requestedID string) {
 	if id == "" {
 		choices, err := p.List()
 		if err != nil {
-			u.printSystemMessage("Cannot list sessions: " + err.Error())
+			u.view.PrintSystemMessage("Cannot list sessions: " + err.Error())
 			return
 		}
 		if len(choices) == 0 {
-			u.printSystemMessage("No saved sessions for this workspace.")
+			u.view.PrintSystemMessage("No saved sessions for this workspace.")
 			return
 		}
-		u.input.setRaw(true)
-		u.beginRawSelector()
 		var accepted bool
-		id, accepted, err = u.pickSession(choices, u.restoreSession)
-		u.input.setRaw(false)
-		u.endRawSelector()
-		u.repaintActive()
+		_ = u.inputCtrl().RunRawSelector(func(*interruptReader) error {
+			id, accepted, err = u.pickSession(choices, u.restoreSession)
+			return nil
+		})
+		u.termView().RepaintActive()
 		if err != nil {
-			u.printSystemMessage(err.Error())
+			u.view.PrintSystemMessage(err.Error())
 			return
 		}
 		if !accepted {
@@ -447,13 +443,13 @@ func (u *UI) resumeSessionID(requestedID string) {
 		}
 	} else {
 		if err := u.restoreSession(id); err != nil {
-			u.printSystemMessage("Cannot resume: " + err.Error())
+			u.view.PrintSystemMessage("Cannot resume: " + err.Error())
 			return
 		}
 	}
 	u.activateRestoredTab()
 	if _, err := p.store.LoadMetadata(id); err != nil {
-		u.printSystemMessage("Session metadata: " + err.Error())
+		u.view.PrintSystemMessage("Session metadata: " + err.Error())
 	}
 }
 
@@ -535,7 +531,7 @@ func (a sessionAdapter) prepared(stage *stagedAgentViews, manager AgentControlle
 
 func (u *UI) installSession(stage *stagedAgentViews, manager AgentController, runner Runner, presentation savedPresentation, fresh bool) {
 	u.shutdownAgentManager()
-	u.screenMu.Lock()
+	u.view.mu.Lock()
 	u.views = stage.views
 	stage.views = nil
 	for _, v := range u.views {
@@ -547,15 +543,11 @@ func (u *UI) installSession(stage *stagedAgentViews, manager AgentController, ru
 	label := u.setRunnerLocked(runner)
 	u.manager = manager
 	if fresh {
-		u.queue = queuePanel{}
-		u.deferredInteractions = make(map[string]bool)
-		u.observedTaskID = ""
+		u.view.queue = queuePanel{}
 	}
-	u.screenMu.Unlock()
+	u.view.mu.Unlock()
 	if fresh {
-		u.tabMu.Lock()
-		u.pendingTab = 0
-		u.tabMu.Unlock()
+		u.inputController.ResetInteractions()
 	}
 	u.applyRunnerPresentation(runner, label)
 	u.startAgentEvents(manager)
@@ -564,29 +556,26 @@ func (u *UI) installSession(stage *stagedAgentViews, manager AgentController, ru
 
 func (u *UI) applySessionPresentationLocked(presentation savedPresentation) {
 	u.activeAgent = presentation.Active
-	u.drafts = presentation.Drafts
-	if u.drafts == nil {
-		u.drafts = map[string]string{}
-	}
+	u.inputController.ReplaceDrafts(presentation.Drafts)
 	u.verbose = presentation.Verbose
-	u.consultationCursor = presentation.ConsultationCursor
-	u.delegationCursor = presentation.DelegationCursor
-	u.steeringCursor = presentation.SteeringCursor
+	u.cursors.consultation = presentation.ConsultationCursor
+	u.cursors.delegation = presentation.DelegationCursor
+	u.cursors.steering = presentation.SteeringCursor
 }
 
 func (u *UI) selectAgentViewLocked() {
 	v := u.views[u.activeAgent]
-	u.display = v.display
-	u.responseWriter = v.response
+	u.view.display = v.display
+	u.view.responseWriter = v.response
 	u.provider = v.provider
 	u.model = v.model
-	u.onSkills = v.onSkills
+	u.skills.onSkills = v.onSkills
 }
 
 func (u *UI) activateRestoredTab() {
 	u.updateActiveCancellation()
-	u.repaintActive()
-	if draft := u.drafts[u.activeAgent]; draft != "" {
-		u.input.injectDraft(draft)
+	u.termView().RepaintActive()
+	if draft := u.inputController.Draft(u.activeAgent); draft != "" {
+		u.inputController.InjectDraft(draft)
 	}
 }

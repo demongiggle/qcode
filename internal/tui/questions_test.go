@@ -23,7 +23,7 @@ func TestAgentQuestionerUsesUIAndInteractionBroker(t *testing.T) {
 			host := control.NewHost(context.Background(), 1)
 			defer host.Shutdown()
 			live := New(nil, nil, nil, "test", "model", ".")
-			live.terminal = lineedit.NewTerminal(readWriter{Reader: live.input, Writer: io.Discard}, inputPrompt)
+			live.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: live.inputController.input, Writer: io.Discard}, inputPrompt)
 			live.activeAgent = "main"
 			live.setTestAgentManager(host)
 			questioner := live.AgentQuestioner("main")
@@ -35,7 +35,7 @@ func TestAgentQuestionerUsesUIAndInteractionBroker(t *testing.T) {
 				result <- questionResult{answers: answers, err: err}
 			}()
 			deadline := time.Now().Add(time.Second)
-			for !live.hasPendingQuestion("main") || len(host.PendingInteractions()) == 0 {
+			for !live.inputController.HasPendingQuestion("main") || len(host.PendingInteractions()) == 0 {
 				if time.Now().After(deadline) {
 					t.Fatal("restored question did not reach the live UI and broker")
 				}
@@ -44,11 +44,11 @@ func TestAgentQuestionerUsesUIAndInteractionBroker(t *testing.T) {
 			want := "SQLite"
 			if surface == "terminal" {
 				var wake [2]byte
-				if _, err := io.ReadFull(live.input, wake[:]); err != nil {
+				if _, err := io.ReadFull(live.inputController.input, wake[:]); err != nil {
 					t.Fatal(err)
 				}
-				live.input.route([]byte("1\r"))
-				live.handlePendingQuestions(ctx)
+				live.inputController.input.route([]byte("1\r"))
+				live.inputCtrl().HandlePendingQuestions(ctx)
 			} else {
 				want = "Postgres"
 				interaction := host.PendingInteractions()[0]
@@ -70,12 +70,12 @@ func TestAgentQuestionerUsesUIAndInteractionBroker(t *testing.T) {
 
 func TestQuestionnaireDefersForTabSwitch(t *testing.T) {
 	input := newInterruptReader(nil)
-	u := &UI{input: input, display: newHistoryWriter(io.Discard), drafts: map[string]string{"main": "unfinished prompt"}, activeAgent: "main", width: 80}
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
-	input.setTabHandler(u.requestTabSwitch)
+	u := &UI{inputController: InputController{input: input, drafts: map[string]string{"main": "unfinished prompt"}}, activeAgent: "main", view: TerminalView{display: newHistoryWriter(io.Discard), width: 80}}
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
+	input.setTabHandler(u.inputCtrl().RequestTabSwitch)
 	result := make(chan error, 1)
 	go func() {
-		_, _, err := u.runQuestionnaireProgress(context.Background(), []question.Question{{Text: "Which flow?", AllowCustom: true}}, 0, nil, "Cancel", true)
+		_, _, err := u.inputCtrl().RunQuestionnaireProgress(context.Background(), []question.Question{{Text: "Which flow?", AllowCustom: true}}, 0, nil, "Cancel", true)
 		result <- err
 	}()
 	input.route([]byte(ctrlPageDownSequence))
@@ -87,20 +87,20 @@ func TestQuestionnaireDefersForTabSwitch(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("tab switch did not release questionnaire")
 	}
-	if u.pendingTab != 1 || u.drafts["main"] != "unfinished prompt" {
-		t.Fatalf("pending tab or draft lost: tab=%d drafts=%v", u.pendingTab, u.drafts)
+	if u.inputController.pendingTab != 1 || u.inputController.drafts["main"] != "unfinished prompt" {
+		t.Fatalf("pending tab or draft lost: tab=%d drafts=%v", u.inputController.pendingTab, u.inputController.drafts)
 	}
 }
 
 func TestQuestionnaireRestoresInterruptedDraft(t *testing.T) {
 	input := newInterruptReader(nil)
-	u := &UI{input: input, display: newHistoryWriter(io.Discard), drafts: map[string]string{}, activeAgent: "main", width: 80}
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
+	u := &UI{inputController: InputController{input: input, drafts: map[string]string{}}, activeAgent: "main", view: TerminalView{display: newHistoryWriter(io.Discard), width: 80}}
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
 	request := &questionRequest{agentID: "main", questions: []question.Question{{Text: "Which flow?", AllowCustom: true}}, draft: "unfinished prompt", ctx: context.Background(), result: make(chan questionResult, 1)}
-	u.questions = []*questionRequest{request}
+	u.inputController.questions = []*questionRequest{request}
 	done := make(chan struct{})
 	go func() {
-		u.handlePendingQuestions(context.Background())
+		u.inputCtrl().HandlePendingQuestions(context.Background())
 		close(done)
 	}()
 	input.route([]byte("OAuth\r"))
@@ -113,8 +113,8 @@ func TestQuestionnaireRestoresInterruptedDraft(t *testing.T) {
 	if result.err != nil || len(result.answers) != 1 || result.answers[0] != "OAuth" {
 		t.Fatalf("answer = %+v", result)
 	}
-	if u.drafts["main"] != "unfinished prompt" {
-		t.Fatalf("draft = %q", u.drafts["main"])
+	if u.inputController.drafts["main"] != "unfinished prompt" {
+		t.Fatalf("draft = %q", u.inputController.drafts["main"])
 	}
 	restored := make([]byte, len(request.draft))
 	if _, err := io.ReadFull(input, restored); err != nil || string(restored) != request.draft {
@@ -232,7 +232,7 @@ func TestFormatQuestionWithOptionDescription(t *testing.T) {
 
 func TestQuestionnaireHistoryReflowsNumberedChoices(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.width = 40
+	u.view.width = 40
 	item := question.Question{
 		Text: "Should the skill instruct qcode to search the docs directory first, or does it know specific file paths/structure to navigate directly?",
 		Options: []string{
@@ -245,7 +245,7 @@ func TestQuestionnaireHistoryReflowsNumberedChoices(t *testing.T) {
 	}
 	result, frames := startQuestionnaire(t, u, []question.Question{item})
 	waitQuestionnaireFrame(t, frames, "Answer 1/1>")
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 1 || got.answers[0] != item.Options[1] {
@@ -256,7 +256,7 @@ func TestQuestionnaireHistoryReflowsNumberedChoices(t *testing.T) {
 	}
 	for _, width := range []int{20, 60, 96} {
 		var rows []string
-		for _, row := range historyRows(u.display.Snapshot(), width) {
+		for _, row := range historyRows(u.view.display.Snapshot(), width) {
 			rows = append(rows, plainHistoryText(row.text))
 		}
 		transcript := strings.Join(rows, "\n")
@@ -299,13 +299,13 @@ these questions.`
 
 func TestEscapeDefersQuestionWithoutAnswering(t *testing.T) {
 	input := newInterruptReader(nil)
-	u := &UI{input: input, display: newHistoryWriter(io.Discard), drafts: map[string]string{"main": "unfinished draft"}, deferredInteractions: make(map[string]bool), activeAgent: "main", width: 80}
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
-	u.terminal.SubmitOnEscape = func() bool { return true }
+	u := &UI{inputController: InputController{input: input, drafts: map[string]string{"main": "unfinished draft"}, deferredInteractions: make(map[string]bool)}, activeAgent: "main", view: TerminalView{display: newHistoryWriter(io.Discard), width: 80}}
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: input, Writer: io.Discard}, "> ")
+	u.inputController.terminal.SubmitOnEscape = func() bool { return true }
 	request := &questionRequest{agentID: "main", questions: []question.Question{{Text: "Which flow?", AllowCustom: true}}, draft: "unfinished draft", ctx: context.Background(), result: make(chan questionResult, 1)}
-	u.questions = []*questionRequest{request}
+	u.inputController.questions = []*questionRequest{request}
 	done := make(chan bool, 1)
-	go func() { done <- u.handlePendingQuestions(context.Background()) }()
+	go func() { done <- u.inputCtrl().HandlePendingQuestions(context.Background()) }()
 	input.route([]byte{29}) // interruptReader's decoded standalone Escape.
 	select {
 	case handled := <-done:
@@ -315,7 +315,7 @@ func TestEscapeDefersQuestionWithoutAnswering(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Escape did not open composer")
 	}
-	if !u.deferredInteractions["main"] || len(u.questions) != 1 || u.drafts["main"] != "unfinished draft" {
+	if !u.inputController.deferredInteractions["main"] || len(u.inputController.questions) != 1 || u.inputController.drafts["main"] != "unfinished draft" {
 		t.Fatal("deferred interaction/draft lost")
 	}
 	select {
@@ -327,17 +327,17 @@ func TestEscapeDefersQuestionWithoutAnswering(t *testing.T) {
 
 func startQuestionnaire(t *testing.T, u *UI, questions []question.Question) (<-chan questionResult, <-chan string) {
 	t.Helper()
-	u.input = newInterruptReader(nil)
-	u.input.setPageHandler(u.showPage)
-	u.input.setScrollHandler(u.showScroll)
-	u.input.setHistoryBoundaryHandler(u.showHistoryBoundary)
-	u.input.setTabHandler(u.requestTabSwitch)
-	u.terminal = lineedit.NewTerminal(readWriter{Reader: u.input, Writer: io.Discard}, inputPrompt)
-	u.terminal.SubmitOnEscape = func() bool { return true }
-	u.terminal.KeyHandler = u.handlePendingPanelKey
+	u.inputController.input = newInterruptReader(nil)
+	u.inputController.input.setPageHandler(u.termView().ShowPage)
+	u.inputController.input.setScrollHandler(u.termView().ShowScroll)
+	u.inputController.input.setHistoryBoundaryHandler(u.termView().ShowHistoryBoundary)
+	u.inputController.input.setTabHandler(u.inputCtrl().RequestTabSwitch)
+	u.inputController.terminal = lineedit.NewTerminal(readWriter{Reader: u.inputController.input, Writer: io.Discard}, inputPrompt)
+	u.inputController.terminal.SubmitOnEscape = func() bool { return true }
+	u.inputController.terminal.KeyHandler = u.termView().HandlePendingPanelKey
 	frames := make(chan string, 16)
-	u.terminal.RenderInput = func(prompt, line string, pos int) {
-		u.renderInput(prompt, line, pos)
+	u.inputController.terminal.RenderInput = func(prompt, line string, pos int) {
+		u.termView().RenderInput(prompt, line, pos)
 		plainPrompt := plainHistoryText(prompt)
 		if strings.HasPrefix(plainPrompt, "Answer ") || strings.HasPrefix(plainPrompt, "Submit ") {
 			select {
@@ -351,7 +351,7 @@ func startQuestionnaire(t *testing.T, u *UI, questions []question.Question) (<-c
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		answers, _, err := u.runQuestionnaireProgress(ctx, questions, 0, nil, "Ctrl+C cancels this request.", true)
+		answers, _, err := u.inputCtrl().RunQuestionnaireProgress(ctx, questions, 0, nil, "Ctrl+C cancels this request.", true)
 		result <- questionResult{answers: answers, err: err}
 	}()
 	t.Cleanup(func() {
@@ -366,9 +366,9 @@ func startQuestionnaire(t *testing.T, u *UI, questions []question.Question) (<-c
 }
 
 func questionnaireFrame(u *UI) string {
-	u.screenMu.Lock()
-	defer u.screenMu.Unlock()
-	return strings.Join(u.inputScreenRows, "\n")
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	return strings.Join(u.view.inputScreenRows, "\n")
 }
 
 func waitQuestionnaireFrame(t *testing.T, frames <-chan string, text string) string {
@@ -394,12 +394,12 @@ func TestInlineQuestionVisibleWhileHistoryPaused(t *testing.T) {
 	manager.latest = map[string]string{"main": strings.Repeat("a long submitted prompt ", 20)}
 	manager.queued = map[string][]session.QueuedPrompt{"main": {{RequestID: "queued", Prompt: "queued task"}}}
 	for i := 0; i < 60; i++ {
-		u.display.AddLine("earlier conversation")
+		u.view.display.AddLine("earlier conversation")
 	}
-	u.renderInput(inputPrompt, "", 0)
-	u.showPage(1)
-	u.toggleQueuePanel()
-	before := *u.activeViewportLocked()
+	u.termView().RenderInput(inputPrompt, "", 0)
+	u.termView().ShowPage(1)
+	u.termView().ToggleQueuePanel()
+	before := *u.termView().ActiveViewportLocked()
 	result, frames := startQuestionnaire(t, u, []question.Question{{Text: "Which database?", Options: []string{"SQLite", "Postgres"}, AllowCustom: true}})
 	frame := waitQuestionnaireFrame(t, frames, "Answer 1/1>")
 	for _, text := range []string{"Question 1/1", "Which database?", "1) SQLite", "2) Postgres"} {
@@ -407,12 +407,12 @@ func TestInlineQuestionVisibleWhileHistoryPaused(t *testing.T) {
 			t.Fatalf("missing %q while history is paused:\n%s", text, frame)
 		}
 	}
-	_, _ = u.display.Write([]byte("\rAsking the user (|)"))
-	u.drawTaskIndicator()
+	_, _ = u.view.display.Write([]byte("\rAsking the user (|)"))
+	u.termView().DrawTaskIndicator()
 	if !strings.Contains(questionnaireFrame(u), "Which database?") {
 		t.Fatal("activity repaint hid the question")
 	}
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 1 || got.answers[0] != "Postgres" {
@@ -421,20 +421,20 @@ func TestInlineQuestionVisibleWhileHistoryPaused(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("questionnaire did not accept answer")
 	}
-	if got := *u.activeViewportLocked(); got.browsing != before.browsing || got.anchor != before.anchor {
+	if got := *u.termView().ActiveViewportLocked(); got.browsing != before.browsing || got.anchor != before.anchor {
 		t.Fatalf("question changed history position: %+v, want %+v", got, before)
 	}
 	if strings.Contains(questionnaireFrame(u), "Answer 1/1>") {
 		t.Fatal("answer prompt was not cleared")
 	}
-	if !strings.Contains(strings.Join(u.display.Lines(), "\n"), "Which database?") {
+	if !strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "Which database?") {
 		t.Fatal("question was not recorded in history")
 	}
 }
 
 func TestInlineQuestionShowsLongChoicesOnShortTerminal(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.height, u.width = 12, 40
+	u.view.height, u.view.width = 12, 40
 	item := question.Question{Text: "Which database?", Options: []string{"SQLite", "Postgres", "MySQL", "MongoDB", "Redis", "DynamoDB"}, AllowCustom: true}
 	for range item.Options {
 		item.OptionDescriptions = append(item.OptionDescriptions, strings.Repeat("A longer description of this database. ", 3))
@@ -443,34 +443,34 @@ func TestInlineQuestionShowsLongChoicesOnShortTerminal(t *testing.T) {
 	waitQuestionnaireFrame(t, frames, "Answer 1/1>")
 	// Inline questions live in the transcript: the full text must be recorded
 	// even when the short screen only shows its tail.
-	transcript := strings.Join(u.display.Lines(), "\n")
+	transcript := strings.Join(u.view.display.Lines(), "\n")
 	for _, want := range append([]string{"Which database?"}, item.Options...) {
 		if !strings.Contains(transcript, want) {
 			t.Fatalf("short terminal did not record %q in output:\n%s", want, transcript)
 		}
 	}
-	u.input.route([]byte("6"))
+	u.inputController.input.route([]byte("6"))
 	waitQuestionnaireFrame(t, frames, "Answer 1/1> 6")
 	// History paging must keep the answer draft while reviewing the output.
 	for i := 0; i < 5; i++ {
-		u.input.route([]byte(pageUpSequence))
+		u.inputController.input.route([]byte(pageUpSequence))
 	}
 	if !strings.Contains(questionnaireFrame(u), "Answer 1/1> 6") {
 		t.Fatalf("paging lost the answer draft:\n%s", questionnaireFrame(u))
 	}
 	for i := 0; i < 5; i++ {
-		u.input.route([]byte(pageDownSequence))
+		u.inputController.input.route([]byte(pageDownSequence))
 	}
-	u.screenMu.Lock()
-	u.width, u.height = 20, 18
-	u.paintFixedLocked(0)
-	for _, row := range u.inputScreenRows {
-		if visibleWidth(row) > u.width {
+	u.view.mu.Lock()
+	u.view.width, u.view.height = 20, 18
+	u.termView().PaintFixedLocked(0)
+	for _, row := range u.view.inputScreenRows {
+		if visibleWidth(row) > u.view.width {
 			t.Errorf("resized row is too wide: %q", row)
 		}
 	}
-	u.screenMu.Unlock()
-	u.input.route([]byte("\r"))
+	u.view.mu.Unlock()
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 1 || got.answers[0] != "DynamoDB" {
@@ -489,13 +489,13 @@ func TestInlineQuestionShowsValidationFeedback(t *testing.T) {
 		{"\r", "Please enter an answer"},
 		{"unlisted\r", "Choose one of the listed options"},
 	} {
-		u.input.route([]byte(attempt.input))
+		u.inputController.input.route([]byte(attempt.input))
 		frame := waitQuestionnaireFrame(t, frames, attempt.feedback)
 		if !strings.Contains(frame, "Which database?") {
 			t.Fatal("validation feedback replaced the question")
 		}
 	}
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 1 || got.answers[0] != "Postgres" {
@@ -518,10 +518,10 @@ func TestInlineQuestionClearsOnCancelAndDeferral(t *testing.T) {
 		t.Run(action.name, func(t *testing.T) {
 			u, _ := layoutFixture(t)
 			u.manager.(*layoutManager).queued = map[string][]session.QueuedPrompt{"main": {{RequestID: "queued", Prompt: "queued task"}}}
-			u.queue.expanded = true
+			u.view.queue.expanded = true
 			result, frames := startQuestionnaire(t, u, []question.Question{{Text: "Which database?", AllowCustom: true}})
 			waitQuestionnaireFrame(t, frames, "Answer 1/1>")
-			u.input.route([]byte(action.input))
+			u.inputController.input.route([]byte(action.input))
 			select {
 			case got := <-result:
 				if !errors.Is(got.err, action.want) {
@@ -530,7 +530,7 @@ func TestInlineQuestionClearsOnCancelAndDeferral(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("questionnaire did not release the input")
 			}
-			if strings.Contains(questionnaireFrame(u), "Answer 1/1>") || !u.queue.expanded {
+			if strings.Contains(questionnaireFrame(u), "Answer 1/1>") || !u.view.queue.expanded {
 				t.Fatal("question panel or prompt remained, or previous queue state was lost")
 			}
 		})
@@ -539,19 +539,19 @@ func TestInlineQuestionClearsOnCancelAndDeferral(t *testing.T) {
 
 func TestInlineQuestionRedactsBeforeWrappingAndKeepsOriginalAnswer(t *testing.T) {
 	u, _ := layoutFixture(t)
-	u.width = 30
+	u.view.width = 30
 	policy, err := redaction.New(redaction.Config{}, []string{tuiTestSecret})
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.redaction = policy
+	u.view.redaction = policy
 	item := question.Question{Text: "Choose " + tuiTestSecret, Options: []string{tuiTestSecret, "safe"}, OptionDescriptions: []string{"Description " + tuiTestSecret}}
 	result, frames := startQuestionnaire(t, u, []question.Question{item})
 	frame := waitQuestionnaireFrame(t, frames, "Answer 1/1>")
 	if strings.Contains(frame, tuiTestSecret) || !strings.Contains(frame, redaction.Marker) {
 		t.Fatalf("question panel did not redact sensitive text:\n%s", frame)
 	}
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 1 || got.answers[0] != tuiTestSecret {
@@ -575,22 +575,22 @@ func TestQuestionnaireRevisitsAndReanswersPreviousQuestion(t *testing.T) {
 	questions := navigationQuestions()
 	result, frames := startQuestionnaire(t, u, questions)
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("small footprint\r"))
+	u.inputController.input.route([]byte("small footprint\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 
 	// Jump back to the first question, see the old answer, and replace it.
-	u.input.route([]byte("/1\r"))
+	u.inputController.input.route([]byte("/1\r"))
 	frame := waitQuestionnaireFrame(t, frames, "Answer 1/3>")
 	if !strings.Contains(frame, "Current answer: SQLite") {
 		t.Fatalf("previous answer not shown when revisiting:\n%s", frame)
 	}
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		want := []string{"Postgres", "small footprint", "Redis"}
@@ -605,14 +605,14 @@ func TestQuestionnaireRevisitsAndReanswersPreviousQuestion(t *testing.T) {
 func TestQuestionnaireStickyPanelStaysVisibleWhilePaging(t *testing.T) {
 	u, _ := layoutFixture(t)
 	for i := 0; i < 60; i++ {
-		u.display.AddLine("earlier conversation")
+		u.view.display.AddLine("earlier conversation")
 	}
 	result, frames := startQuestionnaire(t, u, navigationQuestions())
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
 	for i := 0; i < 4; i++ {
-		u.input.route([]byte(pageUpSequence))
+		u.inputController.input.route([]byte(pageUpSequence))
 	}
 	frame := questionnaireFrame(u)
 	for _, want := range []string{"Question 2/3 | 1/3 answered", "Answers 1+ 2* 3o", "/back /next"} {
@@ -620,11 +620,11 @@ func TestQuestionnaireStickyPanelStaysVisibleWhilePaging(t *testing.T) {
 			t.Fatalf("sticky area missing %q while history is paged:\n%s", want, frame)
 		}
 	}
-	u.input.route([]byte("fast\r"))
+	u.inputController.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 3 {
@@ -639,15 +639,15 @@ func TestQuestionnaireDoneRequiresEveryAnswer(t *testing.T) {
 	u, _ := layoutFixture(t)
 	result, frames := startQuestionnaire(t, u, navigationQuestions())
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("/done\r"))
+	u.inputController.input.route([]byte("/done\r"))
 	waitQuestionnaireFrame(t, frames, "Question 2 still needs an answer")
-	u.input.route([]byte("fast\r"))
+	u.inputController.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 3 || got.answers[1] != "fast" {
@@ -662,19 +662,19 @@ func TestQuestionnaireAltArrowsMoveBetweenQuestions(t *testing.T) {
 	u, _ := layoutFixture(t)
 	result, frames := startQuestionnaire(t, u, navigationQuestions())
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("\x1bb")) // Alt+Left: back to question 1.
+	u.inputController.input.route([]byte("\x1bb")) // Alt+Left: back to question 1.
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("fast\r"))
+	u.inputController.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("\x1bf")) // Alt+Right: forward to question 3.
+	u.inputController.input.route([]byte("\x1bf")) // Alt+Right: forward to question 3.
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("reliable\r"))
+	u.inputController.input.route([]byte("reliable\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 3 || got.answers[0] != "fast" || got.answers[1] == "" {
@@ -690,11 +690,11 @@ func TestQuestionnaireDeferralKeepsRevisitableAnswers(t *testing.T) {
 	questions := navigationQuestions()
 	result, frames := startQuestionnaire(t, u, questions)
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("fast\r"))
+	u.inputController.input.route([]byte("fast\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte{29}) // Esc defers the question.
+	u.inputController.input.route([]byte{29}) // Esc defers the question.
 	var deferred questionResult
 	select {
 	case deferred = <-result:
@@ -710,17 +710,17 @@ func TestQuestionnaireDeferralKeepsRevisitableAnswers(t *testing.T) {
 
 	resumed := make(chan questionResult, 1)
 	go func() {
-		answers, _, err := u.runQuestionnaireProgress(context.Background(), questions, 2, deferred.answers, "Ctrl+C cancels this request.", true)
+		answers, _, err := u.inputCtrl().RunQuestionnaireProgress(context.Background(), questions, 2, deferred.answers, "Ctrl+C cancels this request.", true)
 		resumed <- questionResult{answers: answers, err: err}
 	}()
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("/1\r"))
+	u.inputController.input.route([]byte("/1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-resumed:
 		want := []string{"Postgres", "fast", "None"}
@@ -738,28 +738,28 @@ func TestQuestionnaireNavigationRedactsDisplayedAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.redaction = policy
+	u.view.redaction = policy
 	questions := []question.Question{
 		{Text: "Which store?", AllowCustom: true},
 		{Text: "Which cache?", AllowCustom: true},
 	}
 	result, frames := startQuestionnaire(t, u, questions)
 	waitQuestionnaireFrame(t, frames, "Answer 1/2>")
-	u.input.route([]byte(tuiTestSecret + "\r"))
+	u.inputController.input.route([]byte(tuiTestSecret + "\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/2>")
-	u.input.route([]byte("/1\r"))
+	u.inputController.input.route([]byte("/1\r"))
 	frame := waitQuestionnaireFrame(t, frames, "Answers 1* 2o")
 	if strings.Contains(frame, tuiTestSecret) || !strings.Contains(frame, redaction.Marker) {
 		t.Fatalf("sticky area leaked a secret:\n%s", frame)
 	}
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/2>")
-	u.input.route([]byte("safe\r"))
+	u.inputController.input.route([]byte("safe\r"))
 	frame = waitQuestionnaireFrame(t, frames, "Review your answers")
 	if strings.Contains(frame, tuiTestSecret) {
 		t.Fatalf("review summary leaked a secret:\n%s", frame)
 	}
-	u.input.route([]byte("\r"))
+	u.inputController.input.route([]byte("\r"))
 	select {
 	case got := <-result:
 		if got.err != nil || len(got.answers) != 2 || got.answers[0] != tuiTestSecret || got.answers[1] != "safe" {
@@ -774,11 +774,11 @@ func TestQuestionnaireReviewConfirmAndReviseInputs(t *testing.T) {
 	u, _ := layoutFixture(t)
 	result, frames := startQuestionnaire(t, u, navigationQuestions())
 	waitQuestionnaireFrame(t, frames, "Answer 1/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 2/3>")
-	u.input.route([]byte("small\r"))
+	u.inputController.input.route([]byte("small\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("1\r"))
+	u.inputController.input.route([]byte("1\r"))
 	frame := waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 	for _, want := range []string{"Final confirmation:", "[Y/n]", "/1../3"} {
 		if !strings.Contains(frame, want) {
@@ -787,17 +787,17 @@ func TestQuestionnaireReviewConfirmAndReviseInputs(t *testing.T) {
 	}
 
 	// Unrecognized text stays on the review step with guidance.
-	u.input.route([]byte("maybe\r"))
+	u.inputController.input.route([]byte("maybe\r"))
 	waitQuestionnaireFrame(t, frames, "Press Enter or type y to submit")
 
 	// Typing n returns to the last question so it can be revised.
-	u.input.route([]byte("n\r"))
+	u.inputController.input.route([]byte("n\r"))
 	waitQuestionnaireFrame(t, frames, "Answer 3/3>")
-	u.input.route([]byte("2\r"))
+	u.inputController.input.route([]byte("2\r"))
 	waitQuestionnaireFrame(t, frames, "Submit 3/3? [Y/n]")
 
 	// Typing y submits the revised answers.
-	u.input.route([]byte("y\r"))
+	u.inputController.input.route([]byte("y\r"))
 	select {
 	case got := <-result:
 		want := []string{"SQLite", "small", "Redis"}

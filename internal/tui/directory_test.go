@@ -53,7 +53,7 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 	}
 	defer out.Close()
 	u := New(nil, out, nil, "test", "model", root)
-	u.width, u.height, u.fixedInput = 420, 24, true
+	u.view.width, u.view.height, u.view.fixedInput = 420, 24, true
 	host := control.NewHost(context.Background(), 3)
 	u.SetAgentManager(host)
 	defer u.shutdownAgentManager()
@@ -82,7 +82,7 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 	if err := u.switchAgent("main"); err != nil {
 		t.Fatal(err)
 	}
-	u.renderInput(inputPrompt, "draft", 3)
+	u.termView().RenderInput(inputPrompt, "draft", 3)
 	sub := host.Subscribe(context.Background(), 0)
 	defer sub.Close()
 	updates := u.SubscribePresentation(context.Background())
@@ -96,9 +96,9 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 	}
 	deadline := time.After(2 * time.Second)
 	for {
-		u.screenMu.Lock()
-		frame := strings.Join(u.inputScreenRows, "\n")
-		u.screenMu.Unlock()
+		u.view.mu.Lock()
+		frame := strings.Join(u.view.inputScreenRows, "\n")
+		u.view.mu.Unlock()
 		if strings.Contains(frame, mainDir) {
 			break
 		}
@@ -150,9 +150,9 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 	if got := u.RemotePresentation(); got.Active != worker.ID || !strings.Contains(got.StatusBar, workerDir) {
 		t.Fatal("tab switch did not display selected cwd", got.StatusBar)
 	}
-	u.screenMu.Lock()
-	frame := strings.Join(u.inputScreenRows, "\n")
-	u.screenMu.Unlock()
+	u.view.mu.Lock()
+	frame := strings.Join(u.view.inputScreenRows, "\n")
+	u.view.mu.Unlock()
 	if !strings.Contains(frame, workerDir) {
 		t.Fatal("terminal tab switch retained old directory", frame)
 	}

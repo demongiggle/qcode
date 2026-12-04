@@ -157,13 +157,12 @@ func TestShowHistoryDoesNotChangeConversationHistory(t *testing.T) {
 	input.data <- ctrlC
 	display := newHistoryWriter(io.Discard)
 	display.AddLine("existing conversation")
-	u := &UI{
-		fixedInput: true, input: input, out: out, width: 80, height: 12, unicode: true,
-		inputLabel: inputPrompt, activeAgent: "main", drafts: map[string]string{}, views: map[string]*agentView{},
+	u := &UI{activeAgent: "main", views: map[string]*agentView{},
+		inputController: InputController{input: input, drafts: map[string]string{}},
 		manager: &historyBrowserManager{records: []session.WorkRecord{
 			historyRecord("request-1", "main", "A prompt", "A response", "completed", false, 1),
 		}},
-		display: display,
+		view: TerminalView{fixedInput: true, out: out, width: 80, height: 12, unicode: true, inputLabel: inputPrompt, display: display},
 	}
 
 	u.showHistory(context.Background())

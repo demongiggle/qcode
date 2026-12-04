@@ -33,39 +33,43 @@ type questionResult struct {
 
 // AgentQuestioner returns the UI bridge for agent questions. Questions from
 // inactive agents wait until that tab is selected.
-func (u *UI) AgentQuestioner(id string) question.Questioner {
+func (c *InputController) AgentQuestioner(id string) question.Questioner {
 	local := func(ctx context.Context, questions []question.Question) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		host := c.currentHost()
 		request := &questionRequest{
 			agentID:   id,
 			questions: cloneQuestions(questions),
+			draft:     c.Draft(id),
 			ctx:       ctx,
 			result:    make(chan questionResult, 1),
 		}
-		u.screenMu.Lock()
-		active := u.activeAgent == id
-		manager := u.manager
-		request.draft = u.drafts[id]
-		u.screenMu.Unlock()
-		u.questionMu.Lock()
-		u.questions = append(u.questions, request)
-		u.questionMu.Unlock()
+		active := host != nil && host.ActiveAgentID() == id
+		var manager AgentController
+		if host != nil {
+			manager = host.Manager()
+		}
+		c.questionMu.Lock()
+		c.questions = append(c.questions, request)
+		c.questionMu.Unlock()
 		if manager != nil {
 			manager.SetWaitingForApproval(id, true)
 		}
-		u.signalUIEvent()
-		if active && u.input != nil {
-			u.input.interruptLine()
+		if host != nil {
+			host.SignalUIEvent()
+		}
+		if active {
+			c.InterruptLine()
 		}
 
 		select {
 		case result := <-request.result:
 			return result.answers, result.err
 		case <-ctx.Done():
-			if u.removeQuestionRequest(request) {
-				u.restoreQuestionDraft(request)
+			if c.removeQuestionRequest(request) {
+				c.restoreQuestionDraft(request)
 			}
 			if manager != nil {
 				manager.SetWaitingForApproval(id, false)
@@ -73,7 +77,12 @@ func (u *UI) AgentQuestioner(id string) question.Questioner {
 			return nil, ctx.Err()
 		}
 	}
-	brokerOwner, ok := u.manager.(interactionController)
+	host := c.currentHost()
+	var manager AgentController
+	if host != nil {
+		manager = host.Manager()
+	}
+	brokerOwner, ok := manager.(interactionController)
 	if !ok {
 		return local
 	}
@@ -86,7 +95,7 @@ func (u *UI) AgentQuestioner(id string) question.Questioner {
 		if err != nil {
 			return nil, err
 		}
-		u.signalPresentation()
+		host.SignalPresentation()
 		localCtx, cancelLocal := context.WithCancel(ctx)
 		defer cancelLocal()
 		brokerCtx, cancelBroker := context.WithCancel(ctx)
@@ -114,7 +123,7 @@ func (u *UI) AgentQuestioner(id string) question.Questioner {
 			}
 			value, _ := json.Marshal(result.answers)
 			_ = brokerOwner.ResolveInteraction(session.Resolution{InteractionID: handle.InteractionInfo().ID, Value: value, ResolvedBy: "local-tui"})
-			u.signalPresentation()
+			host.SignalPresentation()
 			resolved := <-remoteResult
 			if resolved.err != nil {
 				return nil, resolved.err
@@ -150,50 +159,51 @@ func cloneQuestions(questions []question.Question) []question.Question {
 	return cloned
 }
 
-func (u *UI) removeQuestionRequest(target *questionRequest) bool {
-	u.questionMu.Lock()
-	defer u.questionMu.Unlock()
-	for i, request := range u.questions {
+func (c *InputController) removeQuestionRequest(target *questionRequest) bool {
+	c.questionMu.Lock()
+	defer c.questionMu.Unlock()
+	for i, request := range c.questions {
 		if request != target {
 			continue
 		}
-		u.questions = append(u.questions[:i], u.questions[i+1:]...)
+		c.questions = append(c.questions[:i], c.questions[i+1:]...)
 		return true
 	}
 	return false
 }
 
-func (u *UI) restoreQuestionDraft(request *questionRequest) {
-	u.screenMu.Lock()
-	if source, ok := u.manager.(interface{ ClosedIDs() []string }); ok {
+func (c *InputController) restoreQuestionDraft(request *questionRequest) {
+	host := c.currentHost()
+	var manager AgentController
+	var activeID string
+	if host != nil {
+		manager = host.Manager()
+		activeID = host.ActiveAgentID()
+	}
+	if source, ok := manager.(interface{ ClosedIDs() []string }); ok {
 		for _, id := range source.ClosedIDs() {
 			if id == request.agentID {
-				u.screenMu.Unlock()
 				return
 			}
 		}
-		if summary, err := u.manager.Summary(request.agentID); err == nil && summary.Status == session.StatusClosing {
-			u.screenMu.Unlock()
+		if summary, err := manager.Summary(request.agentID); err == nil && summary.Status == session.StatusClosing {
 			return
 		}
 	}
 	if request.draft == "" {
-		u.screenMu.Unlock()
 		return
 	}
 	draft := request.draft
-	u.drafts[request.agentID] = draft
-	active := u.activeAgent == request.agentID
-	u.screenMu.Unlock()
-	if active && u.input != nil {
-		u.input.injectDraft(draft)
+	c.SetDraft(request.agentID, draft)
+	if activeID == request.agentID {
+		c.InjectDraft(draft)
 	}
 }
 
-func (u *UI) hasPendingQuestion(id string) bool {
-	u.questionMu.Lock()
-	defer u.questionMu.Unlock()
-	for _, request := range u.questions {
+func (c *InputController) HasPendingQuestion(id string) bool {
+	c.questionMu.Lock()
+	defer c.questionMu.Unlock()
+	for _, request := range c.questions {
 		if request.agentID == id {
 			return true
 		}
@@ -201,35 +211,35 @@ func (u *UI) hasPendingQuestion(id string) bool {
 	return false
 }
 
-// handlePendingQuestions is called only by the UI goroutine, so all terminal
+// HandlePendingQuestions is called only by the UI goroutine, so all terminal
 // reads remain serialized with the line editor.
-func (u *UI) handlePendingQuestions(ctx context.Context) bool {
-	if u.deferredInteractions[u.activeAgent] {
+func (c *InputController) HandlePendingQuestions(ctx context.Context) bool {
+	host := c.currentHost()
+	if host == nil {
 		return false
 	}
-	u.screenMu.Lock()
-	activeID := u.activeAgent
-	manager := u.manager
-	u.screenMu.Unlock()
-	u.questionMu.Lock()
+	activeID := host.ActiveAgentID()
+	if c.IsInteractionDeferred(activeID) {
+		return false
+	}
+	manager := host.Manager()
+	c.questionMu.Lock()
 	var request *questionRequest
-	for i, candidate := range u.questions {
+	for i, candidate := range c.questions {
 		if candidate.agentID == activeID {
 			request = candidate
-			u.questions = append(u.questions[:i], u.questions[i+1:]...)
+			c.questions = append(c.questions[:i], c.questions[i+1:]...)
 			break
 		}
 	}
-	u.questionMu.Unlock()
+	c.questionMu.Unlock()
 	if request == nil {
 		return false
 	}
-	u.screenMu.Lock()
 	if request.draft == "" {
-		request.draft = u.drafts[activeID]
+		request.draft = c.Draft(activeID)
 	}
-	u.drafts[activeID] = request.draft
-	u.screenMu.Unlock()
+	c.SetDraft(activeID, request.draft)
 
 	var answers []string
 	var err error
@@ -238,43 +248,41 @@ func (u *UI) handlePendingQuestions(ctx context.Context) bool {
 	} else if ctx.Err() != nil {
 		err = ctx.Err()
 	} else {
-		answers, request.next, err = u.runQuestionnaireProgress(request.ctx, request.questions, request.next, request.answers, "Ctrl+C cancels this request.", true)
+		answers, request.next, err = c.RunQuestionnaireProgress(request.ctx, request.questions, request.next, request.answers, "Ctrl+C cancels this request.", true)
 	}
 	if errors.Is(err, errQuestionDeferred) {
 		request.answers = answers
-		if u.terminal.SubmissionKey == 27 {
-			u.deferredInteractions[activeID] = true
+		if c.SubmissionKey() == 27 {
+			c.SetInteractionDeferred(activeID, true)
 		}
-		u.questionMu.Lock()
-		u.questions = append([]*questionRequest{request}, u.questions...)
-		u.questionMu.Unlock()
-		if u.deferredInteractions[activeID] {
-			u.restoreQuestionDraft(request)
-			u.screenMu.Lock()
+		c.questionMu.Lock()
+		c.questions = append([]*questionRequest{request}, c.questions...)
+		c.questionMu.Unlock()
+		if c.IsInteractionDeferred(activeID) {
+			c.restoreQuestionDraft(request)
 			request.draft = ""
-			u.screenMu.Unlock()
 			return false
 		}
 		return true
 	}
 	request.result <- questionResult{answers: answers, err: err}
-	u.restoreQuestionDraft(request)
+	c.restoreQuestionDraft(request)
 	if manager != nil {
 		if errors.Is(err, context.Canceled) && request.ctx.Err() == nil {
 			_ = manager.Cancel(activeID)
 		}
 		manager.SetWaitingForApproval(activeID, false)
 	}
-	u.updateActiveCancellation()
+	host.UpdateActiveCancellation()
 	return false
 }
 
-func (u *UI) runQuestionnaire(ctx context.Context, questions []question.Question) ([]string, error) {
-	return u.runQuestionnaireWithFooter(ctx, questions, "Ctrl+C cancels planning.")
+func (c *InputController) RunQuestionnaire(ctx context.Context, questions []question.Question) ([]string, error) {
+	return c.RunQuestionnaireWithFooter(ctx, questions, "Ctrl+C cancels planning.")
 }
 
-func (u *UI) runQuestionnaireWithFooter(ctx context.Context, questions []question.Question, footer string) ([]string, error) {
-	answers, _, err := u.runQuestionnaireProgress(ctx, questions, 0, nil, footer, false)
+func (c *InputController) RunQuestionnaireWithFooter(ctx context.Context, questions []question.Question, footer string) ([]string, error) {
+	answers, _, err := c.RunQuestionnaireProgress(ctx, questions, 0, nil, footer, false)
 	return answers, err
 }
 
@@ -355,22 +363,23 @@ func nextQuestionIndex(answers []string, from int) int {
 	return total
 }
 
-// runQuestionnaireProgress answers every question before returning. With more
+// RunQuestionnaireProgress answers every question before returning. With more
 // than one question the user can revisit and re-answer earlier questions, then
 // review the whole set before submitting it to the agent. `previous` holds the
 // answers collected so far ("" means unanswered) and `start` is the question
 // being shown, or len(questions) for the review step. Both are returned on
 // Esc/tab deferral so the same state can be restored later.
-func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool) ([]string, int, error) {
+func (c *InputController) RunQuestionnaireProgress(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool) ([]string, int, error) {
 	if len(questions) == 0 {
 		return nil, start, fmt.Errorf("questionnaire has no questions")
 	}
+	host := c.currentHost()
 	questionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if u.input != nil {
+	if c.input != nil {
 		var wakeOnce sync.Once
 		wakeInput := func() {
-			wakeOnce.Do(func() { u.input.interruptLine() })
+			wakeOnce.Do(func() { c.input.interruptLine() })
 		}
 		watchDone := make(chan struct{})
 		go func() {
@@ -386,28 +395,31 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			}
 		}()
 		defer close(watchDone)
-		u.input.setCancel(func() {
+		c.input.setCancel(func() {
 			cancel()
 			wakeInput()
 		})
-		defer u.input.setCancel(nil)
+		defer c.input.setCancel(nil)
 	}
-	u.screenMu.Lock()
-	savedBrowsing := u.activeViewportLocked().browsing
-	savedAnchor := u.activeViewportLocked().anchor
-	savedPanel := u.questionPanel
-	u.activeViewportLocked().browsing = false
-	u.questionnaireActive = true
-	u.screenMu.Unlock()
+	var savedBrowsing bool
+	var savedAnchor historyPosition
+	if host != nil {
+		savedBrowsing, savedAnchor = host.SavedViewportState()
+	}
+	c.stateMu.Lock()
+	savedPanel := c.questionPanel
+	c.questionnaireActive = true
+	c.stateMu.Unlock()
 	defer func() {
-		u.screenMu.Lock()
-		u.questionnaireActive = false
-		u.questionPanel = savedPanel
-		u.questionNav = 0
-		u.activeViewportLocked().browsing = savedBrowsing
-		u.activeViewportLocked().anchor = savedAnchor
-		u.screenMu.Unlock()
-		u.restorePlanPrompt()
+		c.stateMu.Lock()
+		c.questionnaireActive = false
+		c.questionPanel = savedPanel
+		c.questionNav = 0
+		c.stateMu.Unlock()
+		if host != nil {
+			host.RestoreViewportState(savedBrowsing, savedAnchor)
+			host.RestoreInputPrompt()
+		}
 	}()
 
 	total := len(questions)
@@ -415,18 +427,30 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 	answers := make([]string, total)
 	copy(answers, previous)
 	index := max(0, min(start, total))
+	var policy *redaction.Policy
+	color := false
+	width := 0
+	if host != nil {
+		policy = host.Redaction()
+		color = host.ColorEnabled()
+		width, _ = host.ScreenSize()
+		// Retain logical lines in history so resizing does not wrap old breaks again.
+		if host.FixedInput() {
+			width = 0
+		}
+	}
 	displayed := make([]question.Question, total)
 	for i, item := range questions {
-		displayed[i] = redaction.Copy(u.redaction, redaction.Terminal, item)
+		displayed[i] = redaction.Copy(policy, redaction.Terminal, item)
 	}
 	questionFooter := footer
 	if navigable {
 		questionFooter += " " + formatQuestionNavHint(total)
 	}
-	width := u.width
-	// Retain logical lines in history so resizing does not wrap old breaks again.
-	if u.fixedInput {
-		width = 0
+	printMsg := func(msg string) {
+		if host != nil {
+			host.PrintSystemMessage(msg)
+		}
 	}
 	printedIndex := -1
 	for {
@@ -437,27 +461,29 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			return answers, total, nil
 		}
 		if navigable {
-			u.setQuestionPanel(index, displayed, u.displayQuestionAnswers(answers))
+			c.SetQuestionPanel(index, displayed, c.displayQuestionAnswers(answers))
 		}
 		if index != printedIndex {
 			if index == total {
-				u.printSystemMessage(formatQuestionReviewStyled(displayed, u.displayQuestionAnswers(answers), width, footer, ColorEnabled(u.out)))
+				printMsg(formatQuestionReviewStyled(displayed, c.displayQuestionAnswers(answers), width, footer, color))
 			} else {
-				u.printSystemMessage(formatQuestionWithAnswer(displayed[index], index, total, width, questionFooter, u.displayQuestionAnswer(answers[index])))
+				printMsg(formatQuestionWithAnswer(displayed[index], index, total, width, questionFooter, c.displayQuestionAnswer(answers[index])))
 			}
 			printedIndex = index
 		}
 		prompt := fmt.Sprintf("Answer %d/%d> ", index+1, total)
 		if index == total {
 			prompt = fmt.Sprintf("Submit %d/%d? [Y/n] ", total, total)
-			if ColorEnabled(u.out) {
+			if color {
 				prompt = green + bold + prompt + reset
 			}
 		}
-		u.terminal.SetPrompt(prompt)
-		u.renderInput(prompt, "", 0)
-		answer, err := u.readLine()
-		if u.terminal.SubmissionKey == 27 && allowTabSwitch {
+		c.SetPrompt(prompt)
+		if host != nil {
+			host.RenderInput(prompt, "", 0)
+		}
+		answer, err := c.ReadLine()
+		if c.SubmissionKey() == 27 && allowTabSwitch {
 			return answers, index, errQuestionDeferred
 		}
 		if err != nil {
@@ -466,25 +492,22 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 		if err := questionCtx.Err(); err != nil {
 			return nil, index, err
 		}
-		u.tabMu.Lock()
-		switching := u.pendingTab != 0
-		u.tabMu.Unlock()
-		if switching && allowTabSwitch {
+		if c.HasPendingTab() && allowTabSwitch {
 			return answers, index, errQuestionDeferred
 		}
 		// Alt+Left/Right submit the uncommitted line (asynchronously injected
 		// Enter), so consume that request before the line is treated as an
 		// answer.
-		if direction := u.takeQuestionNav(); direction != 0 && navigable {
+		if direction := c.TakeQuestionNav(); direction != 0 && navigable {
 			switch {
 			case direction < 0 && index > 0:
 				index--
 			case direction > 0 && index < total:
 				index++
 			case direction < 0:
-				u.printSystemMessage(yellow + "Already at the first question." + reset)
+				printMsg(yellow + "Already at the first question." + reset)
 			default:
-				u.printSystemMessage(yellow + "Already at the review step; press Enter or type y to submit." + reset)
+				printMsg(yellow + "Already at the review step; press Enter or type y to submit." + reset)
 			}
 			continue
 		}
@@ -494,7 +517,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			switch command {
 			case questionCmdBack:
 				if index == 0 {
-					u.printSystemMessage(yellow + "Already at the first question." + reset)
+					printMsg(yellow + "Already at the first question." + reset)
 				} else {
 					index--
 				}
@@ -503,7 +526,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 				if index < total {
 					index++
 				} else {
-					u.printSystemMessage(yellow + "Already at the review step; press Enter or type y to submit." + reset)
+					printMsg(yellow + "Already at the review step; press Enter or type y to submit." + reset)
 				}
 				continue
 			case questionCmdJump:
@@ -511,7 +534,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 				continue
 			case questionCmdDone:
 				if missing := firstUnanswered(answers); missing >= 0 {
-					u.printSystemMessage(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
+					printMsg(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
 					index = missing
 				} else {
 					return answers, total, nil
@@ -523,7 +546,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			switch parseReviewAction(answer) {
 			case reviewActionSubmit:
 				if missing := firstUnanswered(answers); missing >= 0 {
-					u.printSystemMessage(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
+					printMsg(yellow + fmt.Sprintf("Question %d still needs an answer.", missing+1) + reset)
 					index = missing
 					continue
 				}
@@ -532,7 +555,7 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 				index = total - 1
 				continue
 			default:
-				u.printSystemMessage(yellow + fmt.Sprintf("Press Enter or type y to submit, n or /back (or /1../%d) to revise, or Ctrl+C to cancel.", total) + reset)
+				printMsg(yellow + fmt.Sprintf("Press Enter or type y to submit, n or /back (or /1../%d) to revise, or Ctrl+C to cancel.", total) + reset)
 				continue
 			}
 		}
@@ -545,12 +568,12 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 			if navigable {
 				feedback = "Please enter an answer, use /next to skip, or press Ctrl+C to cancel."
 			}
-			u.printSystemMessage(yellow + feedback + reset)
+			printMsg(yellow + feedback + reset)
 			continue
 		}
 		answer, valid := normalizeQuestionAnswerWithCustom(answer, questions[index].Options, questions[index].AllowCustom)
 		if !valid {
-			u.printSystemMessage(yellow + "Choose one of the listed options." + reset)
+			printMsg(yellow + "Choose one of the listed options." + reset)
 			continue
 		}
 		answers[index] = answer
@@ -559,17 +582,6 @@ func (u *UI) runQuestionnaireProgress(ctx context.Context, questions []question.
 		}
 		index = nextQuestionIndex(answers, index)
 	}
-}
-
-func (u *UI) restorePlanPrompt() {
-	label := u.currentInputPrompt()
-	if u.terminal != nil {
-		u.terminal.SetPrompt(label)
-	}
-	u.screenMu.Lock()
-	u.inputLabel = label
-	u.paintFixedLocked(0)
-	u.screenMu.Unlock()
 }
 
 func formatQuestion(item question.Question, index, total, width int) string {

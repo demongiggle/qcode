@@ -33,17 +33,17 @@ func (u *UI) commitModelSelection(ctx context.Context, target settingsTarget, ru
 		standalone.SetModel(model)
 		return nil
 	}, func() {
-		u.screenMu.Lock()
+		u.view.mu.Lock()
 		oldModel, provider = u.model, u.provider
 		u.model = model
 		if view := u.views[target.id]; view != nil {
 			view.model = model
 		}
-		u.screenMu.Unlock()
+		u.view.mu.Unlock()
 		u.persistModelPreference(provider, model, thinking)
 	})
 	if applied {
-		u.drawStatusBar()
+		u.termView().DrawStatusBar()
 		u.signalPresentation()
 	}
 	return

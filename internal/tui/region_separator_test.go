@@ -47,13 +47,13 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 	// Output vs Steer pending.
 	t.Run("output vs steer", func(t *testing.T) {
 		u, frame := layoutFixture(t)
-		u.unicode = true
+		u.view.unicode = true
 		u.manager.(*layoutManager).queued = map[string][]session.QueuedPrompt{"main": {
 			{RequestID: "steer", Intent: session.IntentSteer, Prompt: "steer text"},
 			{RequestID: "q1", Intent: session.IntentQueue, Prompt: "queued one"},
 		}}
-		_, _ = io.WriteString(u.display, strings.Repeat("output line\n", 40)+"last output\n")
-		u.renderInput(inputPrompt, "draft", 5)
+		_, _ = io.WriteString(u.view.display, strings.Repeat("output line\n", 40)+"last output\n")
+		u.termView().RenderInput(inputPrompt, "draft", 5)
 		lines := regionFrameLines(t, u, frame)
 		idxOut, idxSteer := -1, -1
 		for i, l := range lines {
@@ -70,12 +70,12 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 	// Output vs suggestions vs queue.
 	t.Run("output vs suggestions vs queue", func(t *testing.T) {
 		u, frame := layoutFixture(t)
-		u.unicode = true
+		u.view.unicode = true
 		u.manager.(*layoutManager).queued = map[string][]session.QueuedPrompt{"main": {
 			{RequestID: "steer", Intent: session.IntentSteer, Prompt: "steer text"},
 		}}
-		_, _ = io.WriteString(u.display, strings.Repeat("output line\n", 40)+"last output\n")
-		u.renderInput(inputPrompt, "/", 1)
+		_, _ = io.WriteString(u.view.display, strings.Repeat("output line\n", 40)+"last output\n")
+		u.termView().RenderInput(inputPrompt, "/", 1)
 		lines := regionFrameLines(t, u, frame)
 		idxOut, idxFirstSugg, idxLastSugg, idxSteer := -1, -1, -1, -1
 		for i, l := range lines {
@@ -99,10 +99,10 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 	// Pinned prompt vs output.
 	t.Run("pinned vs output", func(t *testing.T) {
 		u, frame := layoutFixture(t)
-		u.unicode = true
+		u.view.unicode = true
 		u.manager.(*layoutManager).latest = map[string]string{"main": "my pinned prompt"}
-		_, _ = io.WriteString(u.display, strings.Repeat("output line\n", 40)+"last output\n")
-		u.renderInput(inputPrompt, "draft", 5)
+		_, _ = io.WriteString(u.view.display, strings.Repeat("output line\n", 40)+"last output\n")
+		u.termView().RenderInput(inputPrompt, "draft", 5)
 		lines := regionFrameLines(t, u, frame)
 		idxPin := -1
 		for i, l := range lines {
@@ -129,15 +129,15 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 	// frame also keeps exactly one blank there and one above the composer.
 	t.Run("steer vs queued vs composer", func(t *testing.T) {
 		u, frame := layoutFixture(t)
-		u.unicode = true
+		u.view.unicode = true
 		manager := &pendingLayoutManager{layoutManager: u.manager.(*layoutManager)}
 		u.manager = manager
 		manager.queued = map[string][]session.QueuedPrompt{"main": {
 			{RequestID: "steer", Intent: session.IntentSteer, Prompt: "steer text"},
 			{RequestID: "q1", Intent: session.IntentQueue, Prompt: "queued one"},
 		}}
-		_, _ = io.WriteString(u.display, strings.Repeat("output line\n", 40)+"last output\n")
-		u.renderInput(inputPrompt, "draft", 5)
+		_, _ = io.WriteString(u.view.display, strings.Repeat("output line\n", 40)+"last output\n")
+		u.termView().RenderInput(inputPrompt, "draft", 5)
 		lines := regionFrameLines(t, u, frame)
 		idxSteerItem, idxQueuedHeading, idxQueueItem, idxComposer := -1, -1, -1, -1
 		for i, l := range lines {
