@@ -1,14 +1,30 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
+	"sort"
 	"strings"
+	"sync/atomic"
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
 	"qcode/internal/trace"
 )
+
+type agentSettings struct {
+	configurationRevision atomic.Uint64
+	backendSnapshot       atomic.Pointer[backendSnapshot]
+	provider              llm.Provider
+	model                 string
+	endpoint              string
+	thinking              string
+	maxSteps              atomic.Int64
+	skills                atomic.Pointer[skillSelection]
+}
 
 type InitialSettings struct {
 	Thinking       string
@@ -59,4 +75,77 @@ func (s settingsEditor) SetModel(model, thinking string, contextCapacity int) er
 
 func (s settingsEditor) SetSkills(skills []prompt.SkillSummary, bodies map[string]string) {
 	s.agent.setSkillsWithContents(skills, bodies)
+}
+
+// MaxSteps returns the maximum number of model turns allowed for each request.
+func (a *agentSettings) MaxSteps() int { return int(a.maxSteps.Load()) }
+
+// ListModels returns the provider's currently available models.
+func (a *agentSettings) ListModels(ctx context.Context) ([]string, error) {
+	backend := a.backendSnapshot.Load()
+	lister, ok := backend.provider.(llm.ModelLister)
+	if !ok {
+		return nil, fmt.Errorf("provider %q does not support model discovery", backend.provider.Name())
+	}
+	models, err := lister.Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(models)
+	return models, nil
+}
+
+// ThinkingCapability returns the selected model's provider-neutral thinking
+// policy. Providers that do not advertise a policy safely return no control.
+func (a *agentSettings) ThinkingCapability() llm.ThinkingCapability {
+	state := a.backendSnapshot.Load()
+	return thinkingCapability(state.provider, state.model)
+}
+
+// ThinkingCapabilityFor permits a UI to inspect a prospective model before it
+// commits the model selection.
+func (a *agentSettings) ThinkingCapabilityFor(model string) llm.ThinkingCapability {
+	return thinkingCapability(a.backendSnapshot.Load().provider, model)
+}
+
+// ModelMetadata exposes optional discovery without changing the live model.
+func (a *agentSettings) ModelMetadata() llm.ModelMetadataProvider {
+	metadata, _ := a.backendSnapshot.Load().provider.(llm.ModelMetadataProvider)
+	return metadata
+}
+
+// ThinkingLevel returns the explicit level, if any. Empty uses the model
+// default and intentionally results in no optional provider request field.
+func (a *agentSettings) ThinkingLevel() string { return a.backendSnapshot.Load().thinking }
+
+// A skillSelection owns its summaries and bodies. Both are immutable once
+// published so readers can use a snapshot across updates.
+type skillSelection struct {
+	summaries []prompt.SkillSummary
+	bodies    map[string]string
+}
+
+func (a *agentSettings) storeSkillSelection(skills []prompt.SkillSummary, bodies map[string]string) {
+	next := skillSelection{summaries: append([]prompt.SkillSummary(nil), skills...)}
+	if len(bodies) > 0 {
+		next.bodies = maps.Clone(bodies)
+	}
+	a.skills.Store(&next)
+}
+
+func (a *agentSettings) skillSelection() skillSelection {
+	if selection := a.skills.Load(); selection != nil {
+		return *selection
+	}
+	return skillSelection{}
+}
+
+// AlwaysContents returns a copy of the cached always-loaded skill bodies.
+func (a *agentSettings) AlwaysContents() map[string]string {
+	return maps.Clone(a.skillSelection().bodies)
+}
+
+// SelectedSkills returns a copy of the skills advertised to the model.
+func (a *agentSettings) SelectedSkills() []prompt.SkillSummary {
+	return slices.Clone(a.skillSelection().summaries)
 }

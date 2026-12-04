@@ -82,7 +82,7 @@ func queryTerms(query string) []string {
 	return terms
 }
 
-func (m *AgentManager) matchWorkLocked(query, agentID string) []int {
+func (m *workJournal) matchWorkLocked(query, agentID string) []int {
 	terms := queryTerms(query)
 	type scored struct{ index, score int }
 	var matches []scored
@@ -212,23 +212,13 @@ func (m *AgentManager) SaveWorkHistory() *session.WorkHistory {
 func (m *AgentManager) WorkRecords() []session.WorkRecord {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	records := make([]session.WorkRecord, len(m.work))
-	for i, work := range m.work {
-		work.ChangedFiles = append([]string(nil), work.ChangedFiles...)
-		work.Steers = append([]session.SteeringInput(nil), work.Steers...)
-		work.Activities = append([]session.WorkActivity(nil), work.Activities...)
-		records[i] = work
-	}
-	return records
+	return m.snapshot()
 }
 
 func (m *AgentManager) saveWorkHistoryLocked() *session.WorkHistory {
 	state := &session.WorkHistory{NextRequestID: m.nextRequestID, Events: append([]session.ConsultationEvent(nil), m.consultationEvents...), SteeringEvents: append([]session.SteeringEvent(nil), m.steeringEvents...), Delegations: append([]session.DelegationEvent(nil), m.delegationEvents...)}
-	for _, work := range m.work {
-		work.ChangedFiles = append([]string(nil), work.ChangedFiles...)
-		work.Steers = append([]session.SteeringInput(nil), work.Steers...)
-		work.Activities = append([]session.WorkActivity(nil), work.Activities...)
-		state.Records = append(state.Records, work)
+	if len(m.work) > 0 {
+		state.Records = m.snapshot()
 	}
 	return state
 }
@@ -248,64 +238,12 @@ func (m *AgentManager) RestoreWorkHistory(saved *session.WorkHistory) error {
 	if len(m.work) != 0 || m.nextRequestID != 0 {
 		return fmt.Errorf("work history already initialized")
 	}
-	seen := map[string]bool{}
-	records := make([]session.WorkRecord, 0, len(saved.Records))
-	for _, work := range saved.Records {
-		n, err := strconv.ParseUint(strings.TrimPrefix(work.RequestID, "request-"), 10, 64)
-		if err != nil || n == 0 || n > saved.NextRequestID || work.RequestID != fmt.Sprintf("request-%d", n) || seen[work.RequestID] || work.AgentID == "" {
-			return fmt.Errorf("invalid work history request")
-		}
-		if work.AgentID != "main" {
-			id, err := strconv.Atoi(strings.TrimPrefix(work.AgentID, "agent-"))
-			if err != nil || id < 1 || id > m.nextID || work.AgentID != fmt.Sprintf("agent-%d", id) {
-				return fmt.Errorf("invalid work history agent")
-			}
-		}
-		switch work.Status {
-		case "queued", "running", "completed", "failed", "cancelled", "timed_out", "interrupted":
-		default:
-			return fmt.Errorf("invalid work history status")
-		}
-		seen[work.RequestID] = true
-		work.ChangedFiles = append([]string(nil), work.ChangedFiles...)
-		work.Steers = append([]session.SteeringInput(nil), work.Steers...)
-		work.Activities = append([]session.WorkActivity(nil), work.Activities...)
-		work.Response, _ = trust.UnwrapRestored("assistant", work.Response)
-		records = append(records, work)
+	records, err := validateWorkHistory(saved, m.nextID)
+	if err != nil {
+		return err
 	}
-	for i, event := range saved.Events {
-		if event.Sequence != uint64(i+1) {
-			return fmt.Errorf("invalid consultation event sequence")
-		}
-	}
-	for i, event := range saved.SteeringEvents {
-		if event.Sequence != uint64(i+1) {
-			return fmt.Errorf("invalid steering event sequence")
-		}
-	}
-	for i, event := range saved.Delegations {
-		if event.Sequence != uint64(i+1) {
-			return fmt.Errorf("invalid delegation event sequence")
-		}
-	}
-	for i := range records {
-		for _, item := range records[i].Steers {
-			n, err := strconv.ParseUint(strings.TrimPrefix(item.ID, "request-"), 10, 64)
-			if err != nil || n == 0 || n > saved.NextRequestID || item.ID != fmt.Sprintf("request-%d", n) || seen[item.ID] || item.ParentTaskID != records[i].RequestID {
-				return fmt.Errorf("invalid steering input")
-			}
-			seen[item.ID] = true
-			switch item.State {
-			case session.InputPending, session.InputReplanning, session.InputDelivered, session.InputSuperseded, session.InputCancelled, session.InputInterrupted:
-			default:
-				return fmt.Errorf("invalid steering state")
-			}
-		}
-	}
+	m.restoreEvents(saved)
 	m.work, m.nextRequestID = records, saved.NextRequestID
-	m.steeringEvents = append([]session.SteeringEvent(nil), saved.SteeringEvents...)
-	m.consultationEvents = append([]session.ConsultationEvent(nil), saved.Events...)
-	m.delegationEvents = append([]session.DelegationEvent(nil), saved.Delegations...)
 	for i := range m.work {
 		work := &m.work[i]
 		for j := range work.Steers {
@@ -335,4 +273,118 @@ func steeredPrompt(work session.WorkRecord) string {
 		}
 	}
 	return text
+}
+
+type workJournal struct {
+	work          []session.WorkRecord
+	nextRequestID uint64
+}
+
+func (m *workJournal) recordQueued(req *promptRequest, agent AgentSummary) int {
+	index := len(m.work)
+	m.work = append(m.work, session.WorkRecord{
+		Source: req.source, Actor: req.actor,
+		RequestID: req.id, AgentID: req.targetID,
+		AgentName: agent.Name, Model: agent.Model,
+		Prompt: req.prompt, Status: "queued", Created: time.Now().UTC(),
+		Consultation: !req.deadline.IsZero(),
+		ChangedFiles: append([]string(nil), req.files...),
+	})
+	return index
+}
+
+func (m *workJournal) allocateRequestID() (string, bool) {
+	if m.nextRequestID == ^uint64(0) {
+		return "", false
+	}
+	m.nextRequestID++
+	return fmt.Sprintf("request-%d", m.nextRequestID), true
+}
+
+func (m *workJournal) recordFinished(index int, response string, err error, files []string) *session.WorkRecord {
+	work := &m.work[index]
+	work.Status, work.Finished = requestStatus(err), time.Now().UTC()
+	work.ChangedFiles = append([]string(nil), files...)
+	if err == nil {
+		work.Response = response
+	} else {
+		work.Error = err.Error()
+	}
+	return work
+}
+
+func (m *workJournal) snapshot() []session.WorkRecord {
+	records := make([]session.WorkRecord, len(m.work))
+	for i, work := range m.work {
+		records[i] = cloneWorkRecord(work)
+	}
+	return records
+}
+
+func cloneWorkRecord(work session.WorkRecord) session.WorkRecord {
+	work.ChangedFiles = append([]string(nil), work.ChangedFiles...)
+	work.Steers = append([]session.SteeringInput(nil), work.Steers...)
+	work.Activities = append([]session.WorkActivity(nil), work.Activities...)
+	return work
+}
+
+func validateWorkHistory(saved *session.WorkHistory, nextAgentID int) ([]session.WorkRecord, error) {
+	seen := map[string]bool{}
+	records := make([]session.WorkRecord, 0, len(saved.Records))
+	for _, work := range saved.Records {
+		n, err := strconv.ParseUint(strings.TrimPrefix(work.RequestID, "request-"), 10, 64)
+		if err != nil || n == 0 || n > saved.NextRequestID || work.RequestID != fmt.Sprintf("request-%d", n) || seen[work.RequestID] || work.AgentID == "" {
+			return nil, fmt.Errorf("invalid work history request")
+		}
+		if work.AgentID != "main" {
+			id, err := strconv.Atoi(strings.TrimPrefix(work.AgentID, "agent-"))
+			if err != nil || id < 1 || id > nextAgentID || work.AgentID != fmt.Sprintf("agent-%d", id) {
+				return nil, fmt.Errorf("invalid work history agent")
+			}
+		}
+		switch work.Status {
+		case "queued", "running", "completed", "failed", "cancelled", "timed_out", "interrupted":
+		default:
+			return nil, fmt.Errorf("invalid work history status")
+		}
+		seen[work.RequestID] = true
+		work = cloneWorkRecord(work)
+		work.Response, _ = trust.UnwrapRestored("assistant", work.Response)
+		records = append(records, work)
+	}
+	if err := validateEventSequences(saved); err != nil {
+		return nil, err
+	}
+	for i := range records {
+		for _, item := range records[i].Steers {
+			n, err := strconv.ParseUint(strings.TrimPrefix(item.ID, "request-"), 10, 64)
+			if err != nil || n == 0 || n > saved.NextRequestID || item.ID != fmt.Sprintf("request-%d", n) || seen[item.ID] || item.ParentTaskID != records[i].RequestID {
+				return nil, fmt.Errorf("invalid steering input")
+			}
+			seen[item.ID] = true
+			switch item.State {
+			case session.InputPending, session.InputReplanning, session.InputDelivered, session.InputSuperseded, session.InputCancelled, session.InputInterrupted:
+			default:
+				return nil, fmt.Errorf("invalid steering state")
+			}
+		}
+	}
+	return records, nil
+}
+
+func (m *workJournal) recordActivity(index int, event session.WorkActivity) {
+	if index < 0 || index >= len(m.work) {
+		return
+	}
+	work := &m.work[index]
+	if len(work.Activities) >= session.MaxWorkActivities {
+		work.ActivitiesTruncated = true
+		return
+	}
+	work.Activities = append(work.Activities, event)
+}
+
+func (m *workJournal) recordStarted(index int, started time.Time) {
+	m.work[index].Status = "running"
+	m.work[index].Started = started.UTC()
 }

@@ -2,10 +2,26 @@ package agent
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"qcode/internal/llm"
 )
+
+type usageTracker struct {
+	usageMu      sync.RWMutex
+	sessionUsage llm.SessionUsage
+	// lastResponseID is the most recent Responses id (resp_...) when the
+	// provider reported one. It seeds opt-in PreviousResponseID /
+	// ComparisonResponseID flows (issue #116). Diagnostic ids expire
+	// quickly; a missing id simply means the next request omits the opt-in.
+	lastResponseID string
+	// lastDiagnostics is the most recent prompt_cache_diagnostics, if any.
+	// Diagnostic counts can differ from usage counts; billing always follows
+	// Usage, never diagnostics.
+	lastDiagnostics      *llm.ResponsesCacheDiagnostics
+	lastComparisonStatus llm.CacheComparisonStatus
+}
 
 type runUsageKey struct{}
 
@@ -44,9 +60,9 @@ func (a *Agent) completeWithRunUsage(ctx context.Context, request llm.Request, s
 }
 
 // SessionUsage is safe to read while this agent is running in another tab.
-func (a *Agent) SessionUsage() llm.SessionUsage {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *usageTracker) SessionUsage() llm.SessionUsage {
+	a.usageMu.RLock()
+	defer a.usageMu.RUnlock()
 	return a.sessionUsage
 }
 
@@ -62,10 +78,7 @@ func (a *Agent) SessionUsage() llm.SessionUsage {
 // value struct with no shared maps or pointers.
 func (a *Agent) recordUsage(usage *llm.Usage, err error) {
 	defer a.publishCheckpoint()
-	a.stateMu.Lock()
-	a.sessionUsage.AddResult(usage, err)
-	total := a.sessionUsage
-	a.stateMu.Unlock()
+	total := a.addUsage(usage, err)
 	a.trace.Usage(a.provider.Name(), a.model, llm.NormalizeUsage(usage), total)
 }
 
@@ -83,34 +96,55 @@ func (a *Agent) recordResponsesResult(response llm.Response) {
 		provider = a.provider.Name()
 	}
 	model = a.model
-	a.stateMu.Lock()
-	a.lastResponseID = response.ResponseID
-	a.lastDiagnostics = response.CacheDiagnostics
-	a.lastComparisonStatus = response.ComparisonStatus
-	a.stateMu.Unlock()
+	a.setDiagnostics(response)
 	a.trace.CacheDiagnostics(provider, model, response.ResponseID, response.ComparisonStatus, response.CacheDiagnostics)
 }
 
 // LastResponseID returns the most recent completed Responses id, or "" when
 // the last completed response did not report one. Truncated/failed partials
 // never update it.
-func (a *Agent) LastResponseID() string {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *usageTracker) LastResponseID() string {
+	a.usageMu.RLock()
+	defer a.usageMu.RUnlock()
 	return a.lastResponseID
 }
 
 // LastDiagnostics returns the most recent completed prompt_cache_diagnostics,
 // or nil when the last completed response did not report any.
-func (a *Agent) LastDiagnostics() *llm.ResponsesCacheDiagnostics {
+func (a *usageTracker) LastDiagnostics() *llm.ResponsesCacheDiagnostics {
 	_, diag := a.LastCacheComparison()
 	return diag
 }
 
 // LastCacheComparison returns the request path and server report from the
 // same completed turn, including when the server omitted its report.
-func (a *Agent) LastCacheComparison() (llm.CacheComparisonStatus, *llm.ResponsesCacheDiagnostics) {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *usageTracker) LastCacheComparison() (llm.CacheComparisonStatus, *llm.ResponsesCacheDiagnostics) {
+	a.usageMu.RLock()
+	defer a.usageMu.RUnlock()
 	return a.lastComparisonStatus, a.lastDiagnostics
+}
+
+func (a *usageTracker) addUsage(usage *llm.Usage, err error) llm.SessionUsage {
+	a.usageMu.Lock()
+	a.sessionUsage.AddResult(usage, err)
+	total := a.sessionUsage
+	a.usageMu.Unlock()
+	return total
+}
+
+func (a *usageTracker) setDiagnostics(response llm.Response) {
+	a.usageMu.Lock()
+	a.lastResponseID = response.ResponseID
+	a.lastDiagnostics = response.CacheDiagnostics
+	a.lastComparisonStatus = response.ComparisonStatus
+	a.usageMu.Unlock()
+}
+
+func (a *usageTracker) resetUsage(total llm.SessionUsage) {
+	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	a.sessionUsage = total
+	a.lastResponseID = ""
+	a.lastDiagnostics = nil
+	a.lastComparisonStatus = ""
 }

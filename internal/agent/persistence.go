@@ -70,6 +70,7 @@ func (t *managedToolset) SaveTools() json.RawMessage {
 	}
 	return nil
 }
+
 func (t *managedToolset) RestoreTools(data json.RawMessage) error {
 	if base, ok := t.base.(persistentTools); ok {
 		return base.RestoreTools(data)
@@ -90,6 +91,7 @@ func (t *managedToolset) RestoreWarnings() []string {
 	}
 	return nil
 }
+
 func (a *Agent) RestoreWarnings() []string {
 	if base, ok := a.tools.(interface{ RestoreWarnings() []string }); ok {
 		return base.RestoreWarnings()
@@ -117,11 +119,9 @@ func (a *Agent) publishCheckpoint() {
 	if todo, ok := a.LatestTodo(); ok {
 		s.LatestTodo = &todo
 	}
-	a.stateMu.RLock()
-	s.LastResponse, s.Usage = a.lastResponse, a.sessionUsage
+	s.LastResponse, s.Usage = a.LastResponse(), a.SessionUsage()
 	s.UsageVersion = llm.UsageSchemaVersion
-	s.ArtifactVersion = a.artifactVersion
-	a.stateMu.RUnlock()
+	s.ArtifactVersion = a.ArtifactVersion()
 	if c := a.contextStatus.Load(); c != nil {
 		s.Remaining, s.Known, s.Estimated = c.remaining, c.known, c.estimated
 	}
@@ -322,7 +322,8 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 	if llm.Kind(a.provider) != llm.OllamaCloudKind {
 		a.endpoint = s.Endpoint
 	}
-	a.lastResponse, _ = trust.UnwrapRestored("assistant", s.LastResponse)
+	lastResponse, _ := trust.UnwrapRestored("assistant", s.LastResponse)
+	a.setLastResponse(lastResponse)
 	a.messages[0].Content = a.system // Never import a system prompt from a saved file.
 	if s.Thinking != "" {
 		if err := a.setRestoredThinking(s.Thinking); err != nil {
@@ -330,12 +331,8 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 		}
 	}
 	a.contextWindow, a.contextOverride, a.contextMessages = s.ContextWindow, s.ContextOverride, s.ContextMessages
-	a.stateMu.Lock()
-	a.lastResponseID = ""
-	a.lastDiagnostics = nil
-	a.lastComparisonStatus = ""
-	a.sessionUsage, a.contextUsage = restoreSessionUsage(s.Usage, s.UsageVersion), restoreContextUsage(s.ContextUsage, s.UsageVersion)
-	a.stateMu.Unlock()
+	a.resetUsage(restoreSessionUsage(s.Usage, s.UsageVersion))
+	a.contextUsage = restoreContextUsage(s.ContextUsage, s.UsageVersion)
 	// Restored history is reference data with new provenance; any prior
 	// request-prefix calibration is invalid. The saved meter snapshot is
 	// preserved until the next preparation republishes it.
@@ -380,35 +377,6 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 		a.publishCheckpoint()
 	}
 	return nil
-}
-
-// Repair unfinished calls only when the user elects to run another turn.
-func (a *Agent) repairInterruptedCalls() {
-	var repaired []llm.Message
-	for i, m := range a.messages {
-		if m.Role == "tool" {
-			continue
-		}
-		repaired = append(repaired, m)
-		for _, call := range m.ToolCalls {
-			result := llm.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID, Content: "Interrupted before a result was recorded; execution outcome is unknown. Inspect current state before retrying."}
-			for j := i + 1; j < len(a.messages) && a.messages[j].Role == "tool"; j++ {
-				if a.messages[j].ToolCallID == call.ID {
-					result = a.messages[j]
-					break
-				}
-			}
-			repaired = append(repaired, result)
-		}
-	}
-	if len(repaired) != len(a.messages) {
-		a.chatGPTContext = chatGPTContextHistory{}
-	}
-	a.messages = repaired
-	if len(a.pendingImages) > 0 {
-		a.messages = append(a.messages, llm.Message{Role: "user", Content: "Image data loaded by the requested tool calls.", Images: a.pendingImages})
-		a.pendingImages = nil
-	}
 }
 
 func (m *AgentManager) SaveAgents() ([]session.SavedAgent, int) {

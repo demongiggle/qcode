@@ -15,22 +15,7 @@ import (
 func (m *AgentManager) DelegationEvents(after uint64) []session.DelegationEvent {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if after >= uint64(len(m.delegationEvents)) {
-		return nil
-	}
-	return append([]session.DelegationEvent(nil), m.delegationEvents[after:]...)
-}
-
-func (m *AgentManager) recordDelegationEventLocked(event session.DelegationEvent) {
-	event.Sequence = uint64(len(m.delegationEvents)) + 1
-	event.Time = time.Now().UTC()
-	m.delegationEvents = append(m.delegationEvents, event)
-	// The channel is only a wakeup. Consumers replay the durable log after
-	// every event, so saturation cannot lose delegation outcomes.
-	select {
-	case m.events <- ManagerEvent{Delegation: true}:
-	default:
-	}
+	return eventsAfter(m.delegationEvents, after)
 }
 
 // formatDelegationCallback builds the bounded automatic prompt queued for main
@@ -121,20 +106,18 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 	// Also merge into a currently queued tail when main is busy but the
 	// active task itself is a callback being processed? No: active work is
 	// already running, so queue a new FIFO entry instead.
-	if m.nextRequestID == ^uint64(0) {
+	requestID, ok := m.allocateRequestID()
+	if !ok {
 		return
 	}
-	m.nextRequestID++
+
 	req := &promptRequest{
-		id: fmt.Sprintf("request-%d", m.nextRequestID), targetID: "main",
+		id: requestID, targetID: "main",
 		prompt: callbackText, source: delegationCallbackSource, actor: completed.targetID,
-		done: make(chan struct{}), journalIndex: len(m.work),
+		done:  make(chan struct{}),
 		files: append([]string(nil), files...),
 	}
-	m.work = append(m.work, session.WorkRecord{
-		Source: req.source, Actor: req.actor, RequestID: req.id, AgentID: "main", AgentName: main.summary.Name, Model: main.summary.Model,
-		Prompt: req.prompt, Status: "queued", Created: time.Now().UTC(), ChangedFiles: append([]string(nil), files...),
-	})
+	req.journalIndex = m.recordQueued(req, main.summary)
 	if main.active == nil {
 		m.startRequestLocked("main", main, req)
 	} else {
@@ -152,8 +135,7 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 			})
 			return
 		}
-		main.queue = append(main.queue, req)
-		main.summary.QueueDepth = len(main.queue)
+		main.summary.QueueDepth = main.enqueue(req)
 		m.emitLocked(main.summary, 0)
 	}
 	m.recordDelegationEventLocked(session.DelegationEvent{

@@ -140,9 +140,9 @@ func renderTodo(t Todo) string {
 }
 
 // LatestTodo returns a copy of the agent's execution checklist, if one exists.
-func (a *Agent) LatestTodo() (Todo, bool) {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *modeState) LatestTodo() (Todo, bool) {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	if a.latestTodo == nil {
 		return Todo{}, false
 	}
@@ -162,9 +162,9 @@ func (a *Agent) LatestTodoText() (string, bool) {
 // the TUI's live todo panel. It uses only plain string slices so terminal
 // code can consume it through a narrow interface without importing the agent
 // package. Statuses are one of "todo", "doing", or "done".
-func (a *Agent) TodoSnapshot() (ids, titles, statuses []string, version uint64, ok bool) {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *modeState) TodoSnapshot() (ids, titles, statuses []string, version uint64, ok bool) {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	if a.latestTodo == nil {
 		return nil, nil, nil, a.todoVersion, false
 	}
@@ -180,19 +180,19 @@ func (a *Agent) TodoSnapshot() (ids, titles, statuses []string, version uint64, 
 
 // TodoVersion reports how many todo mutations this agent has applied. It is
 // informational only; ordering across saves rides on the checkpoint payload.
-func (a *Agent) TodoVersion() uint64 {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *modeState) TodoVersion() uint64 {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	return a.todoVersion
 }
 
 // ClearTodo drops the execution checklist, e.g. on /new. Plan state is left
 // untouched.
 func (a *Agent) ClearTodo() {
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	a.todoVersion++
 	a.latestTodo = nil
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	a.publishCheckpoint()
 }
 
@@ -202,14 +202,14 @@ func (a *Agent) ClearTodo() {
 // cleared. The finished list stays available for /todo show and transcript
 // archival until the next request starts.
 func (a *Agent) clearCompletedTodo() bool {
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	if a.latestTodo == nil || len(a.latestTodo.Items) == 0 {
 		empty := a.latestTodo != nil
 		if empty {
 			a.todoVersion++
 			a.latestTodo = nil
 		}
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		if empty {
 			a.publishCheckpoint()
 		}
@@ -217,25 +217,25 @@ func (a *Agent) clearCompletedTodo() bool {
 	}
 	for _, item := range a.latestTodo.Items {
 		if item.Status != TodoStatusDone {
-			a.stateMu.Unlock()
+			a.artifactMu.Unlock()
 			return false
 		}
 	}
 	a.todoVersion++
 	a.latestTodo = nil
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	a.publishCheckpoint()
 	return true
 }
 
 func (a *Agent) applyTodo(next Todo) string {
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	a.todoVersion++
 	a.artifactVersion++
 	cloned := next.clone()
 	a.latestTodo = &cloned
 	text := renderTodo(cloned)
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	a.publishCheckpoint()
 	return text
 }
@@ -256,21 +256,21 @@ func (a *Agent) todoAdd(arguments json.RawMessage) (llm.ToolResult, error) {
 	if err != nil {
 		return llm.ToolResult{}, err
 	}
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	var current Todo
 	if a.latestTodo != nil {
 		current = *a.latestTodo
 	}
 	if current.find(id) >= 0 {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q already exists", id)
 	}
 	if len(current.Items) >= MaxTodoItems {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo list holds at most %d items", MaxTodoItems)
 	}
 	current.Items = append(current.Items, TodoItem{ID: id, Title: title, Status: TodoStatusTodo})
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	text := a.applyTodo(current)
 	return llm.ToolResult{Output: text}, nil
 }
@@ -319,15 +319,15 @@ func (a *Agent) todoUpdate(arguments json.RawMessage) (llm.ToolResult, error) {
 			return llm.ToolResult{}, err
 		}
 	}
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	if a.latestTodo == nil {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q does not exist", id)
 	}
 	current := *a.latestTodo
 	index := current.find(id)
 	if index < 0 {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q does not exist", id)
 	}
 	changed := false
@@ -340,10 +340,10 @@ func (a *Agent) todoUpdate(arguments json.RawMessage) (llm.ToolResult, error) {
 		changed = true
 	}
 	if !changed {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q is already up to date", id)
 	}
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	text := a.applyTodo(current)
 	return llm.ToolResult{Output: text}, nil
 }
@@ -359,23 +359,23 @@ func (a *Agent) todoDone(arguments json.RawMessage) (llm.ToolResult, error) {
 	if err != nil {
 		return llm.ToolResult{}, err
 	}
-	a.stateMu.Lock()
+	a.artifactMu.Lock()
 	if a.latestTodo == nil {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q does not exist", id)
 	}
 	current := *a.latestTodo
 	index := current.find(id)
 	if index < 0 {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q does not exist", id)
 	}
 	if current.Items[index].Status == TodoStatusDone {
-		a.stateMu.Unlock()
+		a.artifactMu.Unlock()
 		return llm.ToolResult{}, fmt.Errorf("todo %q is already done", id)
 	}
 	current.Items[index].Status = TodoStatusDone
-	a.stateMu.Unlock()
+	a.artifactMu.Unlock()
 	text := a.applyTodo(current)
 	return llm.ToolResult{Output: text}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"qcode/internal/llm"
@@ -13,6 +14,20 @@ import (
 	"qcode/internal/transcript"
 	"qcode/internal/trust"
 )
+
+type contextBudget struct {
+	contextStatus        atomic.Pointer[contextStatus]
+	contextWindow        int
+	contextOverride      int
+	contextUsage         *llm.Usage
+	contextMessages      int
+	autoCompact          bool
+	autoCompactThreshold int
+	// Prepared-request estimate cache (#79). publishContext reads only these
+	// immutable snapshots; it never resolves learning or requestContext.
+	prepared    preparedSnapshot
+	calibration requestCalibration
+}
 
 // Compaction payload budgets. Summarization input is the dominant cost of
 // /compact, so tool results (often large reads/shell output) are truncated
@@ -208,28 +223,6 @@ func (a *Agent) shouldAutoCompact() bool {
 	return known && 100-remaining >= a.autoCompactThreshold
 }
 
-// ContextSnapshot returns a copy of the current conversation messages for
-// inspection (e.g. the /compact show debug view). The copy is shallow for
-// text but duplicates slice headers so callers cannot mutate the live
-// history.
-func (a *Agent) ContextSnapshot() []llm.Message {
-	out := make([]llm.Message, len(a.messages))
-	for i, msg := range a.messages {
-		next := msg
-		if len(msg.ToolCalls) > 0 {
-			next.ToolCalls = append([]llm.ToolCall(nil), msg.ToolCalls...)
-		}
-		if len(msg.Images) > 0 {
-			next.Images = append([]llm.Image(nil), msg.Images...)
-		}
-		if len(msg.ReasoningDetails) > 0 {
-			next.ReasoningDetails = append([]byte(nil), msg.ReasoningDetails...)
-		}
-		out[i] = next
-	}
-	return out
-}
-
 func (a *Agent) autoCompactIfNeeded(ctx context.Context) {
 	if !a.shouldAutoCompact() {
 		return
@@ -254,7 +247,7 @@ type contextStatus struct {
 }
 
 // ContextRemaining is safe to read while the terminal is paging during a run.
-func (a *Agent) ContextRemaining() (int, bool, bool) {
+func (a *contextBudget) ContextRemaining() (int, bool, bool) {
 	if s := a.contextStatus.Load(); s != nil {
 		return s.remaining, s.known, s.estimated
 	}
@@ -263,7 +256,7 @@ func (a *Agent) ContextRemaining() (int, bool, bool) {
 
 // ContextCapacity reports the model context window in tokens for display
 // only. It mirrors publishContext's limit resolution (override wins).
-func (a *Agent) ContextCapacity() (int, bool) {
+func (a *contextBudget) ContextCapacity() (int, bool) {
 	limit := a.contextWindow
 	if a.contextOverride > 0 {
 		limit = a.contextOverride
@@ -292,7 +285,7 @@ func (a *Agent) RefreshContext(ctx context.Context) {
 }
 
 // DiscoverContextWindow reads capacity without changing live agent settings.
-func (a *Agent) DiscoverContextWindow(ctx context.Context, model string) (int, bool) {
+func (a *agentSettings) DiscoverContextWindow(ctx context.Context, model string) (int, bool) {
 	return discoverContextWindow(ctx, a.backendSnapshot.Load().provider, model)
 }
 
@@ -308,33 +301,7 @@ func discoverContextWindow(ctx context.Context, provider llm.Provider, model str
 }
 
 func (a *Agent) publishContext() {
-	limit := a.contextWindow
-	if a.contextOverride > 0 {
-		limit = a.contextOverride
-	}
-	// Every remaining value is approximate: provider output can include
-	// non-replayed reasoning, images have provider-specific costs, and
-	// calibration baselines mix exact input counts with local estimates.
-	state := &contextStatus{known: limit > 0, estimated: true}
-	used := a.currentUsedTokens()
-	// Legacy fallback when no prepared snapshot exists yet (e.g. direct
-	// history manipulation in tests): currentUsedTokens already covers it.
-	_ = used
-	if a.contextUsage != nil && !a.prepared.valid && !a.calibration.valid {
-		// Presence-safe: unknown components contribute nothing to the
-		// measured total. Context usage includes cached input already;
-		// cache breakdowns are subsets and are never subtracted.
-		used = a.contextUsage.Total()
-		if a.contextMessages < len(a.messages) {
-			used += estimateTokens(a.messages[a.contextMessages:])
-		}
-	}
-	if limit > 0 {
-		remaining := limit - min(limit, max(0, used))
-		state.remaining = int(float64(remaining) * 100 / float64(limit))
-	}
-	state.remaining = max(0, min(100, state.remaining))
-	a.contextStatus.Store(state)
+	a.contextBudget.publishMeter(a.messages, a.currentUsedTokens())
 	a.publishCheckpoint()
 }
 
@@ -349,4 +316,27 @@ func (a *Agent) invalidateContextUsage() {
 	a.contextUsage = nil
 	a.invalidatePreparedCache()
 	a.publishContext()
+}
+
+func (a *contextBudget) publishMeter(messages []llm.Message, used int) {
+	limit, known := a.ContextCapacity()
+	// Every remaining value is approximate: provider output can include
+	// non-replayed reasoning, images have provider-specific costs, and
+	// calibration baselines mix exact input counts with local estimates.
+	state := &contextStatus{known: known, estimated: true}
+	if a.contextUsage != nil && !a.prepared.valid && !a.calibration.valid {
+		// Presence-safe: unknown components contribute nothing to the
+		// measured total. Context usage includes cached input already;
+		// cache breakdowns are subsets and are never subtracted.
+		used = a.contextUsage.Total()
+		if a.contextMessages < len(messages) {
+			used += estimateTokens(messages[a.contextMessages:])
+		}
+	}
+	if known {
+		remaining := limit - min(limit, max(0, used))
+		state.remaining = int(float64(remaining) * 100 / float64(limit))
+	}
+	state.remaining = max(0, min(100, state.remaining))
+	a.contextStatus.Store(state)
 }

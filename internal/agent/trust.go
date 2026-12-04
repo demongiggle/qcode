@@ -23,9 +23,9 @@ func requiresInjectionApproval(name string) bool {
 }
 
 func (a *Agent) approveInjectionAction(ctx context.Context, call llm.ToolCall) (bool, error) {
-	a.stateMu.RLock()
+	a.artifactMu.RLock()
 	questioner := a.questioner
-	a.stateMu.RUnlock()
+	a.artifactMu.RUnlock()
 	if questioner == nil {
 		return false, fmt.Errorf("action blocked after a prompt-injection warning: interactive approval is unavailable")
 	}
