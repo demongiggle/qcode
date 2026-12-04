@@ -45,6 +45,7 @@ func (m *AgentManager) SetConsultationTimeout(timeout time.Duration) error {
 func (m *AgentManager) Consult(ctx context.Context, requests []ConsultationRequest) ([]ConsultationReply, error) {
 	return m.consult(ctx, requests, "")
 }
+
 func (m *AgentManager) consult(ctx context.Context, requests []ConsultationRequest, actor string) ([]ConsultationReply, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -156,14 +157,11 @@ func (m *AgentManager) abortRequest(req *promptRequest, err error) {
 		s.cancel()
 		return
 	}
-	for i, queued := range s.queue {
-		if queued == req {
-			s.queue = append(s.queue[:i], s.queue[i+1:]...)
-			s.summary.QueueDepth = len(s.queue)
-			m.completeRequestLocked(req, "", err, nil)
-			m.emitLocked(s.summary, 0)
-			return
-		}
+	if req := s.removeQueued(req.id); req != nil {
+		s.summary.QueueDepth = len(s.queue)
+		m.completeRequestLocked(req, "", err, nil)
+		m.emitLocked(s.summary, 0)
+		return
 	}
 }
 
@@ -186,16 +184,8 @@ func (m *AgentManager) completeRequestLocked(req *promptRequest, response string
 	}
 	m.cancelSteersLocked(req)
 	req.finished = true
-	work := &m.work[req.journalIndex]
-	work.Status, work.Finished = requestStatus(err), time.Now().UTC()
-	work.ChangedFiles = append([]string(nil), files...)
-	if err == nil {
-		work.Response = response
-	} else {
-		response = "" // A failed or cancelled request has no usable final reply.
-		work.Error = err.Error()
-	}
-	m.storeResultLocked(req, PromptResult{RequestID: req.id, TargetID: req.targetID, Response: response}, err)
+	work := m.recordFinished(req.journalIndex, response, err, files)
+	m.storeResultLocked(req, PromptResult{RequestID: req.id, TargetID: req.targetID, Response: work.Response}, err)
 	if work.Consultation {
 		m.recordConsultationEventLocked(session.ConsultationEvent{
 			AgentID: work.AgentID, RequestID: work.RequestID, Status: work.Status,
@@ -205,25 +195,10 @@ func (m *AgentManager) completeRequestLocked(req *promptRequest, response string
 	close(req.done)
 }
 
-func (m *AgentManager) recordConsultationEventLocked(event session.ConsultationEvent) {
-	event.Sequence = uint64(len(m.consultationEvents)) + 1
-	event.Time = time.Now().UTC()
-	m.consultationEvents = append(m.consultationEvents, event)
-	// The channel is only a wakeup. Consumers replay the durable log after
-	// every event, so saturation cannot lose consultation outcomes.
-	select {
-	case m.events <- ManagerEvent{Consultation: true}:
-	default:
-	}
-}
-
 func (m *AgentManager) ConsultationEvents(after uint64) []session.ConsultationEvent {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if after >= uint64(len(m.consultationEvents)) {
-		return nil
-	}
-	return append([]session.ConsultationEvent(nil), m.consultationEvents[after:]...)
+	return eventsAfter(m.consultationEvents, after)
 }
 
 func (t *managedToolset) consult(ctx context.Context, arguments json.RawMessage) (llm.ToolResult, error) {

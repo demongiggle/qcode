@@ -62,13 +62,9 @@ type SessionFactory func(id, name, model string, main bool) (*Agent, error)
 func (a *Agent) SetCreationRollback(rollback func()) { a.creationRollback = rollback }
 
 type managedSession struct {
-	summary      AgentSummary
-	runner       *Agent
-	cancel       context.CancelFunc
-	started      time.Time
-	active       *promptRequest
-	queue        []*promptRequest
-	latestPrompt string
+	summary AgentSummary
+	runner  *Agent
+	promptScheduler
 }
 
 type promptRequest struct {
@@ -95,39 +91,30 @@ type promptRequest struct {
 // AgentManager owns independent agent lifecycles and the shared workspace
 // mutation lock. Terminal presentation remains the UI's responsibility.
 type AgentManager struct {
+	resultCache
+	eventHub
+	workJournal
+	agentRegistry
 	onSteer func(string, string)
 	onClose func(string)
 	// onStart runs inside a request's goroutine before the runner produces
 	// anything, so presentation can record the prompt ahead of its output.
 	onStart func(agentID, requestID, prompt string)
 
-	ctx                 context.Context
-	cancel              context.CancelFunc
+	ctx    context.Context
+	cancel context.CancelFunc
+	// mu orders lifecycle, scheduling, journal, and event updates as one transaction.
 	mu                  sync.RWMutex
 	workspace           sync.Mutex
-	sessions            map[string]*managedSession
-	closed              map[string]struct{}
-	order               []string
-	nextID              int
-	nextRequestID       uint64
-	max                 int
 	queueLimit          int
-	resultLimit         int
-	results             map[string]*promptRequest
-	resultOrder         []string
 	factory             SessionFactory
 	providerFactory     ProviderSessionFactory
 	providerResolver    ProviderResolver
-	events              chan ManagerEvent
 	wg                  sync.WaitGroup
 	shutdown            bool
 	stopOnce            sync.Once
 	consultationTimeout time.Duration
 	allowedModels       []AllowedAgentModel
-	work                []session.WorkRecord
-	consultationEvents  []session.ConsultationEvent
-	delegationEvents    []session.DelegationEvent
-	steeringEvents      []session.SteeringEvent
 }
 
 func NewAgentManager(ctx context.Context, maxAgents int) *AgentManager {
@@ -136,11 +123,12 @@ func NewAgentManager(ctx context.Context, maxAgents int) *AgentManager {
 	}
 	managerCtx, cancel := context.WithCancel(ctx)
 	return &AgentManager{
-		ctx: managerCtx, cancel: cancel, max: maxAgents,
-		queueLimit: DefaultPromptQueueLimit, resultLimit: DefaultResultLimit,
+		ctx: managerCtx, cancel: cancel,
+		agentRegistry:       agentRegistry{max: maxAgents, sessions: make(map[string]*managedSession), closed: make(map[string]struct{})},
+		resultCache:         resultCache{resultLimit: DefaultResultLimit, results: make(map[string]*promptRequest)},
+		eventHub:            eventHub{events: make(chan ManagerEvent, 32)},
+		queueLimit:          DefaultPromptQueueLimit,
 		consultationTimeout: DefaultConsultationTimeout,
-		sessions:            make(map[string]*managedSession), closed: make(map[string]struct{}),
-		results: make(map[string]*promptRequest), events: make(chan ManagerEvent, 32),
 	}
 }
 
@@ -166,13 +154,11 @@ func (m *AgentManager) createNew(model string, prepare func(*Agent) error, backe
 		m.mu.Unlock()
 		return AgentSummary{}, fmt.Errorf("agent manager is shutting down")
 	}
-	if len(m.sessions) >= m.max {
-		m.mu.Unlock()
-		return AgentSummary{}, fmt.Errorf("agent limit reached (%d including main)", m.max)
-	}
-	m.nextID++
-	id := fmt.Sprintf("agent-%d", m.nextID)
+	id, err := m.allocateAgentID()
 	m.mu.Unlock()
+	if err != nil {
+		return AgentSummary{}, err
+	}
 	return m.createPrepared(id, id, model, false, prepare, backend...)
 }
 
@@ -306,16 +292,10 @@ func (m *AgentManager) createPrepared(id, name, model string, main bool, prepare
 		m.mu.Unlock()
 		return AgentSummary{}, fmt.Errorf("agent manager is shutting down")
 	}
-	if _, exists := m.sessions[id]; exists {
+	if err := m.register(&managedSession{summary: summary, runner: runner}); err != nil {
 		m.mu.Unlock()
-		return AgentSummary{}, fmt.Errorf("agent %q already exists", id)
+		return AgentSummary{}, err
 	}
-	if len(m.sessions) >= m.max {
-		m.mu.Unlock()
-		return AgentSummary{}, fmt.Errorf("agent limit reached (%d including main)", m.max)
-	}
-	m.sessions[id] = &managedSession{summary: summary, runner: runner}
-	m.order = append(m.order, id)
 	registered = true
 	m.mu.Unlock()
 	if main {
@@ -327,11 +307,7 @@ func (m *AgentManager) createPrepared(id, name, model string, main bool, prepare
 func (m *AgentManager) Agent(id string) (*Agent, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	s, ok := m.sessions[id]
-	if !ok {
-		return nil, false
-	}
-	return s.runner, true
+	return m.agentRegistry.runner(id)
 }
 
 // Runner exposes a session without coupling terminal code to Agent.
@@ -364,13 +340,7 @@ func (m *AgentManager) ClearLatestPrompt(id string) {
 func (m *AgentManager) List() []AgentSummary {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	result := make([]AgentSummary, 0, len(m.order))
-	for _, id := range m.order {
-		if s := m.sessions[id]; s != nil {
-			result = append(result, cloneSummary(s.summary))
-		}
-	}
-	return result
+	return m.agentRegistry.summaries()
 }
 
 func (m *AgentManager) Summary(id string) (AgentSummary, error) {
@@ -420,10 +390,7 @@ func (m *AgentManager) Reset(id string) error {
 	s.runner.resetSession()
 	s.runner.invalidateContextUsage()
 	s.summary.Cwd = s.runner.WorkingDirectory()
-	select {
-	case m.events <- ManagerEvent{Agent: cloneSummary(s.summary), DirectoryChanged: true}:
-	default:
-	}
+	m.emitEventLocked(ManagerEvent{Agent: s.summary, DirectoryChanged: true})
 	return nil
 }
 
@@ -483,11 +450,7 @@ func (m *AgentManager) QueuedPrompts(id string) []session.QueuedPrompt {
 	if s == nil {
 		return nil
 	}
-	items := make([]session.QueuedPrompt, len(s.queue))
-	for i, req := range s.queue {
-		items[i] = session.QueuedPrompt{RequestID: req.id, Prompt: req.prompt, Source: req.source, Actor: req.actor, Intent: session.IntentQueue, State: session.InputPending}
-	}
-	return items
+	return s.queuedPrompts()
 }
 
 // SubmitCompact queues manual compaction alongside prompts for the same agent.
@@ -516,18 +479,12 @@ func (m *AgentManager) SubmitAndWait(ctx context.Context, id, task string) (Prom
 func (m *AgentManager) GetResult(requestID string) (PromptResult, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	req, ok := m.results[requestID]
-	if ok {
-		return req.result, req.err
+	if result, err, ok := m.resultCache.lookup(requestID); ok {
+		return result, err
 	}
 	for _, s := range m.sessions {
-		if s.active != nil && s.active.id == requestID {
+		if s.pending(requestID) {
 			return PromptResult{}, ErrRequestPending
-		}
-		for _, queued := range s.queue {
-			if queued.id == requestID {
-				return PromptResult{}, ErrRequestPending
-			}
 		}
 	}
 	return PromptResult{}, ErrRequestNotFound
@@ -545,6 +502,7 @@ func (m *AgentManager) submitRequest(id, task string, deadline time.Time, compac
 	defer m.mu.Unlock()
 	return m.submitRequestLocked(id, strings.TrimSpace(task), deadline, compact)
 }
+
 func (m *AgentManager) submitRequestLocked(id, task string, deadline time.Time, compact bool, attribution ...string) (*promptRequest, Submission, error) {
 	if m.shutdown {
 		return nil, Submission{}, ErrManagerClosed
@@ -552,27 +510,22 @@ func (m *AgentManager) submitRequestLocked(id, task string, deadline time.Time, 
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		return nil, Submission{}, context.DeadlineExceeded
 	}
-	s, ok := m.sessions[id]
-	if !ok {
-		if _, closed := m.closed[id]; closed {
-			return nil, Submission{}, fmt.Errorf("%w %q", ErrClosedAgent, id)
-		}
-		return nil, Submission{}, fmt.Errorf("%w %q", ErrUnknownAgent, id)
-	}
-	if s.summary.Status == StatusClosing {
-		return nil, Submission{}, fmt.Errorf("%w %q", ErrClosedAgent, id)
+	s, err := m.availableSession(id)
+	if err != nil {
+		return nil, Submission{}, err
 	}
 	if s.active != nil && len(s.queue) >= m.queueLimit {
 		return nil, Submission{}, fmt.Errorf("%w for agent %q (limit %d)", ErrPromptQueueFull, id, m.queueLimit)
 	}
-	if m.nextRequestID == ^uint64(0) {
+	requestID, ok := m.allocateRequestID()
+	if !ok {
 		return nil, Submission{}, fmt.Errorf("prompt request ID space exhausted")
 	}
-	m.nextRequestID++
+
 	req := &promptRequest{
-		id: fmt.Sprintf("request-%d", m.nextRequestID), targetID: id,
+		id: requestID, targetID: id,
 		prompt: task, compact: compact, done: make(chan struct{}),
-		journalIndex: len(m.work), deadline: deadline,
+		deadline: deadline,
 	}
 	if len(attribution) > 0 {
 		req.source = attribution[0]
@@ -580,46 +533,29 @@ func (m *AgentManager) submitRequestLocked(id, task string, deadline time.Time, 
 	if len(attribution) > 1 {
 		req.actor = attribution[1]
 	}
-	m.work = append(m.work, session.WorkRecord{
-		Source: req.source, Actor: req.actor, RequestID: req.id, AgentID: id, AgentName: s.summary.Name, Model: s.summary.Model,
-		Prompt: req.prompt, Status: "queued", Created: time.Now().UTC(), Consultation: !deadline.IsZero(),
-	})
+	req.journalIndex = m.recordQueued(req, s.summary)
 	position := 0
 	if s.active == nil {
 		m.startRequestLocked(id, s, req)
 	} else {
-		s.queue = append(s.queue, req)
-		position = len(s.queue)
-		s.summary.QueueDepth = len(s.queue)
+		position = s.enqueue(req)
+		s.summary.QueueDepth = position
 		m.emitLocked(s.summary, 0)
 	}
 	return req, Submission{RequestID: req.id, TargetID: id, QueuePosition: position}, nil
 }
 
 func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *promptRequest) {
-	var runCtx context.Context
-	var cancel context.CancelFunc
-	if req.deadline.IsZero() {
-		runCtx, cancel = context.WithCancel(m.ctx)
-	} else {
-		runCtx, cancel = context.WithDeadline(m.ctx, req.deadline)
-	}
+	runCtx, cancel := s.begin(m.ctx, req)
 	req.input = &taskInput{manager: m, request: req}
-	s.active = req
 	// Even work that finishes before a picker commits invalidates its snapshot.
 	s.runner.configurationRevision.Add(1)
 	s.summary.ActiveTaskID = req.id
-	s.cancel = cancel
-	s.started = time.Now()
-	m.work[req.journalIndex].Status = "running"
-	m.work[req.journalIndex].Started = s.started.UTC()
+	m.recordStarted(req.journalIndex, s.started)
 	s.summary.Status = StatusRunning
 	s.summary.Progress = nil
 	s.summary.QueueDepth = len(s.queue)
 	s.summary.CurrentTask = truncateUTF8(req.prompt, 512)
-	if !req.compact && !strings.HasPrefix(req.prompt, "/") {
-		s.latestPrompt = req.prompt
-	}
 	if req.source == delegationCallbackSource && len(req.files) > 0 {
 		// Seed delegated edits so main's callback summary includes them.
 		// Main's own tool calls during the callback append on top.
@@ -657,9 +593,9 @@ func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *pro
 
 func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome string, outputTokens *int, modelDuration time.Duration) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	s := m.sessions[id]
 	if s == nil || s.active != req {
-		m.mu.Unlock()
 		return
 	}
 	closing := s.summary.Status == StatusClosing
@@ -671,7 +607,6 @@ func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome 
 	} else if !req.deadline.IsZero() && !time.Now().Before(req.deadline) {
 		err, outcome = context.DeadlineExceeded, ""
 	}
-	fullOutcome := outcome
 	if req.finished {
 		// Cancellation cannot roll back a tool action that was already in
 		// flight. Retain its actual changed files without reviving a late reply.
@@ -679,64 +614,30 @@ func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome 
 	}
 	m.completeRequestLocked(req, outcome, err, s.summary.ChangedFiles)
 	m.cancelSteersLocked(req)
-	s.active = nil
+	duration := s.finishRun()
 	s.summary.ActiveTaskID = ""
 	s.summary.Progress = nil
-	s.cancel = nil
-	duration := time.Since(s.started)
-	if closing {
-		// A closing sub-agent still owes main its completion callback.
-		callbackStatus := requestStatus(err)
-		var callbackErr string
+	if !closing {
+		s.finishSummary(outcome, err)
 		if err != nil {
-			callbackErr = err.Error()
+			outputTokens = nil
+			modelDuration = 0
 		}
-		m.enqueueDelegationCallbackLocked(req, callbackStatus, "", callbackErr, s.summary.ChangedFiles, duration)
+		m.emitEventLocked(ManagerEvent{Agent: s.summary, Duration: duration, OutputTokens: outputTokens, ModelDuration: modelDuration})
+	}
+	var callbackResponse, callbackErr string
+	if err == nil {
+		callbackResponse = outcome
+	} else {
+		callbackErr = err.Error()
+	}
+	m.enqueueDelegationCallbackLocked(req, requestStatus(err), callbackResponse, callbackErr, s.summary.ChangedFiles, duration)
+	if closing {
 		m.finalizeCloseLocked(id, s)
-		m.mu.Unlock()
 		return
 	}
-	if err == nil {
-		s.summary.Status = StatusCompleted
-		s.summary.LastOutcome = truncateUTF8(strings.TrimSpace(fullOutcome), maxHandoffBytes)
-		s.summary.Error = ""
-	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		s.summary.Status = StatusCancelled
-		s.summary.Error = ""
-		if errors.Is(err, context.DeadlineExceeded) {
-			s.summary.Error = "Agent consultation timed out"
-		}
-	} else {
-		// Provider, network, and tool errors are routinely transient. Keep the
-		// error for the tab and roster, but leave every agent ready for its next
-		// prompt without requiring a session reset.
-		s.summary.Status = StatusIdle
-		s.summary.Error = truncateUTF8(err.Error(), 1024)
-	}
-	s.summary.QueueDepth = len(s.queue)
-	if err != nil {
-		outputTokens = nil
-		modelDuration = 0
-	}
-	m.emitEventLocked(ManagerEvent{Agent: s.summary, Duration: duration, OutputTokens: outputTokens, ModelDuration: modelDuration})
-	// Notify main about delegated sub-agent completion (success or fail) so it
-	// can gather details and decide next steps. Idle main starts the callback
-	// immediately; busy main queues it behind current work.
-	{
-		callbackStatus := requestStatus(err)
-		var callbackErr string
-		if err != nil {
-			callbackErr = err.Error()
-		}
-		var callbackResponse string
-		if err == nil {
-			callbackResponse = fullOutcome
-		}
-		m.enqueueDelegationCallbackLocked(req, callbackStatus, callbackResponse, callbackErr, s.summary.ChangedFiles, duration)
-	}
 	for !m.shutdown && len(s.queue) > 0 {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
+		next := s.dequeue()
 		s.summary.QueueDepth = len(s.queue)
 		if !next.deadline.IsZero() && !time.Now().Before(next.deadline) {
 			m.completeRequestLocked(next, "", context.DeadlineExceeded, nil)
@@ -744,18 +645,6 @@ func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome 
 		}
 		m.startRequestLocked(id, s, next)
 		break
-	}
-	m.mu.Unlock()
-}
-
-func (m *AgentManager) storeResultLocked(req *promptRequest, result PromptResult, err error) {
-	req.result = result
-	req.err = err
-	m.results[req.id] = req
-	m.resultOrder = append(m.resultOrder, req.id)
-	for len(m.resultOrder) > m.resultLimit {
-		delete(m.results, m.resultOrder[0])
-		m.resultOrder = m.resultOrder[1:]
 	}
 }
 
@@ -830,34 +719,19 @@ func (m *AgentManager) close(ctx context.Context, id string) error {
 }
 
 func (m *AgentManager) finalizeCloseLocked(id string, s *managedSession) {
-	delete(m.sessions, id)
-	m.closed[id] = struct{}{}
-	for i, candidate := range m.order {
-		if candidate == id {
-			m.order = append(m.order[:i], m.order[i+1:]...)
-			break
-		}
-	}
+	m.unregister(id)
 	s.summary.Status = StatusClosed
 	s.runner.releaseContext()
 	s.runner = nil
 	s.latestPrompt = ""
-	select {
-	case m.events <- ManagerEvent{Agent: cloneSummary(s.summary), Closed: true}:
-	default:
-	}
+	m.emitEventLocked(ManagerEvent{Agent: s.summary, Closed: true})
 }
 
 // ClosedIDs is durable reconciliation state, independent of buffered events.
 func (m *AgentManager) ClosedIDs() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	ids := make([]string, 0, len(m.closed))
-	for id := range m.closed {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return m.agentRegistry.closedIDs()
 }
 
 // SetCloseObserver runs under the manager lock and must not call the manager.
@@ -915,15 +789,9 @@ func (m *AgentManager) RecordActivity(id string, event session.WorkActivity) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.sessions[id]
-	if s == nil || s.active == nil || s.active.journalIndex < 0 || s.active.journalIndex >= len(m.work) {
-		return
+	if s != nil && s.active != nil {
+		m.workJournal.recordActivity(s.active.journalIndex, event)
 	}
-	work := &m.work[s.active.journalIndex]
-	if len(work.Activities) >= session.MaxWorkActivities {
-		work.ActivitiesTruncated = true
-		return
-	}
-	work.Activities = append(work.Activities, event)
 }
 
 func (m *AgentManager) RosterContext() string {
@@ -956,18 +824,6 @@ func (m *AgentManager) RosterContext() string {
 	}
 	text := prompt.AgentRosterReference + strings.Join(lines, "\n")
 	return truncateUTF8(text, maxRosterBytes)
-}
-
-func (m *AgentManager) emitLocked(summary AgentSummary, duration time.Duration) {
-	m.emitEventLocked(ManagerEvent{Agent: summary, Duration: duration})
-}
-
-func (m *AgentManager) emitEventLocked(event ManagerEvent) {
-	event.Agent = cloneSummary(event.Agent)
-	select {
-	case m.events <- event:
-	default:
-	}
 }
 
 func (m *AgentManager) Shutdown() {

@@ -3,10 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
-	"qcode/internal/session"
 	"strings"
 	"time"
+
+	"qcode/internal/session"
 )
 
 var ErrStaleTask = errors.New("observed task is no longer accepting steering")
@@ -40,6 +40,7 @@ func (c *taskInput) take(final bool) *session.SteeringInput {
 	}
 	return nil
 }
+
 func (c *taskInput) delivered(id string) {
 	m := c.manager
 	m.mu.Lock()
@@ -51,11 +52,12 @@ func (c *taskInput) delivered(id string) {
 		}
 	}
 }
+
 func (m *AgentManager) steerStateLocked(req *promptRequest, index int, state session.InputState) {
 	item := &m.work[req.journalIndex].Steers[index]
 	item.State = state
 	item.Updated = time.Now().UTC()
-	m.steeringEvents = append(m.steeringEvents, session.SteeringEvent{Sequence: uint64(len(m.steeringEvents) + 1), AgentID: req.targetID, Input: *item})
+	m.recordSteeringEventLocked(req.targetID, *item)
 	if s := m.sessions[req.targetID]; s != nil {
 		if state == session.InputDelivered && !strings.HasPrefix(item.Text, "/") {
 			s.latestPrompt = item.Text
@@ -63,6 +65,7 @@ func (m *AgentManager) steerStateLocked(req *promptRequest, index int, state ses
 		m.emitLocked(s.summary, 0)
 	}
 }
+
 func (m *AgentManager) cancelSteersLocked(req *promptRequest) {
 	for i, item := range m.work[req.journalIndex].Steers {
 		if item.State == session.InputPending || item.State == session.InputReplanning {
@@ -70,6 +73,7 @@ func (m *AgentManager) cancelSteersLocked(req *promptRequest) {
 		}
 	}
 }
+
 func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Submission, error) {
 	if input.Intent != session.IntentAutomatic && input.Intent != session.IntentQueue && input.Intent != session.IntentSteer {
 		return session.Submission{}, errors.New("invalid submission intent")
@@ -116,12 +120,13 @@ func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Sub
 		m.mu.Unlock()
 		return session.Submission{}, ErrSteeringUnavailable
 	}
-	if m.nextRequestID == ^uint64(0) {
+	requestID, ok := m.allocateRequestID()
+	if !ok {
 		m.mu.Unlock()
 		return session.Submission{}, errors.New("prompt ID space exhausted")
 	}
-	m.nextRequestID++
-	item := session.SteeringInput{ID: fmt.Sprintf("request-%d", m.nextRequestID), ParentTaskID: req.id, Text: input.Prompt, Source: input.Source, Actor: input.Actor, State: session.InputPending, Created: time.Now().UTC()}
+
+	item := session.SteeringInput{ID: requestID, ParentTaskID: req.id, Text: input.Prompt, Source: input.Source, Actor: input.Actor, State: session.InputPending, Created: time.Now().UTC()}
 	work := &m.work[req.journalIndex]
 	for i := range work.Steers {
 		if work.Steers[i].State == session.InputPending {
@@ -138,6 +143,7 @@ func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Sub
 	m.mu.Unlock()
 	return session.Submission{RequestID: item.ID, TargetID: input.AgentID, Intent: session.IntentSteer, State: item.State, ParentTaskID: req.id}, nil
 }
+
 func (m *AgentManager) PendingInputs(id string) []session.QueuedPrompt {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -158,6 +164,7 @@ func (m *AgentManager) PendingInputs(id string) []session.QueuedPrompt {
 	}
 	return items
 }
+
 func (m *AgentManager) CancelInput(id, inputID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -176,27 +183,19 @@ func (m *AgentManager) CancelInput(id, inputID string) error {
 			}
 		}
 	}
-	for i, req := range s.queue {
-		if req.id == inputID {
-			s.queue = append(s.queue[:i], s.queue[i+1:]...)
-			s.summary.QueueDepth = len(s.queue)
-			m.completeRequestLocked(req, "", context.Canceled, nil)
-			m.emitLocked(s.summary, 0)
-			return nil
-		}
+	if req := s.removeQueued(inputID); req != nil {
+		s.summary.QueueDepth = len(s.queue)
+		m.completeRequestLocked(req, "", context.Canceled, nil)
+		m.emitLocked(s.summary, 0)
+		return nil
 	}
 	return ErrRequestNotFound
 }
+
 func (m *AgentManager) SteeringEvents(after uint64) []session.SteeringEvent {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var events []session.SteeringEvent
-	for _, event := range m.steeringEvents {
-		if event.Sequence > after {
-			events = append(events, event)
-		}
-	}
-	return events
+	return eventsAfter(m.steeringEvents, after)
 }
 
 // InteractionScope orders opening an interaction against steering acceptance.
@@ -217,6 +216,7 @@ func (m *AgentManager) InteractionScope(id string, begin func(string, string) er
 	}
 	return begin(s.active.id, s.active.input.toolCallID)
 }
+
 func (m *AgentManager) SetSteeringObserver(observer func(string, string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -240,6 +240,7 @@ func (c *taskInput) setToolCall(id string) {
 	c.toolCallID = id
 	c.manager.mu.Unlock()
 }
+
 func (m *AgentManager) CancelTask(id, observedID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,9 +248,5 @@ func (m *AgentManager) CancelTask(id, observedID string) error {
 	if s == nil {
 		return ErrUnknownAgent
 	}
-	if s.active == nil || s.active.id != observedID || s.cancel == nil {
-		return ErrStaleTask
-	}
-	s.cancel()
-	return nil
+	return s.cancelTask(observedID)
 }

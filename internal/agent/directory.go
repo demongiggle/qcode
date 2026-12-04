@@ -78,9 +78,6 @@ func (m *AgentManager) directoryChanged(id, cwd string) {
 	defer m.mu.Unlock()
 	if s := m.sessions[id]; s != nil {
 		s.summary.Cwd = cwd
-		select {
-		case m.events <- ManagerEvent{Agent: cloneSummary(s.summary), DirectoryChanged: true}:
-		default:
-		}
+		m.emitEventLocked(ManagerEvent{Agent: s.summary, DirectoryChanged: true})
 	}
 }

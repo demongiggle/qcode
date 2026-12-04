@@ -123,11 +123,7 @@ func (m *AgentManager) SwitchBackend(id string, expectedRevision uint64, next Ba
 	if backendChanged {
 		stripOpaqueHistoryReplay(a.messages)
 	}
-	a.stateMu.Lock()
-	a.lastResponseID = ""
-	a.lastDiagnostics = nil
-	a.lastComparisonStatus = ""
-	a.stateMu.Unlock()
+	a.setDiagnostics(llm.Response{})
 	a.chatGPTContext = chatGPTContextHistory{}
 	a.provider, a.endpoint, a.model, a.thinking = next.Provider, next.Endpoint, next.Model, level
 	a.contextWindow, a.contextOverride = next.ContextCapacity, 0
@@ -142,10 +138,7 @@ func (m *AgentManager) SwitchBackend(id string, expectedRevision uint64, next Ba
 	// event would make handleAgentEvent print the idle/completed status (e.g.
 	// "idle") into the transcript; DirectoryChanged refreshes tab/status bars
 	// while skipping completion output, matching Reset.
-	select {
-	case m.events <- ManagerEvent{Agent: cloneSummary(s.summary), DirectoryChanged: true}:
-	default:
-	}
+	m.emitEventLocked(ManagerEvent{Agent: s.summary, DirectoryChanged: true})
 	return nil
 }
 

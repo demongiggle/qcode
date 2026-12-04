@@ -5,12 +5,36 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
 	"qcode/internal/session"
 )
+
+type modeState struct {
+	artifactMu               sync.RWMutex
+	planMode                 atomic.Bool
+	skillPlanMode            atomic.Bool
+	interactiveMode          atomic.Bool
+	interactiveAvailable     atomic.Bool
+	autoreviewEnabled        bool // Applied by the run goroutine.
+	requestedAutoreview      atomic.Bool
+	nonInteractiveNotice     atomic.Bool
+	questionsAsked           int
+	planningQuestionRounds   int
+	askedQuestions           map[string]bool
+	questioner               Questioner
+	artifactVersion          uint64
+	latestPlan               *Plan
+	latestSkillDraft         *SkillDraft
+	planDecisionPending      bool
+	skillPlanDecisionPending bool
+	latestTodo               *Todo
+	todoVersion              uint64
+}
 
 // ExecutionMode controls the authority available to an agent request.
 type ExecutionMode string
@@ -74,13 +98,13 @@ func renderPlan(p Plan) string {
 }
 
 // PlanMode reports whether this agent is currently read-only.
-func (a *Agent) PlanMode() bool { return a.planMode.Load() }
+func (a *modeState) PlanMode() bool { return a.planMode.Load() }
 
 // InteractiveMode reports whether normal-mode questions are enabled for this
 // agent. The question tool also requires an interactive host.
-func (a *Agent) InteractiveMode() bool { return a.interactiveMode.Load() }
+func (a *modeState) InteractiveMode() bool { return a.interactiveMode.Load() }
 
-func (a *Agent) InteractiveAvailable() bool { return a.interactiveAvailable.Load() }
+func (a *modeState) InteractiveAvailable() bool { return a.interactiveAvailable.Load() }
 
 func (a *Agent) SetInteractiveMode(enabled bool) {
 	a.interactiveMode.Store(enabled)
@@ -94,7 +118,7 @@ func (a *Agent) SetInteractiveAvailable(available bool) {
 }
 
 // SetAutoreviewEnabled schedules the review-decision suffix for the next run.
-func (a *Agent) SetAutoreviewEnabled(enabled bool) {
+func (a *modeState) SetAutoreviewEnabled(enabled bool) {
 	a.requestedAutoreview.Store(enabled)
 }
 
@@ -138,46 +162,49 @@ func (a *Agent) updateModeSystem() {
 // only exposes this while the agent is idle, so an active run cannot change
 // authority midway through a request.
 func (a *Agent) SetPlanMode(enabled bool) {
+	a.modeState.setPlanMode(enabled)
+	a.updateModeSystem()
+}
+
+func (a *modeState) setPlanMode(enabled bool) {
+	a.artifactMu.Lock()
+	defer a.artifactMu.Unlock()
 	a.planMode.Store(enabled)
 	if enabled {
 		a.skillPlanMode.Store(false)
-		a.stateMu.Lock()
 		a.skillPlanDecisionPending = false
-		a.stateMu.Unlock()
-	}
-	if !enabled {
-		a.stateMu.Lock()
+	} else {
 		a.planDecisionPending = false
-		a.stateMu.Unlock()
 	}
-	a.updateModeSystem()
 }
 
 // SkillPlanMode reports whether this agent is designing a qcode skill in the
 // read-only guided workflow.
-func (a *Agent) SkillPlanMode() bool { return a.skillPlanMode.Load() }
+func (a *modeState) SkillPlanMode() bool { return a.skillPlanMode.Load() }
 
 // SetSkillPlanMode changes the default mode for future requests. Skill Plan
 // and implementation Plan modes are mutually exclusive.
 func (a *Agent) SetSkillPlanMode(enabled bool) {
-	a.skillPlanMode.Store(enabled)
-	if enabled {
-		a.planMode.Store(false)
-		a.stateMu.Lock()
-		a.planDecisionPending = false
-		a.stateMu.Unlock()
-	} else {
-		a.stateMu.Lock()
-		a.skillPlanDecisionPending = false
-		a.stateMu.Unlock()
-	}
+	a.modeState.setSkillPlanMode(enabled)
 	a.updateModeSystem()
 }
 
+func (a *modeState) setSkillPlanMode(enabled bool) {
+	a.artifactMu.Lock()
+	defer a.artifactMu.Unlock()
+	a.skillPlanMode.Store(enabled)
+	if enabled {
+		a.planMode.Store(false)
+		a.planDecisionPending = false
+	} else {
+		a.skillPlanDecisionPending = false
+	}
+}
+
 // LatestSkillDraft returns a copy of the most recently submitted draft.
-func (a *Agent) LatestSkillDraft() (SkillDraft, bool) {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *modeState) LatestSkillDraft() (SkillDraft, bool) {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	if a.latestSkillDraft == nil {
 		return SkillDraft{}, false
 	}
@@ -186,13 +213,13 @@ func (a *Agent) LatestSkillDraft() (SkillDraft, bool) {
 
 // LatestSkillDraftParts exposes the draft through primitive return values so
 // UI packages can consume it without depending on Agent's concrete type.
-func (a *Agent) LatestSkillDraftParts() (name, location, content string, ok bool) {
+func (a *modeState) LatestSkillDraftParts() (name, location, content string, ok bool) {
 	draft, ok := a.LatestSkillDraft()
 	return draft.Name, draft.Location, draft.Content, ok
 }
 
 // LatestSkillDraftText returns a reviewable rendering of the current draft.
-func (a *Agent) LatestSkillDraftText() (string, bool) {
+func (a *modeState) LatestSkillDraftText() (string, bool) {
 	draft, ok := a.LatestSkillDraft()
 	if !ok {
 		return "", false
@@ -202,34 +229,26 @@ func (a *Agent) LatestSkillDraftText() (string, bool) {
 
 // ClearLatestSkillDraft starts a fresh guided skill-design flow.
 func (a *Agent) ClearLatestSkillDraft() {
-	a.stateMu.Lock()
-	a.artifactVersion++
-	a.latestSkillDraft = nil
-	a.skillPlanDecisionPending = false
-	a.stateMu.Unlock()
+	a.replaceSkillDraft(nil)
 	a.publishCheckpoint()
 }
 
 func (a *Agent) saveSkillDraft(draft SkillDraft) {
-	a.stateMu.Lock()
-	a.artifactVersion++
-	a.latestSkillDraft = &draft
-	a.skillPlanDecisionPending = true
-	a.stateMu.Unlock()
+	a.replaceSkillDraft(&draft)
 	a.publishCheckpoint()
 }
 
 // TakeSkillPlanDecision returns the latest draft once when the interactive
 // host should ask whether to create it or remain in Skill Plan mode.
-func (a *Agent) TakeSkillPlanDecision() (string, bool) {
+func (a *modeState) TakeSkillPlanDecision() (string, bool) {
 	text, _, ready := a.TakeModeDecision(session.InteractionSkillPlanDecision)
 	return text, ready
 }
 
 // LatestPlan returns a copy of the executable plan, if one has been saved.
-func (a *Agent) LatestPlan() (Plan, bool) {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+func (a *modeState) LatestPlan() (Plan, bool) {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	if a.latestPlan == nil {
 		return Plan{}, false
 	}
@@ -237,7 +256,7 @@ func (a *Agent) LatestPlan() (Plan, bool) {
 }
 
 // LatestPlanText returns the rendered latest plan for a user-facing handoff.
-func (a *Agent) LatestPlanText() (string, bool) {
+func (a *modeState) LatestPlanText() (string, bool) {
 	plan, ok := a.LatestPlan()
 	if !ok {
 		return "", false
@@ -248,17 +267,13 @@ func (a *Agent) LatestPlanText() (string, bool) {
 // ClearLatestPlan starts a fresh planning handoff while retaining prior plan
 // revisions in the conversation transcript.
 func (a *Agent) ClearLatestPlan() {
-	a.stateMu.Lock()
-	a.artifactVersion++
-	a.latestPlan = nil
-	a.planDecisionPending = false
-	a.stateMu.Unlock()
+	a.replacePlan(nil)
 	a.publishCheckpoint()
 }
 
 // TakePlanDecision returns the latest plan once when the interactive host
 // should ask whether to implement it or remain in Plan mode.
-func (a *Agent) TakePlanDecision() (string, bool) {
+func (a *modeState) TakePlanDecision() (string, bool) {
 	text, _, ready := a.TakeModeDecision(session.InteractionPlanDecision)
 	return text, ready
 }
@@ -316,11 +331,7 @@ func (a *Agent) executeDetailed(ctx context.Context, call llm.ToolCall) (result 
 }
 
 func (a *Agent) savePlan(plan Plan) {
-	a.stateMu.Lock()
-	a.artifactVersion++
-	a.latestPlan = &plan
-	a.planDecisionPending = true
-	a.stateMu.Unlock()
+	a.replacePlan(&plan)
 	a.publishCheckpoint()
 }
 
@@ -441,9 +452,9 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 		}
 	}
 
-	a.stateMu.RLock()
+	a.artifactMu.RLock()
 	questioner := a.questioner
-	a.stateMu.RUnlock()
+	a.artifactMu.RUnlock()
 	if questioner == nil {
 		return llm.ToolResult{}, fmt.Errorf("ask_questions requires an interactive terminal")
 	}
@@ -556,7 +567,7 @@ func skillPlanAllowedTool(name string) bool {
 	}
 }
 
-func (a *Agent) modeAllowedTool(name string) bool {
+func (a *modeState) modeAllowedTool(name string) bool {
 	if a.PlanMode() {
 		return planAllowedTool(name)
 	}
@@ -698,6 +709,7 @@ func (t *modeToolset) ResetSession() {
 		resetter.ResetSession()
 	}
 }
+
 func (t *modeToolset) ToolNames() []string {
 	names := make([]string, 0)
 	for _, name := range toolNames(t.base) {
@@ -722,6 +734,7 @@ func toolNames(t Toolset) []string {
 	}
 	return result
 }
+
 func (t *modeToolset) ToggleTool(name string, enabled bool) {
 	if (t.owner.PlanMode() || t.owner.SkillPlanMode()) && !t.owner.modeAllowedTool(name) {
 		return
@@ -741,6 +754,7 @@ func (t *modeToolset) ToggleTool(name string, enabled bool) {
 		}
 	}
 }
+
 func (t *modeToolset) ToolEnabled(name string) bool {
 	if (t.owner.PlanMode() && (name == "ask_questions" || name == "propose_plan")) ||
 		(t.owner.SkillPlanMode() && (name == "ask_questions" || name == "propose_skill")) {
@@ -759,30 +773,35 @@ func (t *modeToolset) ToolEnabled(name string) bool {
 	}
 	return false
 }
+
 func (t *modeToolset) SaveTools() json.RawMessage {
 	if persistent, ok := t.base.(persistentTools); ok {
 		return persistent.SaveTools()
 	}
 	return nil
 }
+
 func (t *modeToolset) RestoreTools(data json.RawMessage) error {
 	if persistent, ok := t.base.(persistentTools); ok {
 		return persistent.RestoreTools(data)
 	}
 	return nil
 }
+
 func (t *modeToolset) RestoreWarnings() []string {
 	if warnings, ok := t.base.(interface{ RestoreWarnings() []string }); ok {
 		return warnings.RestoreWarnings()
 	}
 	return nil
 }
+
 func (t *modeToolset) TaskContext(text string) string {
 	if contextual, ok := t.base.(interface{ TaskContext(string) string }); ok {
 		return contextual.TaskContext(text)
 	}
 	return ""
 }
+
 func (t *modeToolset) WorkspaceState(ctx context.Context) map[string]string {
 	if tracker, ok := t.base.(interface {
 		WorkspaceState(context.Context) map[string]string
@@ -793,9 +812,9 @@ func (t *modeToolset) WorkspaceState(ctx context.Context) map[string]string {
 }
 
 // TakeModeDecision atomically captures the artifact identity and its contents.
-func (a *Agent) TakeModeDecision(kind session.InteractionKind) (string, uint64, bool) {
-	a.stateMu.Lock()
-	defer a.stateMu.Unlock()
+func (a *modeState) TakeModeDecision(kind session.InteractionKind) (string, uint64, bool) {
+	a.artifactMu.Lock()
+	defer a.artifactMu.Unlock()
 	switch kind {
 	case session.InteractionPlanDecision:
 		if a.planDecisionPending && a.latestPlan != nil {
@@ -810,8 +829,49 @@ func (a *Agent) TakeModeDecision(kind session.InteractionKind) (string, uint64, 
 	}
 	return "", a.artifactVersion, false
 }
-func (a *Agent) ArtifactVersion() uint64 {
-	a.stateMu.RLock()
-	defer a.stateMu.RUnlock()
+
+func (a *modeState) ArtifactVersion() uint64 {
+	a.artifactMu.RLock()
+	defer a.artifactMu.RUnlock()
 	return a.artifactVersion
+}
+
+func (a *modeState) resetQuestions() {
+	a.questionsAsked = 0
+	a.planningQuestionRounds = 0
+	a.askedQuestions = make(map[string]bool)
+}
+
+func (a *modeState) replacePlan(next *Plan) {
+	a.artifactMu.Lock()
+	defer a.artifactMu.Unlock()
+	a.artifactVersion++
+	a.latestPlan = next
+	a.planDecisionPending = next != nil
+}
+
+func (a *modeState) replaceSkillDraft(next *SkillDraft) {
+	a.artifactMu.Lock()
+	defer a.artifactMu.Unlock()
+	a.artifactVersion++
+	a.latestSkillDraft = next
+	a.skillPlanDecisionPending = next != nil
+}
+
+func (a *modeState) clearSteeredArtifacts() {
+	a.artifactMu.Lock()
+	a.artifactVersion++
+	a.latestPlan = nil
+	a.latestSkillDraft = nil
+	a.planDecisionPending = false
+	a.skillPlanDecisionPending = false
+	a.artifactMu.Unlock()
+}
+
+// SetQuestioner installs the interactive host used by Plan mode's
+// ask_questions tool. A nil questioner makes that tool unavailable.
+func (a *modeState) SetQuestioner(questioner Questioner) {
+	a.artifactMu.Lock()
+	a.questioner = questioner
+	a.artifactMu.Unlock()
 }

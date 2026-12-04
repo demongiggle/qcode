@@ -230,32 +230,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	extra := a.resolveLearningOnce(ctx)
 	dynamic := a.resolveDynamicOnce()
 
-	// Byte-for-byte durable copy (duplicate slice headers and replay
-	// fields so callers cannot mutate live history).
-	messages := make([]llm.Message, len(a.messages))
-	for i, msg := range a.messages {
-		next := msg
-		if len(msg.ToolCalls) > 0 {
-			next.ToolCalls = append([]llm.ToolCall(nil), msg.ToolCalls...)
-			for j := range msg.ToolCalls {
-				if len(msg.ToolCalls[j].Arguments) > 0 {
-					next.ToolCalls[j].Arguments = append([]byte(nil), msg.ToolCalls[j].Arguments...)
-				}
-			}
-		}
-		if len(msg.Images) > 0 {
-			next.Images = append([]llm.Image(nil), msg.Images...)
-			for j := range msg.Images {
-				if len(msg.Images[j].Data) > 0 {
-					next.Images[j].Data = append([]byte(nil), msg.Images[j].Data...)
-				}
-			}
-		}
-		if len(msg.ReasoningDetails) > 0 {
-			next.ReasoningDetails = append([]byte(nil), msg.ReasoningDetails...)
-		}
-		messages[i] = next
-	}
+	messages := a.ContextSnapshot()
 	var restoredPositions []string
 	for i := 1; i < len(messages); i++ {
 		if messages[i].Untrusted && strings.HasPrefix(messages[i].Origin, "restored_") {
@@ -359,11 +334,12 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		chatGPTContext: chatGPTContext,
 	}
 	a.cachePreparedSnapshot(prep)
+	a.publishContext()
 	return prep
 }
 
 // cachePreparedSnapshot stores the immutable estimate publishContext reads.
-func (a *Agent) cachePreparedSnapshot(prep preparedRequest) {
+func (a *contextBudget) cachePreparedSnapshot(prep preparedRequest) {
 	a.prepared = preparedSnapshot{
 		valid: true, estimate: prep.Estimate,
 		prefixHash: prep.PrefixHash, toolsHash: prep.ToolsHash,
@@ -372,13 +348,12 @@ func (a *Agent) cachePreparedSnapshot(prep preparedRequest) {
 		task: prep.Task, notice: prep.Notice, recovery: prep.Recovery,
 		durableCount: prep.DurableCount,
 	}
-	a.publishContext()
 }
 
 // invalidatePreparedCache drops the cached estimate and calibration after
 // history-changing operations (compaction, restore, reset, backend/model
 // switches, tool/mode/cwd changes). Callers re-publish the fallback meter.
-func (a *Agent) invalidatePreparedCache() {
+func (a *contextBudget) invalidatePreparedCache() {
 	a.prepared.valid = false
 	a.calibration.valid = false
 }
@@ -387,7 +362,7 @@ func (a *Agent) invalidatePreparedCache() {
 // just sent. Partial input (Anthropic breakdowns without complete input)
 // yields no baseline and falls back to local estimates. Cache breakdowns are
 // never subtracted: a cached 800 of 1000 input still occupies 1000 tokens.
-func (a *Agent) updateCalibration(prep preparedRequest, usage *llm.Usage) {
+func (a *contextBudget) updateCalibration(prep preparedRequest, usage *llm.Usage) {
 	input, ok := usage.KnownInput()
 	if !ok {
 		a.calibration.valid = false
@@ -405,7 +380,7 @@ func (a *Agent) updateCalibration(prep preparedRequest, usage *llm.Usage) {
 
 // calibrationMatches reports whether the cached prepared prefix is identical
 // to the calibrated request prefix.
-func (a *Agent) calibrationMatches() bool {
+func (a *contextBudget) calibrationMatches() bool {
 	if !a.calibration.valid || !a.prepared.valid {
 		return false
 	}
@@ -419,11 +394,11 @@ func (a *Agent) calibrationMatches() bool {
 // durableAppendedEstimate estimates newly appended durable material since the
 // calibration request, including assistant replay. Reported output/reasoning
 // counts are never used as replay sizes.
-func (a *Agent) durableAppendedEstimate() int {
+func (a *contextBudget) durableAppendedEstimate(messages []llm.Message) int {
 	if !a.calibration.valid {
 		return 0
 	}
-	if len(a.messages) <= a.calibration.durableCount {
+	if len(messages) <= a.calibration.durableCount {
 		return 0
 	}
 	// Verify the stable prefix is byte-identical; any rewrite invalidates.
@@ -431,7 +406,7 @@ func (a *Agent) durableAppendedEstimate() int {
 	// only here and rely on prefix-hash invalidation for content changes to
 	// the leading system message. Durable appends after the calibrated count
 	// are estimated locally.
-	return estimateTokens(a.messages[a.calibration.durableCount:])
+	return estimateTokens(messages[a.calibration.durableCount:])
 }
 
 // currentUsedTokens resolves the meter numerator: calibrated input plus local
@@ -439,7 +414,7 @@ func (a *Agent) durableAppendedEstimate() int {
 // otherwise the durable fallback. Every path is approximate.
 func (a *Agent) currentUsedTokens() int {
 	if a.calibrationMatches() {
-		return a.calibration.inputTokens + a.durableAppendedEstimate()
+		return a.calibration.inputTokens + a.durableAppendedEstimate(a.messages)
 	}
 	if a.prepared.valid {
 		// Prepared estimate already includes the request-only additions
@@ -464,14 +439,15 @@ func (a *Agent) currentUsedTokens() int {
 // shouldAutoCompactForEstimate validates the prepared estimate against the
 // known window before sending.
 func (a *Agent) shouldAutoCompactForEstimate(estimate int) bool {
-	if !a.autoCompact || len(a.messages) <= 1 {
+	return a.contextBudget.shouldCompact(a.messages, estimate)
+}
+
+func (a *contextBudget) shouldCompact(messages []llm.Message, estimate int) bool {
+	if !a.autoCompact || len(messages) <= 1 {
 		return false
 	}
-	limit := a.contextWindow
-	if a.contextOverride > 0 {
-		limit = a.contextOverride
-	}
-	if limit <= 0 {
+	limit, known := a.ContextCapacity()
+	if !known {
 		return false
 	}
 	used := estimate
@@ -482,8 +458,7 @@ func (a *Agent) shouldAutoCompactForEstimate(estimate int) bool {
 		// when the prefix is stable, so prefer the calibrated value; any
 		// request-only growth that changes the prefix invalidates the
 		// baseline and falls back to the prepared estimate below.
-		used = a.calibration.inputTokens + a.durableAppendedEstimate()
-		_ = estimate
+		used = a.calibration.inputTokens + a.durableAppendedEstimate(messages)
 	}
 	remaining := limit - min(limit, max(0, used))
 	percent := int(float64(remaining) * 100 / float64(limit))
