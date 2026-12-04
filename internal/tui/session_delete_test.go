@@ -16,22 +16,20 @@ import (
 func TestDeleteCurrentSessionSerializesBrowserPromptWithHandoff(t *testing.T) {
 	u, old := persistenceUI(t)
 	old.submitErr = errors.New("submitted to departing manager")
-	u.SetDetachedAgentManager(&persistencePromptManager{old})
+	u.setTestAgentManager(&persistencePromptManager{old})
 	store, err := session.Open(t.TempDir(), u.root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	if err := u.EnableSessions(store, nil, func(session.SavedAgent) (*UI, error) {
+	if err := u.EnableSessions(store, SessionBuilders{Fresh: func(views AgentViewTarget, _ session.SavedAgent) (AgentController, error) {
 		close(entered)
 		<-release
-		v, fresh := freshPersistenceUI(u)
-		v.SetDetachedAgentManager(&persistencePromptManager{fresh})
-		return v, nil
-	}); err != nil {
+		return &persistencePromptManager{freshPersistenceManager(views)}, nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	oldID := u.persistence.current.ID
+	oldID := u.persistence.Current().ID
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
@@ -50,20 +48,17 @@ func TestDeleteCurrentSessionSerializesBrowserPromptWithHandoff(t *testing.T) {
 		t.Fatal("prompt did not wait for replacement manager", err)
 	}
 	u.shutdownAgentManager()
-	if u.persistence.current.ID == oldID || u.persistence.current.Recency.IsZero() {
+	if u.persistence.Current().ID == oldID || u.persistence.Current().Recency.IsZero() {
 		t.Fatal("prompt recency was applied to departing session")
 	}
 }
 
-func freshPersistenceUI(u *UI) (*UI, *persistenceManager) {
-	v := New(u.in, u.out, statusRunner{}, "test", "fresh-model", u.root)
-	v.AddAgentView("main", "test", "fresh-model")
-	m := &persistenceManager{events: make(chan session.Event), agents: []session.SavedAgent{{
+func freshPersistenceManager(views AgentViewTarget) *persistenceManager {
+	views.AddAgentView("main", "test", "fresh-model")
+	return &persistenceManager{events: make(chan session.Event), agents: []session.SavedAgent{{
 		Summary: session.Summary{ID: "main", Model: "fresh-model", Status: session.StatusIdle},
 		State:   json.RawMessage(`{"Messages":[{"Role":"system","Content":"fresh system"}]}`),
 	}}}
-	v.SetDetachedAgentManager(m)
-	return v, m
 }
 
 func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *testing.T) {
@@ -78,17 +73,17 @@ func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *test
 		t.Fatal(err)
 	}
 	var replacement *persistenceManager
-	if err := u.EnableSessions(store, nil, func(main session.SavedAgent) (*UI, error) {
+	if err := u.EnableSessions(store, SessionBuilders{Fresh: func(views AgentViewTarget, main session.SavedAgent) (AgentController, error) {
 		if !reflect.DeepEqual(main, old.agents[0]) {
 			t.Fatal("builder did not receive main checkpoint", main)
 		}
-		v, m := freshPersistenceUI(u)
+		m := freshPersistenceManager(views)
 		replacement = m
-		return v, nil
-	}); err != nil {
+		return m, nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	oldID := u.persistence.current.ID
+	oldID := u.persistence.Current().ID
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +98,7 @@ func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *test
 	}
 	u.resumeSession()
 	defer u.shutdownAgentManager()
-	newID := u.persistence.current.ID
+	newID := u.persistence.Current().ID
 	if newID == oldID || u.activeAgent != "main" || len(u.views) != 1 || len(u.drafts) != 0 || u.consultationCursor != 0 || u.delegationCursor != 0 || u.steeringCursor != 0 || u.pendingTab != 0 || u.queue.expanded || !u.verbose || u.inputLabel != inputPrompt || u.model != "fresh-model" {
 		t.Fatal("fresh composer retained departing state")
 	}
@@ -112,8 +107,8 @@ func TestDeleteCurrentSessionPickerReturnsFreshComposerAndOnlySavesNewID(t *test
 	default:
 		t.Fatal("departing manager was not shut down")
 	}
-	if u.persistence.lastContent != "" || u.persistence.lastError != "" || u.persistence.current.Preview != "" || !u.persistence.current.Saved.IsZero() || !u.persistence.current.Left.IsZero() {
-		t.Fatal("autosave bookkeeping not reset", u.persistence.current)
+	if failed, departed := u.persistence.SaveStatus(); failed || departed || u.persistence.Current().Preview != "" || !u.persistence.Current().Saved.IsZero() {
+		t.Fatal("autosave bookkeeping not reset", u.persistence.Current())
 	}
 	if lines := strings.Join(u.display.Lines(), "\n"); strings.Contains(lines, "old transcript") {
 		t.Fatal("old transcript still shown", lines)
@@ -156,25 +151,25 @@ func TestDeleteCurrentSessionGuardsAndPreparationFailuresKeepConversation(t *tes
 			u.views["main"].display.AddLine("keep history")
 			var staged *persistenceManager
 			builds := 0
-			builder := func(session.SavedAgent) (*UI, error) {
+			builder := func(views AgentViewTarget, _ session.SavedAgent) (AgentController, error) {
 				builds++
-				v, m := freshPersistenceUI(u)
+				m := freshPersistenceManager(views)
 				staged = m
 				if failure == "prepare" {
-					return v, errors.New("builder failed")
+					return m, errors.New("builder failed")
 				}
 				if failure == "invalid replacement" {
-					v.AddAgentView("agent-1", "test", "extra")
+					views.AddAgentView("agent-1", "test", "extra")
 				}
-				return v, nil
+				return m, nil
 			}
 			if failure == "no builder" {
 				builder = nil
 			}
-			if err := u.EnableSessions(store, nil, builder); err != nil {
+			if err := u.EnableSessions(store, SessionBuilders{Fresh: builder}); err != nil {
 				t.Fatal(err)
 			}
-			id := u.persistence.current.ID
+			id := u.persistence.Current().ID
 			if err := u.saveSession(false); err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +196,7 @@ func TestDeleteCurrentSessionGuardsAndPreparationFailuresKeepConversation(t *tes
 				}
 			}
 			closed, err := u.deleteSession(id)
-			if err == nil || closed || u.persistence.current.ID != id || u.manager != old || u.drafts["main"] != "keep draft" || !strings.Contains(strings.Join(u.views["main"].display.Lines(), "\n"), "keep history") {
+			if err == nil || closed || u.persistence.Current().ID != id || u.manager != old || u.drafts["main"] != "keep draft" || !strings.Contains(strings.Join(u.views["main"].display.Lines(), "\n"), "keep history") {
 				t.Fatal("failure lost conversation", closed, err)
 			}
 			if _, err := store.Load(id); err != nil {
@@ -234,16 +229,16 @@ func TestDeleteOtherSessionWhileCurrentAgentBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	other, _ := store.New()
 	if err := store.Save(other); err != nil {
 		t.Fatal(err)
 	}
-	id := u.persistence.current.ID
+	id := u.persistence.Current().ID
 	closed, err := u.deleteSession(other.ID)
-	if err != nil || closed || u.persistence.current.ID != id || u.manager != old {
+	if err != nil || closed || u.persistence.Current().ID != id || u.manager != old {
 		t.Fatal("could not delete another session while busy", closed, err)
 	}
 	old.Shutdown()
@@ -256,15 +251,14 @@ func TestDeleteCurrentSessionSerializesConcurrentAutosaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	if err := u.EnableSessions(store, nil, func(session.SavedAgent) (*UI, error) {
+	if err := u.EnableSessions(store, SessionBuilders{Fresh: func(views AgentViewTarget, _ session.SavedAgent) (AgentController, error) {
 		close(entered)
 		<-release
-		v, _ := freshPersistenceUI(u)
-		return v, nil
-	}); err != nil {
+		return freshPersistenceManager(views), nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	oldID := u.persistence.current.ID
+	oldID := u.persistence.Current().ID
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}

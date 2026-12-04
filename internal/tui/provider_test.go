@@ -431,46 +431,68 @@ func TestMixedProviderPresentationResumesEachTab(t *testing.T) {
 	u.drafts["main"] = "main draft"
 	u.drafts[child.ID] = "worker draft"
 	agents, next := h.SaveAgents()
-	presentation, err := json.Marshal(u.snapshotPresentation())
+	store, err := session.Open(t.TempDir(), u.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	states := make(map[string]agent.SavedState)
-	for _, item := range agents {
-		var state agent.SavedState
-		if err := json.Unmarshal(item.State, &state); err != nil {
-			t.Fatal(err)
+	snap, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Agents, snap.NextID = agents, next
+	snap.Attachment = testPresentationAttachment(t, u.snapshotPresentation())
+	if err := store.Save(snap); err != nil {
+		t.Fatal(err)
+	}
+	factory := func(views AgentViewTarget) control.SessionHostFactory {
+		return func(states map[string]agent.SavedState) *control.Host {
+			host := control.NewHost(context.Background(), 5)
+			host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
+				state := states[id]
+				provider := state.Provider
+				if provider == "" {
+					provider = "ollama"
+				}
+				p := &providerUIBackend{name: provider, models: []string{model}}
+				display, response := views.AddAgentView(id, p.Name(), model)
+				a := agent.New(p, model, host.WrapToolset(id, &closeUITools{}, main), trace.New(display, false), response, 3)
+				a.SetEndpoint(state.Endpoint)
+				return a, nil
+			})
+			return host
 		}
-		states[item.Summary.ID] = state
 	}
-	restored := control.NewHost(context.Background(), 5)
-	detached := New(nil, u.out, nil, "ollama", "launch-model", u.root)
-	detached.SetDetachedAgentManager(restored)
-	detached.SetProviderFactory(u.providerFactory)
-	restored.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
-		state := states[id]
-		p := &providerUIBackend{name: state.Provider, models: []string{model}}
-		display, response := detached.AddAgentView(id, p.Name(), model)
-		a := agent.New(p, model, restored.WrapToolset(id, &closeUITools{}, main), trace.New(display, false), response, 3)
-		a.SetEndpoint(state.Endpoint)
-		return a, nil
-	})
-	t.Cleanup(restored.Shutdown)
-	if err := restored.RestoreAgents(agents, next); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{Restore: func(views AgentViewTarget, snap session.Snapshot) (AgentController, error) {
+		host, err := factory(views).Restore(snap)
+		if err != nil {
+			return nil, err
+		}
+		return host, nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := detached.RestorePresentation(presentation); err != nil {
+	if err := u.restoreSession(snap.ID); err != nil {
 		t.Fatal(err)
 	}
-	detached.activateRestoredTab()
-	if detached.views["main"].provider != "openai" || detached.views[child.ID].provider != "chatgpt" || detached.provider != "chatgpt" {
+	u.activateRestoredTab()
+	if u.views["main"].provider != "openai" || u.views[child.ID].provider != "chatgpt" || u.provider != "chatgpt" {
 		t.Fatal("resume reused launch provider")
 	}
-	if detached.drafts["main"] != "main draft" || detached.drafts[child.ID] != "worker draft" {
+	if u.drafts["main"] != "main draft" || u.drafts[child.ID] != "worker draft" {
 		t.Fatal("resume lost drafts")
 	}
-	if err := detached.SubmitRemote("browser", "/provider openai"); err == nil {
+	if err := u.SubmitRemote("browser", "/provider openai"); err == nil {
 		t.Fatal("resume enabled browser provider switching")
+	}
+	created, err := u.manager.Create("new-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.screenMu.Lock()
+	_, hasView := u.views[created.ID]
+	u.screenMu.Unlock()
+	if !hasView {
+		t.Fatal("new agent was missing its live view after resume")
 	}
 }
 

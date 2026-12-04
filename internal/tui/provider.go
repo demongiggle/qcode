@@ -264,8 +264,8 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 // Keep autosave from sampling the new checkpoint with an old view identity.
 func (u *UI) commitProvider(manager backendController, id string, revision uint64, next session.BackendSwitch) error {
 	if u.persistence != nil {
-		u.persistence.mu.Lock()
-		defer u.persistence.mu.Unlock()
+		u.persistence.Lock()
+		defer u.persistence.Unlock()
 	}
 	if err := manager.SwitchBackend(id, revision, next); err != nil {
 		return err

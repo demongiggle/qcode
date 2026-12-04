@@ -16,7 +16,7 @@ import (
 )
 
 type persistenceManager struct {
-	agentController
+	AgentController
 	agents    []session.SavedAgent
 	events    chan session.Event
 	once      sync.Once
@@ -34,15 +34,15 @@ func TestSessionCheckpointRequestKeepsTabSwitchResponsive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
-	id := u.persistence.current.ID
+	id := u.persistence.Current().ID
 	u.drafts["main"] = "keep this draft"
 	u.pendingTab = 1
 	// Simulate an existing checkpoint holding the saver lock. UI work must
 	// finish while it is held, and the queued request must capture the new tab.
-	u.persistence.mu.Lock()
+	u.persistence.Lock()
 	stop := u.watchSessions()
 	done := make(chan struct{})
 	go func() {
@@ -53,9 +53,9 @@ func TestSessionCheckpointRequestKeepsTabSwitchResponsive(t *testing.T) {
 	}()
 	select {
 	case <-done:
-		u.persistence.mu.Unlock()
+		u.persistence.Unlock()
 	case <-time.After(time.Second):
-		u.persistence.mu.Unlock()
+		u.persistence.Unlock()
 		stop()
 		t.Fatal("tab switch waited for the session saver")
 	}
@@ -65,7 +65,7 @@ func TestSessionCheckpointRequestKeepsTabSwitchResponsive(t *testing.T) {
 		saved, err := store.Load(id)
 		if err == nil {
 			var presentation savedPresentation
-			if err := json.Unmarshal(saved.Presentation, &presentation); err != nil {
+			if err := json.Unmarshal(saved.Attachment.Data, &presentation); err != nil {
 				t.Fatal(err)
 			}
 			if presentation.Active != "agent-1" || presentation.Drafts["main"] != "keep this draft" {
@@ -100,12 +100,12 @@ func pollingPersistenceUI(t *testing.T) (*UI, *pollingPersistenceManager) {
 	t.Helper()
 	u, base := persistenceUI(t)
 	manager := &pollingPersistenceManager{persistenceManager: base}
-	u.SetDetachedAgentManager(manager)
+	u.setTestAgentManager(manager)
 	store, err := session.Open(t.TempDir(), u.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	return u, manager
@@ -141,20 +141,20 @@ func TestSessionPollingSkipsUnchangedIdleConversation(t *testing.T) {
 			t.Fatalf("change triggered %d captures", manager.captures-before)
 		}
 	}
-	saved, err := u.persistence.store.Load(u.persistence.current.ID)
+	saved, err := u.persistence.store.Load(u.persistence.Current().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var presentation savedPresentation
-	if err := json.Unmarshal(saved.Presentation, &presentation); err != nil {
+	if err := json.Unmarshal(saved.Attachment.Data, &presentation); err != nil {
 		t.Fatal(err)
 	}
-	if presentation.Drafts["main"] != "" || !strings.Contains(string(saved.Presentation), "new transcript output") {
+	if presentation.Drafts["main"] != "" || !strings.Contains(string(saved.Attachment.Data), "new transcript output") {
 		t.Fatal("autosave lost draft or transcript changes")
 	}
 	before := manager.captures
 	u.closeSession()
-	if manager.captures != before+1 || u.persistence.current.Left.IsZero() {
+	if manager.captures != before+1 || u.persistence.Current().Left.IsZero() {
 		t.Fatal("clean exit did not save the final checkpoint")
 	}
 }
@@ -258,20 +258,20 @@ func TestConsultationEventsReplayAndPersistWithoutDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	defer u.closeSession()
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := store.Load(u.persistence.current.ID)
+	saved, err := store.Load(u.persistence.Current().ID)
 	if err != nil || saved.Work == nil || len(saved.Work.Events) != 2 {
 		t.Fatalf("missing durable events: %+v %v", saved.Work, err)
 	}
 	v, n := persistenceUI(t)
 	n.work = saved.Work
-	if err := v.RestorePresentation(saved.Presentation); err != nil {
+	if err := v.RestorePresentation(saved.Attachment.Data); err != nil {
 		t.Fatal(err)
 	}
 	v.replayConsultationEvents()
@@ -315,7 +315,7 @@ func persistenceUI(t *testing.T) (*UI, *persistenceManager) {
 		data := json.RawMessage(`{"Messages":[{"Role":"user","Content":"question"},{"Role":"assistant","Content":"latest answer"}]}`)
 		m.agents = append(m.agents, session.SavedAgent{Summary: session.Summary{ID: id, Name: id, Model: model, Status: session.StatusCompleted}, State: data})
 	}
-	u.SetDetachedAgentManager(m)
+	u.setTestAgentManager(m)
 	return u, m
 }
 
@@ -378,7 +378,7 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap.Agents, _ = target.manager.(savedAgentController).SaveAgents()
-	snap.Presentation, _ = json.Marshal(target.snapshotPresentation())
+	snap.Attachment = testPresentationAttachment(t, target.snapshotPresentation())
 	snap.Saved = time.Now().Add(-time.Hour)
 	snap.Left = snap.Saved.Add(time.Minute)
 	snap.Preview = "saved preview"
@@ -386,21 +386,18 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := u.EnableSessions(store, func(s session.Snapshot) (*UI, error) {
-		v, _ := persistenceUI(t)
-		return v, v.RestorePresentation(s.Presentation)
-	}); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{Restore: restoredPersistenceManager}); err != nil {
 		t.Fatal(err)
 	}
-	oldID := u.persistence.current.ID
+	oldID := u.persistence.Current().ID
 	u.input.data <- '\r'
 	u.resumeSession()
 	defer func() { u.shutdownAgentManager(); u.closeSession() }()
-	if u.persistence.current.ID != snap.ID || u.activeAgent != "agent-1" {
+	if u.persistence.Current().ID != snap.ID || u.activeAgent != "agent-1" {
 		t.Fatal("session was not switched")
 	}
-	if !u.persistence.current.Recency.Equal(snap.Left) {
-		t.Fatalf("resume recency = %v, want legacy departure %v", u.persistence.current.Recency, snap.Left)
+	if !u.persistence.Current().Recency.Equal(snap.Left) {
+		t.Fatalf("resume recency = %v, want legacy departure %v", u.persistence.Current().Recency, snap.Left)
 	}
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
@@ -419,9 +416,7 @@ func TestResumeSwapsSavedTabsAndPreservesCurrentSession(t *testing.T) {
 	}
 	assertSessions := func(currentID string) {
 		t.Helper()
-		u.persistence.mu.Lock()
-		entries, err := u.persistence.listSessionsLocked()
-		u.persistence.mu.Unlock()
+		entries, err := u.persistence.List()
 		if err != nil || len(entries) != 2 || entries[0].ID != oldID || entries[1].ID != snap.ID {
 			t.Fatalf("session switch changed list: %+v, %v", entries, err)
 		}
@@ -454,19 +449,21 @@ func TestSessionOrderChangesOnlyAfterAcceptedUserPrompt(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/rejected=%v", source, intent, rejected), func(t *testing.T) {
 					u, m := persistenceUI(t)
 					if source != "terminal-fallback" {
-						u.SetDetachedAgentManager(&persistencePromptManager{m})
+						u.setTestAgentManager(&persistencePromptManager{m})
 					}
 					store, err := session.Open(t.TempDir(), u.root)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := u.EnableSessions(store, nil); err != nil {
+					current, err := store.New()
+					if err != nil {
 						t.Fatal(err)
 					}
-					defer u.closeSession()
-					currentID := u.persistence.current.ID
 					legacyTime := time.Now().UTC().Add(-2 * time.Hour)
-					u.persistence.current.Saved = legacyTime
+					current.Saved = legacyTime
+					u.installSessionService(store, current, SessionBuilders{})
+					defer u.closeSession()
+					currentID := current.ID
 					newer, err := store.New()
 					if err != nil {
 						t.Fatal(err)
@@ -560,17 +557,17 @@ func TestResumeBuildFailureKeepsPickerAndCurrentSession(t *testing.T) {
 	if err := store.Save(snap); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, func(session.Snapshot) (*UI, error) {
+	if err := u.EnableSessions(store, SessionBuilders{Restore: func(AgentViewTarget, session.Snapshot) (AgentController, error) {
 		return nil, fmt.Errorf("invalid restored state")
-	}); err != nil {
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	defer u.closeSession()
-	currentID := u.persistence.current.ID
+	currentID := u.persistence.Current().ID
 	u.input.data <- '\r'
 	u.input.data <- ctrlC
 	u.resumeSession()
-	if u.persistence.current.ID != currentID {
+	if u.persistence.Current().ID != currentID {
 		t.Fatal("failed restore replaced current session")
 	}
 	output, _ := os.ReadFile(u.out.Name())
@@ -588,12 +585,12 @@ func TestResumeExplicitIDDoesNotInspectOtherSessions(t *testing.T) {
 	target, _ := persistenceUI(t)
 	snap, _ := store.New()
 	snap.Agents, _ = target.manager.(savedAgentController).SaveAgents()
-	snap.Presentation, _ = json.Marshal(target.snapshotPresentation())
+	snap.Attachment = testPresentationAttachment(t, target.snapshotPresentation())
 	if err := store.Save(snap); err != nil {
 		t.Fatal(err)
 	}
 	broken, _ := store.New()
-	broken.Presentation = json.RawMessage(`{"Views":"wrong type"}`)
+	broken.Attachment = &session.Attachment{Kind: presentationKind, Version: presentationVersion, Data: json.RawMessage(`{"Views":"wrong type"}`)}
 	if err := store.Save(broken); err != nil {
 		t.Fatal(err)
 	}
@@ -603,15 +600,12 @@ func TestResumeExplicitIDDoesNotInspectOtherSessions(t *testing.T) {
 		}
 		return FilterSnapshot(u.redaction, s)
 	})
-	if err := u.EnableSessions(store, func(s session.Snapshot) (*UI, error) {
-		v, _ := persistenceUI(t)
-		return v, v.RestorePresentation(s.Presentation)
-	}); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{Restore: restoredPersistenceManager}); err != nil {
 		t.Fatal(err)
 	}
 	defer u.shutdownAgentManager()
 	u.resumeSessionID(snap.ID)
-	if u.persistence.current.ID != snap.ID {
+	if u.persistence.Current().ID != snap.ID {
 		t.Fatal("healthy explicit session did not resume")
 	}
 }
@@ -624,7 +618,7 @@ func TestExitMessageReflectsFinalSave(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := u.EnableSessions(store, nil); err != nil {
+			if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "empty" {
@@ -651,7 +645,7 @@ func TestExitMessageReflectsFinalSave(t *testing.T) {
 			if got := strings.Contains(string(output), "Session saved!"); got != (scenario == "saved") {
 				t.Fatalf("incorrect save confirmation: %s", output)
 			}
-			_, err = store.Load(u.persistence.current.ID)
+			_, err = store.Load(u.persistence.Current().ID)
 			if scenario == "saved" || scenario == "failed after checkpoint" {
 				if err != nil {
 					t.Fatal("saved snapshot missing", err)
@@ -715,7 +709,7 @@ func TestEmptyLaunchNotSaved(t *testing.T) {
 		m.agents[i].State = json.RawMessage(`{"Messages":[{"Role":"system","Content":"system"}]}`)
 	}
 	store, _ := session.Open(t.TempDir(), u.root)
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	defer u.closeSession()
@@ -765,7 +759,7 @@ func TestSessionWithoutUserPromptNotSaved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := u.EnableSessions(store, nil); err != nil {
+			if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 				t.Fatal(err)
 			}
 			scenario.setup(u, m)
@@ -814,7 +808,7 @@ func TestSessionConversationAndWorkSaved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := u.EnableSessions(store, nil); err != nil {
+			if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 				t.Fatal(err)
 			}
 			scenario.setup(u, m)
@@ -834,7 +828,7 @@ func TestSessionConversationAndWorkSaved(t *testing.T) {
 				t.Fatal(err)
 			}
 			var presentation savedPresentation
-			if err := json.Unmarshal(saved.Presentation, &presentation); err != nil {
+			if err := json.Unmarshal(saved.Attachment.Data, &presentation); err != nil {
 				t.Fatal(err)
 			}
 			if presentation.Drafts["main"] != "next draft" || len(saved.Agents) != 2 {
@@ -850,18 +844,103 @@ func TestEmptySessionDoesNotSaveAfterPreviousSnapshot(t *testing.T) {
 	delete(u.views, "agent-1")
 	m.agents[0].State = json.RawMessage(`{"Messages":[{"Role":"system","Content":"system"}]}`)
 	store, _ := session.Open(t.TempDir(), u.root)
-	if err := u.EnableSessions(store, nil); err != nil {
+	current, err := store.New()
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer u.closeSession()
-
 	// A prior save must not make a later empty session eligible for saving.
-	u.persistence.current.Saved = time.Now().UTC()
+	current.Saved = time.Now().UTC()
+	u.installSessionService(store, current, SessionBuilders{})
+	defer u.closeSession()
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := store.List()
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("saved empty session after previous snapshot: %v %v", entries, err)
+	}
+}
+
+func (u *UI) setTestAgentManager(manager AgentController) { u.manager = manager }
+
+func (u *UI) RestorePresentation(data json.RawMessage) error {
+	var presentation savedPresentation
+	if err := json.Unmarshal(data, &presentation); err != nil {
+		return err
+	}
+	if err := presentation.hydrate(u.views, u.manager); err != nil {
+		return err
+	}
+	u.applySessionPresentationLocked(presentation)
+	return nil
+}
+
+func testPresentationAttachment(t *testing.T, presentation savedPresentation) *session.Attachment {
+	t.Helper()
+	data, err := json.Marshal(presentation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &session.Attachment{Kind: presentationKind, Version: presentationVersion, Data: data}
+}
+
+func restoredPersistenceManager(views AgentViewTarget, snap session.Snapshot) (AgentController, error) {
+	for _, item := range snap.Agents {
+		summary := item.Summary
+		views.AddAgentView(summary.ID, summary.Provider, summary.Model)
+	}
+	return &persistenceManager{agents: snap.Agents, events: make(chan session.Event)}, nil
+}
+
+func TestResumeSaveFailureDiscardsStagedViewsAndManager(t *testing.T) {
+	u, original := persistenceUI(t)
+	defer original.Shutdown()
+	store, err := session.Open(t.TempDir(), u.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Agents, target.NextID = original.SaveAgents()
+	if err := store.Save(target); err != nil {
+		t.Fatal(err)
+	}
+	var staged AgentController
+	builder := func(views AgentViewTarget, snap session.Snapshot) (AgentController, error) {
+		manager, err := restoredPersistenceManager(views, snap)
+		staged = manager
+		display, _ := views.AddAgentView("main", "test", "replacement")
+		fmt.Fprintln(display, "staged output")
+		return manager, err
+	}
+	if err := u.EnableSessions(store, SessionBuilders{Restore: builder}); err != nil {
+		t.Fatal(err)
+	}
+	current := u.persistence.Current().ID
+	oldView := u.views["main"]
+	u.drafts["main"] = "current draft"
+	store.SetSnapshotFilter(func(s session.Snapshot) (session.Snapshot, error) {
+		if s.ID == current {
+			return session.Snapshot{}, errors.New("checkpoint blocked")
+		}
+		return s, nil
+	})
+	err = u.restoreSession(target.ID)
+	if err == nil || !strings.Contains(err.Error(), "cannot save current session: checkpoint blocked") {
+		t.Fatalf("resume error = %v", err)
+	}
+	if u.persistence.Current().ID != current || u.manager != original || u.views["main"] != oldView || u.drafts["main"] != "current draft" {
+		t.Fatal("failed resume changed the current session")
+	}
+	select {
+	case <-staged.Events():
+	default:
+		t.Fatal("staged manager did not shut down")
+	}
+	output, err := os.ReadFile(u.out.Name())
+	if err != nil || strings.Contains(string(output), "staged output") {
+		t.Fatalf("staged output reached the terminal: %q, %v", output, err)
 	}
 }

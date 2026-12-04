@@ -228,18 +228,11 @@ func (u *UI) handleRemoteCommand(ctx context.Context, fields []string) {
 }
 
 func (u *UI) RemotePresentation() RemotePresentation {
-	summaries := map[string]session.Summary{}
-	var agents []session.Summary
-	if u.manager != nil {
-		agents = u.manager.List()
-		for _, item := range agents {
-			summaries[item.ID] = item
-		}
-	}
 	u.presentationMu.Lock()
 	sequence := u.presentationSequence
 	u.presentationMu.Unlock()
 	u.screenMu.Lock()
+	manager := u.manager
 	active := u.activeAgent
 	promptMarker := latestPromptMarker(u.unicode)
 	type viewSnapshot struct {
@@ -251,6 +244,14 @@ func (u *UI) RemotePresentation() RemotePresentation {
 		views = append(views, viewSnapshot{id: view.id, provider: view.provider, model: view.model, display: view.display})
 	}
 	u.screenMu.Unlock()
+	summaries := map[string]session.Summary{}
+	var agents []session.Summary
+	if manager != nil {
+		agents = manager.List()
+		for _, item := range agents {
+			summaries[item.ID] = item
+		}
+	}
 	sort.Slice(views, func(i, j int) bool { return views[i].id < views[j].id })
 	result := RemotePresentation{PendingInputs: make(map[string][]session.QueuedPrompt), Sequence: sequence, Active: active, StatusBar: u.remoteStatusBar(), Agents: agents}
 	result.PromptMarker = promptMarker
@@ -260,17 +261,17 @@ func (u *UI) RemotePresentation() RemotePresentation {
 	if result.PromptColor == "" {
 		result.PromptColor = "#d58cff"
 	}
-	if source, ok := u.manager.(interface{ PendingInteractions() []session.Interaction }); ok {
+	if source, ok := manager.(interface{ PendingInteractions() []session.Interaction }); ok {
 		result.Interactions = source.PendingInteractions()
 	}
-	if source, ok := u.manager.(interface {
+	if source, ok := manager.(interface {
 		SteeringEvents(uint64) []session.SteeringEvent
 	}); ok {
 		result.SteeringEvents = source.SteeringEvents(0)
 	}
 	for _, view := range views {
 		summary, live := summaries[view.id]
-		if u.manager != nil && !live {
+		if manager != nil && !live {
 			continue
 		}
 		name := summary.Name
@@ -316,15 +317,15 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			lines = append(lines, line.text)
 		}
 		var queued []session.QueuedPrompt
-		if source, ok := u.manager.(queuedPromptReader); ok {
+		if source, ok := manager.(queuedPromptReader); ok {
 			queued = source.QueuedPrompts(view.id)
-			if host, ok := u.manager.(promptController); ok {
+			if host, ok := manager.(promptController); ok {
 				queued = host.PendingInputs(view.id)
 			}
 		}
 		result.PendingInputs[view.id] = queued
 		var latestPrompt string
-		if source, ok := u.manager.(latestPromptReader); ok {
+		if source, ok := manager.(latestPromptReader); ok {
 			latestPrompt = source.LatestPrompt(view.id)
 		}
 		result.Views = append(result.Views, RemoteAgentView{
@@ -334,7 +335,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			Status: string(summary.Status), Lines: lines, QueuedPrompts: queued, LatestPrompt: latestPrompt,
 		})
 	}
-	if u.manager != nil {
+	if manager != nil {
 		if _, live := summaries[result.Active]; !live {
 			result.Active = "main"
 		}
@@ -439,7 +440,7 @@ func (u *UI) RemoteAgentCatalogForModel(ctx context.Context, id, selectedModel s
 	return redaction.Copy(u.redaction, redaction.Remote, result), nil
 }
 
-func remoteAgentSummary(manager agentController, id string) (session.Summary, error) {
+func remoteAgentSummary(manager AgentController, id string) (session.Summary, error) {
 	if manager == nil {
 		return session.Summary{}, fmt.Errorf("%w %q", session.ErrUnknownAgent, id)
 	}
@@ -450,7 +451,7 @@ func remoteAgentSummary(manager agentController, id string) (session.Summary, er
 	return summary, err
 }
 
-func remoteAgentRunner(manager agentController, id string) (Runner, error) {
+func remoteAgentRunner(manager AgentController, id string) (Runner, error) {
 	value, found := manager.Runner(id)
 	runner, ok := value.(Runner)
 	if !found || !ok {
@@ -464,12 +465,7 @@ func (u *UI) remoteSessions() []RemoteSessionState {
 	if p == nil {
 		return []RemoteSessionState{}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.store == nil {
-		return []RemoteSessionState{}
-	}
-	entries, err := p.listSessionsLocked()
+	entries, err := p.List()
 	if err != nil {
 		return []RemoteSessionState{}
 	}
@@ -714,8 +710,8 @@ func (u *UI) SubmitRemotePrompt(actor string, input session.PromptSubmission) (s
 	// Keep its recency update in the same persistence transaction.
 	p := u.persistence
 	if p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
+		p.Lock()
+		defer p.Unlock()
 	}
 	u.screenMu.Lock()
 	manager := u.manager
@@ -731,7 +727,7 @@ func (u *UI) SubmitRemotePrompt(actor string, input session.PromptSubmission) (s
 	input.Actor = actor
 	sub, err := host.SubmitPrompt(input)
 	if err == nil && p != nil {
-		p.current.Recency = time.Now().UTC()
+		p.RecordPromptLocked()
 		u.requestSessionSave()
 	}
 	u.signalPresentation()

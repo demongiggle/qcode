@@ -44,7 +44,7 @@ func applyStartupPreferences(ui *tui.UI, opts options, providers *providerBuilde
 	return nil
 }
 
-// startupUIServices are opened once and shared with each staged session.
+// startupUIServices are shared across sessions in the terminal UI.
 type startupUIServices struct {
 	preferences     *config.RuntimePreferenceWriter
 	loadSkills      func() ([]prompt.SkillSummary, error)

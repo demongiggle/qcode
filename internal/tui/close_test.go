@@ -148,7 +148,7 @@ func TestSavePendingClosureNormalizesViewsDraftsAndActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Submit(id, "pending closure journal"); err != nil {
@@ -174,12 +174,12 @@ func TestSavePendingClosureNormalizesViewsDraftsAndActive(t *testing.T) {
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := store.Load(u.persistence.current.ID)
+	saved, err := store.Load(u.persistence.Current().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var presentation savedPresentation
-	if err := json.Unmarshal(saved.Presentation, &presentation); err != nil {
+	if err := json.Unmarshal(saved.Attachment.Data, &presentation); err != nil {
 		t.Fatal(err)
 	}
 	if len(saved.Agents) != 1 || saved.Agents[0].Summary.ID != "main" || saved.NextID != 1 || presentation.Active != "main" || len(presentation.Views) != 1 || len(presentation.Drafts) != 1 || presentation.Drafts["main"] != "main draft" {

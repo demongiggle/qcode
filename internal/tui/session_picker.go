@@ -111,11 +111,7 @@ func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (st
 		options.setPinned = p.store.SetPinned
 		options.deleteSession = u.deleteSession
 		options.deleteAllSessions = u.deleteAllSessions
-		options.refresh = func() ([]session.Entry, error) {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			return p.listSessionsLocked()
-		}
+		options.refresh = p.List
 	}
 	return runSessionPicker(u.input, sessionPickerWriter{u}, entries, options)
 }
@@ -759,7 +755,8 @@ func singleSessionLine(text string) string {
 func sessionPreview(snap session.Snapshot, policy *redaction.Policy, width int, unicodeEnabled, color bool) []string {
 	var presentation savedPresentation
 	var text string
-	if json.Unmarshal(snap.Presentation, &presentation) == nil {
+	data, err := presentationData(snap.Attachment)
+	if err == nil && json.Unmarshal(data, &presentation) == nil {
 		var active, main *savedView
 		for i := range presentation.Views {
 			v := &presentation.Views[i]

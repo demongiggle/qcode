@@ -82,13 +82,12 @@ func TestDeleteAllSavedSessionsStartsFreshAndDeletesOtherEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.EnableSessions(store, nil, func(session.SavedAgent) (*UI, error) {
-		v, _ := freshPersistenceUI(u)
-		return v, nil
-	}); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{Fresh: func(views AgentViewTarget, _ session.SavedAgent) (AgentController, error) {
+		return freshPersistenceManager(views), nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	oldID := u.persistence.current.ID
+	oldID := u.persistence.Current().ID
 	if err := u.saveSession(false); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +105,7 @@ func TestDeleteAllSavedSessionsStartsFreshAndDeletesOtherEntries(t *testing.T) {
 	}
 	u.resumeSession()
 	defer u.shutdownAgentManager()
-	if u.persistence.current.ID == oldID || u.manager == old || len(u.views) != 1 || u.activeAgent != "main" {
+	if u.persistence.Current().ID == oldID || u.manager == old || len(u.views) != 1 || u.activeAgent != "main" {
 		t.Fatal("bulk deletion did not start fresh")
 	}
 	u.closeSession()
@@ -131,17 +130,17 @@ func TestDeleteAllPreparationAndFilesystemFailuresRetainCurrentConversation(t *t
 			dir := t.TempDir()
 			store, _ := session.Open(dir, u.root)
 			var staged *persistenceManager
-			if err := u.EnableSessions(store, nil, func(session.SavedAgent) (*UI, error) {
-				v, m := freshPersistenceUI(u)
+			if err := u.EnableSessions(store, SessionBuilders{Fresh: func(views AgentViewTarget, _ session.SavedAgent) (AgentController, error) {
+				m := freshPersistenceManager(views)
 				staged = m
 				if failure == "prepare" {
-					return v, errors.New("prepare failed")
+					return m, errors.New("prepare failed")
 				}
-				return v, nil
-			}); err != nil {
+				return m, nil
+			}}); err != nil {
 				t.Fatal(err)
 			}
-			id := u.persistence.current.ID
+			id := u.persistence.Current().ID
 			if err := u.saveSession(false); err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +165,7 @@ func TestDeleteAllPreparationAndFilesystemFailuresRetainCurrentConversation(t *t
 				}
 			}
 			closed, err := u.deleteAllSessions()
-			if err == nil || closed || u.manager != old || u.persistence.current.ID != id {
+			if err == nil || closed || u.manager != old || u.persistence.Current().ID != id {
 				t.Fatal("bulk failure lost conversation", closed, err)
 			}
 			for _, id := range []string{id, other.ID} {
@@ -189,16 +188,16 @@ func TestDeleteAllPreparationAndFilesystemFailuresRetainCurrentConversation(t *t
 func TestDeleteAllKeepsUnsavedCurrentConversation(t *testing.T) {
 	u, old := persistenceUI(t)
 	store, _ := session.Open(t.TempDir(), u.root)
-	if err := u.EnableSessions(store, nil); err != nil {
+	if err := u.EnableSessions(store, SessionBuilders{}); err != nil {
 		t.Fatal(err)
 	}
 	other, _ := store.New()
 	if err := store.Save(other); err != nil {
 		t.Fatal(err)
 	}
-	id := u.persistence.current.ID
+	id := u.persistence.Current().ID
 	closed, err := u.deleteAllSessions()
-	if err != nil || closed || u.manager != old || u.persistence.current.ID != id {
+	if err != nil || closed || u.manager != old || u.persistence.Current().ID != id {
 		t.Fatal("unsaved current session was reset", closed, err)
 	}
 	old.Shutdown()

@@ -95,7 +95,7 @@ func TestRemoteCatalogIncludesSelectorStateAndResumableSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	u.persistence = &sessionPersistence{store: store, current: current}
+	u.installSessionService(store, current, SessionBuilders{})
 	current.Preview = "Current work"
 	current.Saved = time.Now().UTC().Add(-time.Hour)
 	if err := store.Save(current); err != nil {
@@ -558,7 +558,7 @@ func (p *remoteContextLookupProvider) ContextWindow(ctx context.Context, _ strin
 func TestRemoteModelDiscoversContextOutsideCommitLocks(t *testing.T) {
 	ctx := context.Background()
 	u, host, _ := newProviderUI(t, "")
-	u.persistence = &sessionPersistence{requests: make(chan struct{}, 1)}
+	u.persistence = &sessionPersistence{Service: &session.Service{}, requests: make(chan struct{}, 1)}
 	provider := &remoteContextLookupProvider{
 		providerUIBackend: providerUIBackend{name: "worker", models: []string{"worker", "replacement"}},
 		started:           make(chan struct{}),
@@ -579,9 +579,17 @@ func TestRemoteModelDiscoversContextOutsideCommitLocks(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("provider context discovery did not start")
 	}
-	persistenceUnlocked := u.persistence.mu.TryLock()
-	if persistenceUnlocked {
-		u.persistence.mu.Unlock()
+	persistenceAvailable := make(chan struct{})
+	go func() {
+		u.persistence.Lock()
+		u.persistence.Unlock()
+		close(persistenceAvailable)
+	}()
+	var persistenceUnlocked bool
+	select {
+	case <-persistenceAvailable:
+		persistenceUnlocked = true
+	case <-time.After(time.Second):
 	}
 	summary := make(chan error, 1)
 	go func() {

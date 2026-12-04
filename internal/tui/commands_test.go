@@ -223,7 +223,7 @@ func (r *configurableModelRunner) ListModels(context.Context) ([]string, error) 
 }
 func (r *configurableModelRunner) SetModel(model string) { r.model = model }
 
-type preferenceAgentController struct{ agentController }
+type preferenceAgentController struct{ AgentController }
 
 func TestMatchingSlashCommands(t *testing.T) {
 	tests := []struct {
@@ -459,7 +459,7 @@ func TestPrintExitMessageWithoutSaveDoesNotPromiseResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	u := UI{out: out, persistence: &sessionPersistence{}}
+	u := UI{out: out, persistence: &sessionPersistence{Service: &session.Service{}}}
 	u.printExitMessage()
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
@@ -804,7 +804,7 @@ func TestAgentDisplayIsolatesBackgroundOutput(t *testing.T) {
 }
 
 type queuedSubmissionManager struct {
-	agentController
+	AgentController
 	prompt string
 }
 

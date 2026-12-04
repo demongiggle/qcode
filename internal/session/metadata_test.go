@@ -243,7 +243,7 @@ func TestConcurrentProcessesResumeAndSaveCompleteSnapshots(t *testing.T) {
 			}
 			if loaded.Preview != "original" {
 				var presentation, state struct{ Marker string }
-				if err := json.Unmarshal(loaded.Presentation, &presentation); err != nil {
+				if err := json.Unmarshal(loaded.Attachment.Data, &presentation); err != nil {
 					t.Fatal(err)
 				}
 				if len(loaded.Agents) != 1 {
@@ -300,7 +300,7 @@ func TestStoreProcessWriter(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		text := marker + "-" + strconv.Itoa(i)
 		data, _ := json.Marshal(struct{ Marker string }{text})
-		snap.Preview, snap.Presentation = text, data
+		snap.Preview, snap.Attachment = text, &Attachment{Kind: "test", Version: 1, Data: data}
 		snap.Agents = []SavedAgent{{Summary: Summary{ID: marker}, State: data}}
 		if err := s.Save(snap); err != nil {
 			t.Fatal(err)

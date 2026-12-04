@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -480,7 +479,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	mainProvider := provider
 	mainToolset := toolset
 	mainSelection := skillSelection
-	configureFactory := func(ui *tui.UI, host *control.Host, saved map[string]agent.SavedState) {
+	configureFactory := func(views tui.AgentViewTarget, host *control.Host, saved map[string]agent.SavedState) {
 		host.SetProviderResolver(func(ctx context.Context, name string, endpoint *string) (llm.Provider, string, error) {
 			p, err := providers.prepare(ctx, name, endpoint)
 			return p.Provider, p.Endpoint, err
@@ -552,13 +551,13 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 					currentToolset = createdRegistry
 				}
 			}
-			display, response := ui.AddAgentView(id, currentProvider.Name(), model)
+			display, response := views.AddAgentView(id, currentProvider.Name(), model)
 			wrappedTools := host.WrapToolset(id, currentToolset, isMain)
 			logger := trace.NewAnimated(display, opts.jsonEvents)
 			logger.SetColor(tui.ColorEnabled(stdout))
 			logger.SetWidth(tui.OutputWidth(stdout))
 			runner := agent.NewWithSystem(currentProvider, model, wrappedTools, logger, response, opts.maxSteps, system)
-			runner.SetCreationRollback(func() { ui.RemoveAgentView(id) })
+			runner.SetCreationRollback(func() { views.RemoveAgentView(id) })
 			runner.SetRedaction(policy)
 			runner.SetInteractiveAvailable(questionsAvailable)
 			if saved == nil {
@@ -583,7 +582,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			}
 			runner.SetAutoCompact(!opts.disableAutoCompact, opts.autoCompactThreshold)
 			runner.SetEndpoint(currentEndpoint)
-			ui.SetAgentSkillHandler(id, func(names, always []string) {
+			views.SetAgentSkillHandler(id, func(names, always []string) {
 				currentSelection.SetSelection(names, always)
 			})
 			if sandboxActive {
@@ -621,68 +620,29 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			return err
 		}
 		store.SetSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return filterSessionSnapshot(policy, snap) })
-		newDetachedUI := func() (*tui.UI, error) {
-			staged := tui.New(stdin, stdout, nil, opts.provider, opts.model, root)
-			if err := applyStartupPreferences(staged, opts, providers); err != nil {
-				return nil, err
+		sessionFactory := func(views tui.AgentViewTarget) control.SessionHostFactory {
+			return func(saved map[string]agent.SavedState) *control.Host {
+				replacement := control.NewHost(context.Background(), agent.DefaultMaxAgents)
+				replacement.SetAllowedAgentModels(loadedConfig.NormalizedAllowedAgentModels())
+				configureFactory(views, replacement, saved)
+				return replacement
 			}
-			services.attach(staged)
-			return staged, nil
 		}
-		if err := ui.EnableSessions(store, func(snap session.Snapshot) (*tui.UI, error) {
-			staged, err := newDetachedUI()
-			if err != nil {
-				return nil, err
-			}
-			restored := control.NewHost(context.Background(), agent.DefaultMaxAgents)
-			restored.SetAllowedAgentModels(loadedConfig.NormalizedAllowedAgentModels())
-			saved := map[string]agent.SavedState{}
-			for _, item := range snap.Agents {
-				var state agent.SavedState
-				if err := json.Unmarshal(item.State, &state); err != nil {
-					restored.Shutdown()
+		if err := ui.EnableSessions(store, tui.SessionBuilders{
+			Restore: func(views tui.AgentViewTarget, snap session.Snapshot) (tui.AgentController, error) {
+				host, err := sessionFactory(views).Restore(snap)
+				if err != nil {
 					return nil, err
 				}
-				saved[item.Summary.ID] = state
-			}
-			configureFactory(staged, restored, saved)
-			if err := restored.RestoreAgents(snap.Agents, snap.NextID); err != nil {
-				restored.Shutdown()
-				return nil, err
-			}
-			if err := restored.RestoreWorkHistory(snap.Work); err != nil {
-				restored.Shutdown()
-				return nil, err
-			}
-			staged.SetDetachedAgentManager(restored)
-			if err := staged.RestorePresentation(snap.Presentation); err != nil {
-				restored.Shutdown()
-				return nil, err
-			}
-			return staged, nil
-		}, func(main session.SavedAgent) (*tui.UI, error) {
-			var state agent.SavedState
-			if err := json.Unmarshal(main.State, &state); err != nil {
-				return nil, err
-			}
-			staged, err := newDetachedUI()
-			if err != nil {
-				return nil, err
-			}
-			fresh := control.NewHost(context.Background(), agent.DefaultMaxAgents)
-			fresh.SetAllowedAgentModels(host.AllowedAgentModels())
-			configureFactory(staged, fresh, map[string]agent.SavedState{"main": state})
-			if _, err := fresh.CreateMain(state.Model); err != nil {
-				fresh.Shutdown()
-				return nil, err
-			}
-			runner, _ := fresh.Agent("main")
-			if err := runner.RestoreFreshState(main.State); err != nil {
-				fresh.Shutdown()
-				return nil, err
-			}
-			staged.SetDetachedAgentManager(fresh)
-			return staged, nil
+				return host, nil
+			},
+			Fresh: func(views tui.AgentViewTarget, main session.SavedAgent) (tui.AgentController, error) {
+				host, err := sessionFactory(views).Fresh(main)
+				if err != nil {
+					return nil, err
+				}
+				return host, nil
+			},
 		}); err != nil {
 			return err
 		}

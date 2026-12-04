@@ -103,6 +103,9 @@ func (d *agentDisplay) actionLabel(text string) string {
 }
 
 func (d *agentDisplay) activityChangedLocked() {
+	if d.staged {
+		return
+	}
 	d.ui.signalPresentation()
 	if d.ui.fixedInput && d.ui.activeAgent == d.id {
 		d.ui.paintFixedLocked(0)

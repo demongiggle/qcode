@@ -29,10 +29,17 @@ type Snapshot struct {
 	Created, Saved, Left   time.Time
 	Agents                 []SavedAgent
 	NextID                 int
-	Presentation           json.RawMessage
+	Attachment             *Attachment  `json:",omitempty"`
 	Work                   *WorkHistory `json:",omitempty"`
 	// Recency preserves resume ordering across saves and advances on user prompts.
 	Recency time.Time `json:",omitempty"`
+}
+
+// Attachment is optional frontend state, encoded and versioned by its owner.
+type Attachment struct {
+	Kind    string
+	Version int
+	Data    json.RawMessage
 }
 
 type Entry struct {
@@ -315,8 +322,16 @@ func (s *Store) Load(id string) (Snapshot, error) {
 	if err != nil {
 		return snap, err
 	}
-	if err := json.Unmarshal(data, &snap); err != nil {
+	var stored struct {
+		*Snapshot
+		Presentation json.RawMessage // Legacy terminal state.
+	}
+	stored.Snapshot = &snap
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return snap, err
+	}
+	if snap.Attachment == nil && len(stored.Presentation) > 0 && string(stored.Presentation) != "null" {
+		snap.Attachment = &Attachment{Kind: "tui", Version: 1, Data: stored.Presentation}
 	}
 	if snap.ID != id || !s.matchesWorkspace(snap.Workspace) || snap.Version != SnapshotVersion {
 		return snap, fmt.Errorf("incompatible session snapshot %s", id)
@@ -390,7 +405,7 @@ func (s *Store) loadListHeader(id string) (Snapshot, int, error) {
 
 // List returns the picker-visible summary of every saved session. Only the
 // metadata header of each snapshot file is decoded, and the installed filter
-// runs on that metadata-only snapshot (no Agents, Presentation, or Work), so
+// runs on that metadata-only snapshot (no Agents, Attachment, or Work), so
 // the redacted preview shown in the picker never carries conversation payload
 // and listing cost stays proportional to file headers rather than history.
 //

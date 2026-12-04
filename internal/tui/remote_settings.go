@@ -195,7 +195,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 	return fmt.Errorf("%w: provide one model, nonempty tool patch, or skill list", ErrInvalidRemoteAgentSettings)
 }
 
-func (u *UI) applyRemoteSettings(ctx context.Context, manager agentController, view *agentView, configurer idleAgentConfigurer, revision uint64, apply, persist func() error) error {
+func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, view *agentView, configurer idleAgentConfigurer, revision uint64, apply, persist func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -210,8 +210,8 @@ func (u *UI) applyRemoteSettings(ctx context.Context, manager agentController, v
 	// Keep a resumed session from replacing the target during the change.
 	// Provider discovery is already done, and the deferred redraw runs after unlock.
 	if p := u.persistence; p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
+		p.Lock()
+		defer p.Unlock()
 	}
 	if err := ctx.Err(); err != nil {
 		return err

@@ -17,7 +17,7 @@ import (
 	"qcode/internal/session"
 )
 
-func TestRestoredQuestionerUsesLiveUIAndInteractionBroker(t *testing.T) {
+func TestAgentQuestionerUsesUIAndInteractionBroker(t *testing.T) {
 	for _, surface := range []string{"terminal", "browser"} {
 		t.Run(surface, func(t *testing.T) {
 			host := control.NewHost(context.Background(), 1)
@@ -25,14 +25,8 @@ func TestRestoredQuestionerUsesLiveUIAndInteractionBroker(t *testing.T) {
 			live := New(nil, nil, nil, "test", "model", ".")
 			live.terminal = lineedit.NewTerminal(readWriter{Reader: live.input, Writer: io.Discard}, inputPrompt)
 			live.activeAgent = "main"
-			live.SetDetachedAgentManager(host)
-			staged := New(nil, nil, nil, "test", "model", ".")
-			staged.activeAgent = "main"
-			// The factory installs the callback before the detached manager is
-			// attached. Resume redirects this UI only after staging succeeds.
-			questioner := staged.AgentQuestioner("main")
-			staged.SetDetachedAgentManager(host)
-			staged.sessionHost = live
+			live.setTestAgentManager(host)
+			questioner := live.AgentQuestioner("main")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			result := make(chan questionResult, 1)
@@ -42,9 +36,6 @@ func TestRestoredQuestionerUsesLiveUIAndInteractionBroker(t *testing.T) {
 			}()
 			deadline := time.Now().Add(time.Second)
 			for !live.hasPendingQuestion("main") || len(host.PendingInteractions()) == 0 {
-				if staged.hasPendingQuestion("main") {
-					t.Fatal("restored question was queued on the detached UI")
-				}
 				if time.Now().After(deadline) {
 					t.Fatal("restored question did not reach the live UI and broker")
 				}
