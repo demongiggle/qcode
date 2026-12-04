@@ -147,6 +147,8 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 		// Selecting the current row is idempotent but can still save a launch
 		// override as the user default, just as /model can.
 		if name == oldProvider {
+			u.settingsChangeMu.Lock()
+			defer u.settingsChangeMu.Unlock()
 			current, err := manager.ConfigurationRevision(id)
 			if err != nil || current != revision {
 				u.printSystemMessage(yellow + "Agent configuration changed; try /provider again." + reset)
@@ -245,11 +247,10 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			u.printSystemMessage(yellow + "Provider selection cancelled or timed out; provider unchanged." + reset)
 			return
 		}
-		if err := u.commitProvider(manager, id, revision, session.BackendSwitch{Provider: provider, Endpoint: endpoint, Model: model, Thinking: level, ContextCapacity: capacity}); err != nil {
+		if err := u.commitProvider(manager, id, revision, writer, session.BackendSwitch{Provider: provider, Endpoint: endpoint, Model: model, Thinking: level, ContextCapacity: capacity}); err != nil {
 			u.printSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
 			return
 		}
-		u.persistProviderPreference(writer, id, name, model, level)
 		u.signalPresentation()
 		u.drawStatusBar()
 		u.printSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
@@ -262,10 +263,18 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 }
 
 // Keep autosave from sampling the new checkpoint with an old view identity.
-func (u *UI) commitProvider(manager backendController, id string, revision uint64, next session.BackendSwitch) error {
+func (u *UI) commitProvider(manager backendController, id string, revision uint64, writer RuntimePreferenceWriter, next session.BackendSwitch) error {
+	u.settingsChangeMu.Lock()
+	defer u.settingsChangeMu.Unlock()
 	if u.persistence != nil {
 		u.persistence.Lock()
 		defer u.persistence.Unlock()
+	}
+	u.screenMu.Lock()
+	current, _ := u.manager.(backendController)
+	u.screenMu.Unlock()
+	if current != manager {
+		return ErrRemoteSessionChanged
 	}
 	if err := manager.SwitchBackend(id, revision, next); err != nil {
 		return err
@@ -278,6 +287,8 @@ func (u *UI) commitProvider(manager backendController, id string, revision uint6
 		u.provider, u.model = next.Provider.Name(), next.Model
 	}
 	u.screenMu.Unlock()
+	u.persistProviderPreference(writer, id, next.Provider.Name(), next.Model, next.Thinking)
+	u.requestSessionSave()
 	return nil
 }
 
@@ -309,7 +320,6 @@ type providerModelRunner struct {
 }
 
 func (r *providerModelRunner) ListModels(context.Context) ([]string, error) { return r.models, nil }
-func (*providerModelRunner) SetModel(string)                                {}
 func (r *providerModelRunner) ModelMetadata() llm.ModelMetadataProvider {
 	metadata, _ := r.provider.(llm.ModelMetadataProvider)
 	return metadata
@@ -323,8 +333,7 @@ func (r *providerModelRunner) ThinkingCapabilityFor(model string) llm.ThinkingCa
 func (r *providerModelRunner) ThinkingCapability() llm.ThinkingCapability {
 	return llm.ThinkingCapability{}
 }
-func (*providerModelRunner) SetThinking(string) error { return nil }
-func (*providerModelRunner) ThinkingLevel() string    { return "" }
+func (*providerModelRunner) ThinkingLevel() string { return "" }
 
 func (u *UI) selectProviderModel(ctx context.Context, runner *providerModelRunner) (string, string, bool, bool, error) {
 	visible, query := min(12, max(3, u.height-6)), ""
@@ -373,19 +382,7 @@ func (u *UI) createAgentWithProvider(ctx context.Context, model, thinking string
 		backend.Context = ctx
 		return manager.CreateConfigured(ctx, model, thinking, backend)
 	}
-	summary, err := u.manager.Create(model)
-	if err != nil || thinking == "" {
-		return summary, err
-	}
-	if created, ok := u.manager.Runner(summary.ID); ok {
-		if configured, ok := created.(thinkingRunner); ok {
-			if err := configured.SetThinking(thinking); err != nil {
-				_ = u.manager.Close(summary.ID)
-				return session.Summary{}, err
-			}
-		}
-	}
-	return summary, nil
+	return u.manager.Create(model)
 }
 
 // SetProviderInstances installs the configured identities without mutating the

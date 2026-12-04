@@ -159,7 +159,7 @@ func TestCloseActiveAgentCancelsPendingWorkAndWaitsForActualChanges(t *testing.T
 			if _, err := m.SubmitPrompt(session.PromptSubmission{AgentID: worker.ID, ObservedTaskID: active.RequestID, Intent: session.IntentSteer, Prompt: "late steer"}); !errors.Is(err, ErrClosedAgent) {
 				t.Fatalf("late steer: %v", err)
 			}
-			for _, err := range []error{m.Rename(worker.ID, "late"), m.Reset(worker.ID), m.UpdateModel(worker.ID, "late"), m.Configure(worker.ID, func() error { t.Fatal("late configuration applied"); return nil }), m.InteractionScope(worker.ID, func(string, string) error { t.Fatal("late interaction opened"); return nil })} {
+			for _, err := range []error{m.Rename(worker.ID, "late"), m.Reset(worker.ID), m.ApplySettings(worker.ID, 0, func(session.AgentSettings) error { t.Fatal("late configuration applied"); return nil }), m.InteractionScope(worker.ID, func(string, string) error { t.Fatal("late interaction opened"); return nil })} {
 				if err == nil {
 					t.Fatal("closing agent accepted a mutation")
 				}

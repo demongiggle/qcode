@@ -44,8 +44,8 @@ func TestStructuredPromptEndpointsTargetSelectedAgentAndArbitrateCancellation(t 
 	defer out.Close()
 	ui := tui.New(os.Stdin, out, nil, "test", "test", t.TempDir())
 	host := control.NewHost(context.Background(), 3)
-	defer host.Shutdown()
 	ui.SetAgentManager(host)
+	defer ui.ShutdownAgentManager()
 	provider := &remoteSteeringProvider{entered: make(chan string, 8)}
 	host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
 		w, _ := ui.AddAgentView(id, "test", model)

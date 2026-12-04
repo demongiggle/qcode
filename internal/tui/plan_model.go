@@ -181,7 +181,7 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 			u.printSystemMessage(yellow + "Provider/model selection cancelled or timed out; staying in Plan mode." + reset)
 			return false
 		}
-		if err := u.commitProvider(manager, id, revision, session.BackendSwitch{Provider: provider, Endpoint: endpoint, Model: model, Thinking: level, ContextCapacity: capacity}); err != nil {
+		if err := u.commitProvider(manager, id, revision, writer, session.BackendSwitch{Provider: provider, Endpoint: endpoint, Model: model, Thinking: level, ContextCapacity: capacity}); err != nil {
 			u.input.setCancel(nil)
 			cancel()
 			u.printSystemMessage(yellow + "Unable to switch provider: " + err.Error() + reset)
@@ -189,7 +189,6 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 		}
 		u.input.setCancel(nil)
 		cancel()
-		u.persistProviderPreference(writer, id, name, model, level)
 		u.signalPresentation()
 		u.drawStatusBar()
 		u.printSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
@@ -227,6 +226,10 @@ func (u *UI) selectPlanModelThinking(ctx context.Context, runner *providerModelR
 }
 
 func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
+	target, ok := u.beginActiveSettings()
+	if !ok {
+		return false
+	}
 	runner, ok := u.runner.(modelRunner)
 	if !ok {
 		u.printSystemMessage(yellow + "Model selection is unavailable." + reset)
@@ -285,39 +288,10 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 		}
 		break
 	}
-	u.modelChangeMu.Lock()
-	defer u.modelChangeMu.Unlock()
-	if !u.configureActive(func() error {
-		runner.SetModel(selected)
-		if thinking, ok := runner.(thinkingRunner); ok {
-			return thinking.SetThinking(level)
-		}
-		return nil
-	}) {
+	oldModel, provider, applied := u.commitModelSelection(ctx, target, runner, selected, level)
+	if !applied {
 		return false
 	}
-	if u.manager != nil {
-		if err := u.manager.UpdateModel(u.activeAgent, selected); err != nil {
-			u.printSystemMessage(yellow + err.Error() + reset)
-			return false
-		}
-		u.screenMu.Lock()
-		if view := u.views[u.activeAgent]; view != nil {
-			view.model = selected
-		}
-		u.screenMu.Unlock()
-	}
-	if tracker, ok := u.runner.(contextRunner); ok {
-		if !u.configureActive(func() error { tracker.RefreshContext(ctx); return nil }) {
-			return false
-		}
-	}
-	oldModel, provider := u.model, u.provider
-	u.screenMu.Lock()
-	u.model = selected
-	u.screenMu.Unlock()
-	u.persistModelPreference(provider, selected, level)
-	u.drawStatusBar()
 	message := green + "Model: " + sanitizeDiffLine(selected, "<ESC>")
 	if level != "" {
 		message += interfaceGlyph(u.unicode, " · thinking: ", " | thinking: ") + sanitizeDiffLine(level, "<ESC>")

@@ -93,44 +93,45 @@ func (a *Agent) SetInteractiveAvailable(available bool) {
 	a.updateModeSystem()
 }
 
-// AutoreviewEnabled reports whether the automatic code-review suffix is
-// advertised to this agent. Only main uses it; sub-agents never inherit it.
-func (a *Agent) AutoreviewEnabled() bool { return a.autoreviewEnabled.Load() }
-
-// SetAutoreviewEnabled toggles the review-decision suffix in normal mode.
-// Plan and Skill Plan modes stay read-only and never advertise review.
+// SetAutoreviewEnabled schedules the review-decision suffix for the next run.
 func (a *Agent) SetAutoreviewEnabled(enabled bool) {
-	a.autoreviewEnabled.Store(enabled)
-	a.updateModeSystem()
+	a.requestedAutoreview.Store(enabled)
 }
 
-func (a *Agent) modeSystem(skills []prompt.SkillSummary) string {
-	filtered := make(map[string]string, len(a.alwaysContents))
-	for name, body := range a.alwaysContents {
-		for _, skill := range skills {
+func (a *Agent) applyRequestedAutoreview() {
+	if enabled := a.requestedAutoreview.Load(); enabled != a.autoreviewEnabled {
+		a.autoreviewEnabled = enabled
+		a.updateModeSystem()
+	}
+}
+
+func (a *Agent) modeSystem() string {
+	skills := a.skillSelection()
+	filtered := make(map[string]string, len(skills.bodies))
+	for name, body := range skills.bodies {
+		for _, skill := range skills.summaries {
 			if skill.Name == name && skill.AlwaysLoad {
 				filtered[name] = body
 				break
 			}
 		}
 	}
-	base := prompt.SystemForInteractiveWithAlways(skills, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
+	base := prompt.SystemForInteractiveWithAlways(skills.summaries, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
 	if !a.PlanMode() && !a.SkillPlanMode() && a.nonInteractiveNotice.Load() {
 		base += prompt.NonInteractiveSuffix
 	}
-	if !a.PlanMode() && !a.SkillPlanMode() && a.autoreviewEnabled.Load() {
+	if !a.PlanMode() && !a.SkillPlanMode() && a.autoreviewEnabled {
 		base += prompt.AutoreviewSuffix
 	}
 	return base
 }
 
 func (a *Agent) updateModeSystem() {
-	a.system = a.modeSystem(a.selectedSkills)
+	a.system = a.modeSystem()
 	if len(a.messages) > 0 && a.messages[0].Role == "system" {
 		a.messages[0].Content = a.system
 	}
 	a.invalidateContextUsage()
-	a.publishCheckpoint()
 }
 
 // SetPlanMode changes the agent's default mode for future requests. The TUI

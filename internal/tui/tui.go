@@ -104,13 +104,11 @@ type unicodeRunner interface {
 
 type modelRunner interface {
 	ListModels(context.Context) ([]string, error)
-	SetModel(string)
 }
 
 type thinkingRunner interface {
 	ThinkingCapability() llm.ThinkingCapability
 	ThinkingCapabilityFor(string) llm.ThinkingCapability
-	SetThinking(string) error
 	ThinkingLevel() string
 }
 
@@ -169,10 +167,7 @@ type interactiveController interface {
 	SetInteractiveMode(bool)
 }
 
-type autoreviewController interface {
-	AutoreviewEnabled() bool
-	SetAutoreviewEnabled(bool)
-}
+type autoreviewController interface{ SetAutoreviewEnabled(bool) }
 
 type skillPlanController interface {
 	SkillPlanMode() bool
@@ -184,12 +179,6 @@ type skillPlanController interface {
 
 type stepRunner interface {
 	StepProgress() (int, int)
-}
-
-type skillRunner interface{ SetSkills([]prompt.SkillSummary) }
-
-type skillAlwaysRunner interface {
-	SetSkillsWithContents([]prompt.SkillSummary, map[string]string)
 }
 
 type selectedSkillsRunner interface {
@@ -239,13 +228,12 @@ type AgentController interface {
 	Cancel(string) error
 	Close(string) error
 	Reset(string) error
-	UpdateModel(string, string) error
 	SetWaitingForApproval(string, bool)
 	Shutdown()
 }
 
 type UI struct {
-	modelChangeMu        sync.Mutex
+	settingsChangeMu     sync.Mutex
 	redaction            *redaction.Policy
 	observedTaskID       string
 	composerReading      bool
@@ -608,6 +596,10 @@ func (u *UI) startAgentEvents(manager AgentController) {
 	u.installStartObserver(manager)
 	go u.watchAgentEvents(manager.Events())
 }
+
+// ShutdownAgentManager stops the runtime and waits for terminal event rendering
+// to finish before the caller closes the terminal output.
+func (u *UI) ShutdownAgentManager() { u.shutdownAgentManager() }
 
 func (u *UI) shutdownAgentManager() {
 	if u.manager == nil {
@@ -1201,7 +1193,8 @@ func (u *UI) currentModel() string {
 }
 
 func (u *UI) chooseModel(ctx context.Context) {
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	runner, ok := u.runner.(modelRunner)
@@ -1265,39 +1258,10 @@ func (u *UI) chooseModel(ctx context.Context) {
 		}
 		break
 	}
-	u.modelChangeMu.Lock()
-	defer u.modelChangeMu.Unlock()
-	if !u.configureActive(func() error {
-		runner.SetModel(selected)
-		if thinking, ok := runner.(thinkingRunner); ok {
-			return thinking.SetThinking(level)
-		}
-		return nil
-	}) {
+	oldModel, provider, applied := u.commitModelSelection(ctx, target, runner, selected, level)
+	if !applied {
 		return
 	}
-	if u.manager != nil {
-		if err := u.manager.UpdateModel(u.activeAgent, selected); err != nil {
-			u.printSystemMessage(yellow + err.Error() + reset)
-			return
-		}
-		u.screenMu.Lock()
-		if view := u.views[u.activeAgent]; view != nil {
-			view.model = selected
-		}
-		u.screenMu.Unlock()
-	}
-	if tracker, ok := u.runner.(contextRunner); ok {
-		if !u.configureActive(func() error { tracker.RefreshContext(ctx); return nil }) {
-			return
-		}
-	}
-	oldModel, provider := u.model, u.provider
-	u.screenMu.Lock()
-	u.model = selected
-	u.screenMu.Unlock()
-	u.persistModelPreference(provider, selected, level)
-	u.drawStatusBar()
 	message := fmt.Sprintf("%sModel: %s", green, selected)
 	if level != "" {
 		message += interfaceGlyph(u.unicode, " · thinking: ", " | thinking: ") + level
@@ -1313,7 +1277,8 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 		u.printSystemMessage(yellow + "Usage: /model <model> [thinking]" + reset)
 		return
 	}
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	runner, ok := u.runner.(modelRunner)
@@ -1369,37 +1334,10 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 			return
 		}
 	}
-	u.modelChangeMu.Lock()
-	defer u.modelChangeMu.Unlock()
-	if !u.configureActive(func() error {
-		runner.SetModel(fields[1])
-		if thinking, ok := runner.(thinkingRunner); ok {
-			return thinking.SetThinking(level)
-		}
-		return nil
-	}) {
+	oldModel, provider, applied := u.commitModelSelection(fetchCtx, target, runner, fields[1], level)
+	if !applied {
 		return
 	}
-	if u.manager != nil {
-		if err := u.manager.UpdateModel(u.activeAgent, fields[1]); err != nil {
-			u.printSystemMessage(yellow + err.Error() + reset)
-			return
-		}
-	}
-	oldModel, provider := u.model, u.provider
-	u.screenMu.Lock()
-	u.model = fields[1]
-	if view := u.views[u.activeAgent]; view != nil {
-		view.model = fields[1]
-	}
-	u.screenMu.Unlock()
-	u.persistModelPreference(provider, fields[1], level)
-	if tracker, ok := u.runner.(contextRunner); ok {
-		if !u.configureActive(func() error { tracker.RefreshContext(ctx); return nil }) {
-			return
-		}
-	}
-	u.drawStatusBar()
 	u.printSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
 	if openCodeGoBackendChanged(u.providerKind(provider), oldModel, fields[1]) {
 		u.printSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
@@ -1687,7 +1625,8 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 		}
 		return
 	}
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	setPrompt := func(plan bool) {
@@ -1696,18 +1635,19 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 	}
 	switch {
 	case len(fields) == 1:
-		if !controller.PlanMode() {
-			if !u.configureActive(func() error { controller.ClearLatestPlan(); return nil }) {
-				return
+		if !u.configureTarget(&target, func() error {
+			if !controller.PlanMode() {
+				controller.ClearLatestPlan()
 			}
-		}
-		if !u.configureActive(func() error { controller.SetPlanMode(true); return nil }) {
+			controller.SetPlanMode(true)
+			return nil
+		}) {
 			return
 		}
 		setPrompt(true)
 		u.printSystemMessage(green + "Plan mode enabled; workspace mutation tools are unavailable." + reset)
 	case fields[1] == "off":
-		if !u.configureActive(func() error { controller.SetPlanMode(false); return nil }) {
+		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
@@ -1722,13 +1662,13 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 			u.printSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
 			return
 		}
-		if !u.configureActive(func() error { controller.SetPlanMode(false); return nil }) {
+		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
 		implementation := "Implement the approved plan below. Do not re-plan. If a required assumption is invalid, stop and explain before changing files.\n\n" + plan
-		if _, err := u.manager.Submit(u.activeAgent, implementation); err != nil {
-			if !u.configureActive(func() error { controller.SetPlanMode(true); return nil }) {
+		if _, err := target.manager.Submit(target.id, implementation); err != nil {
+			if !u.configureTarget(&target, func() error { controller.SetPlanMode(true); return nil }) {
 				return
 			}
 			setPrompt(true)
@@ -1782,9 +1722,6 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 		u.printSystemMessage(yellow + "Usage: /interactive [on|off]" + reset)
 		return
 	}
-	if !u.activeAgentConfigurable() {
-		return
-	}
 	enabled := fields[1] == "on"
 	if !u.configureActive(func() error { controller.SetInteractiveMode(enabled); return nil }) {
 		return
@@ -1815,7 +1752,8 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 		}
 		return
 	}
-	if !u.activeAgentConfigurable() {
+	target, ok := u.beginActiveSettings()
+	if !ok {
 		return
 	}
 	setPrompt := func(enabled bool) {
@@ -1824,18 +1762,19 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 	}
 	switch {
 	case len(fields) == 1:
-		if !controller.SkillPlanMode() {
-			if !u.configureActive(func() error { controller.ClearLatestSkillDraft(); return nil }) {
-				return
+		if !u.configureTarget(&target, func() error {
+			if !controller.SkillPlanMode() {
+				controller.ClearLatestSkillDraft()
 			}
-		}
-		if !u.configureActive(func() error { controller.SetSkillPlanMode(true); return nil }) {
+			controller.SetSkillPlanMode(true)
+			return nil
+		}) {
 			return
 		}
 		setPrompt(true)
 		u.printSystemMessage(green + "Skill Plan mode enabled; describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
 	case len(fields) == 2 && fields[1] == "off":
-		if !u.configureActive(func() error { controller.SetSkillPlanMode(false); return nil }) {
+		if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
@@ -1846,32 +1785,39 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 			u.printSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
 			return
 		}
-		path, err := skills.Create(u.root, location, name, content)
-		if err != nil {
-			u.printSystemMessage(yellow + "Unable to create skill: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-			return
-		}
-		if !u.configureActive(func() error { controller.SetSkillPlanMode(false); return nil }) {
+		var path string
+		if !u.configureTarget(&target, func() error {
+			var err error
+			path, err = skills.Create(u.root, location, name, content)
+			if err != nil {
+				return fmt.Errorf("Unable to create skill: %w", err)
+			}
+			controller.SetSkillPlanMode(false)
+			return nil
+		}) {
 			return
 		}
 		setPrompt(false)
+		u.screenMu.Lock()
 		u.skills = nil
+		u.screenMu.Unlock()
 		u.printSystemMessage(green + "Skill created at " + sanitizeDiffLine(path, "<ESC>") + ". Use /skill to refresh and enable it." + reset)
 	case len(fields) >= 2 && fields[1] != "off" && fields[1] != "show" && fields[1] != "create":
 		if u.manager == nil {
 			u.printSystemMessage(yellow + "Starting a guided skill draft requires the interactive agent manager." + reset)
 			return
 		}
-		if !u.configureActive(func() error { controller.ClearLatestSkillDraft(); return nil }) {
-			return
-		}
-		if !u.configureActive(func() error { controller.SetSkillPlanMode(true); return nil }) {
+		if !u.configureTarget(&target, func() error {
+			controller.ClearLatestSkillDraft()
+			controller.SetSkillPlanMode(true)
+			return nil
+		}) {
 			return
 		}
 		setPrompt(true)
 		intention := strings.Join(fields[1:], " ")
-		if _, err := u.manager.Submit(u.activeAgent, intention); err != nil {
-			if !u.configureActive(func() error { controller.SetSkillPlanMode(false); return nil }) {
+		if _, err := target.manager.Submit(target.id, intention); err != nil {
+			if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
 				return
 			}
 			setPrompt(false)

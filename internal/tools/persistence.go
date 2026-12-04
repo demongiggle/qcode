@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 )
@@ -21,7 +22,10 @@ func (r *Registry) SaveTools() json.RawMessage {
 	grants := append([]string(nil), r.grants...)
 	cwd := r.cwd
 	r.grantMu.RUnlock()
-	s := savedTools{Disabled: r.disabled, Grants: grants, Cwd: cwd}
+	r.toolMu.RLock()
+	disabled := maps.Clone(r.disabled)
+	r.toolMu.RUnlock()
+	s := savedTools{Disabled: disabled, Grants: grants, Cwd: cwd}
 	if selection, ok := r.skills.(interface{ Selected() []string }); ok {
 		s.Skills = selection.Selected()
 	}
@@ -53,13 +57,13 @@ func (r *Registry) RestoreToolSelections(data json.RawMessage) error {
 }
 
 func (r *Registry) restoreTools(s savedTools) error {
-	r.disabled = map[string]bool{}
-	for name, disabled := range s.Disabled {
+	disabled := make(map[string]bool, len(s.Disabled))
+	for name, value := range s.Disabled {
 		if _, ok := r.handlers[name]; ok {
-			r.disabled[name] = disabled
+			disabled[name] = value
 		}
 	}
-	r.updateSandboxNetworkAccess()
+	r.replaceDisabledTools(disabled)
 	r.grantMu.Lock()
 	r.grants = []string{r.root}
 	r.cwd = r.root

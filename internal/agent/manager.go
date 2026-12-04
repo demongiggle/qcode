@@ -401,21 +401,6 @@ func (m *AgentManager) Rename(id, name string) error {
 	return nil
 }
 
-func (m *AgentManager) UpdateModel(id, model string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s, ok := m.sessions[id]
-	if !ok {
-		return fmt.Errorf("unknown agent %q", id)
-	}
-	if s.summary.Status == StatusRunning || s.summary.Status == StatusWaitingForApproval || s.summary.Status == StatusClosing {
-		return fmt.Errorf("agent %q is %s", id, s.summary.Status)
-	}
-	s.summary.Model = model
-	s.runner.configurationRevision.Add(1)
-	return nil
-}
-
 func (m *AgentManager) Reset(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -442,41 +427,41 @@ func (m *AgentManager) Reset(id string) error {
 	return nil
 }
 
-// Configure orders live setting changes against closure. The callback must
-// only update runner settings and must not call back into the manager.
-func (m *AgentManager) Configure(id string, update func() error) error {
+// ApplySettings serializes settings changes against submissions and closure.
+// The callback must not call back into the manager or retain the editor.
+func (m *AgentManager) ApplySettings(id string, revision uint64, update func(session.AgentSettings) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.sessions[id]
-	if _, closed := m.closed[id]; closed || s != nil && s.summary.Status == StatusClosing {
-		return fmt.Errorf("%w %q", ErrClosedAgent, id)
+	s, err := m.settingsTargetLocked(id, revision)
+	if err != nil {
+		return err
 	}
-	if s == nil {
-		return fmt.Errorf("%w %q", ErrUnknownAgent, id)
+	if err := update(settingsEditor{s.runner}); err != nil {
+		return err
 	}
-	return update()
+	s.summary.Model = s.runner.model
+	s.runner.configurationRevision.Add(1)
+	return nil
 }
 
-// ConfigureIdle applies settings to an explicit agent after catalog lookups.
-func (m *AgentManager) ConfigureIdle(id string, revision uint64, update func() error) error {
-	return m.Configure(id, func() error {
-		s := m.sessions[id]
-		if m.shutdown {
-			return ErrManagerClosed
-		}
-		if s.active != nil || len(s.queue) != 0 || s.summary.Status == StatusRunning || s.summary.Status == StatusWaitingForApproval {
-			return fmt.Errorf("%w: %q", session.ErrAgentBusy, id)
-		}
-		if s.runner.configurationRevision.Load() != revision {
-			return ErrStaleConfiguration
-		}
-		if err := update(); err != nil {
-			return err
-		}
-		s.summary.Model = s.runner.backendSnapshot.Load().model
-		s.runner.configurationRevision.Add(1)
-		return nil
-	})
+func (m *AgentManager) settingsTargetLocked(id string, revision uint64) (*managedSession, error) {
+	if m.shutdown {
+		return nil, ErrManagerClosed
+	}
+	s := m.sessions[id]
+	if _, closed := m.closed[id]; closed || s != nil && s.summary.Status == StatusClosing {
+		return nil, fmt.Errorf("%w %q", ErrClosedAgent, id)
+	}
+	if s == nil {
+		return nil, fmt.Errorf("%w %q", ErrUnknownAgent, id)
+	}
+	if s.active != nil || len(s.queue) != 0 || s.summary.Status == StatusRunning || s.summary.Status == StatusWaitingForApproval {
+		return nil, fmt.Errorf("%w: %q", session.ErrAgentBusy, id)
+	}
+	if s.runner.configurationRevision.Load() != revision {
+		return nil, ErrStaleConfiguration
+	}
+	return s, nil
 }
 
 func (m *AgentManager) Start(id, task string) error {

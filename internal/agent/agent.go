@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -87,14 +89,14 @@ type Agent struct {
 	autoCompactThreshold     int
 	system                   string
 	endpoint                 string
-	selectedSkills           []prompt.SkillSummary
-	alwaysContents           map[string]string
+	skills                   skillSelection // guarded by stateMu
 	pendingImages            []llm.Image
 	planMode                 atomic.Bool
 	skillPlanMode            atomic.Bool
 	interactiveMode          atomic.Bool
 	interactiveAvailable     atomic.Bool
-	autoreviewEnabled        atomic.Bool
+	autoreviewEnabled        bool // Applied by the run goroutine.
+	requestedAutoreview      atomic.Bool
 	nonInteractiveNotice     atomic.Bool
 	questionsAsked           int
 	planningQuestionRounds   int
@@ -271,24 +273,6 @@ func (a *Agent) ListModels(ctx context.Context) ([]string, error) {
 	return models, nil
 }
 
-func (a *Agent) SetModel(model string) {
-	if model != "" {
-		if a.model != model {
-			a.contextWindow = 0
-			a.contextOverride = 0
-			a.contextUsage = nil
-			a.invalidatePreparedCache()
-		}
-		a.model = model
-		a.configurationRevision.Add(1)
-		if capability := thinkingCapability(a.provider, a.model); !capability.Adjustable || !thinkingLevelAllowed(capability, a.thinking) {
-			a.thinking = ""
-		}
-		a.publishContext()
-		a.publishCheckpoint()
-	}
-}
-
 // ThinkingCapability returns the selected model's provider-neutral thinking
 // policy. Providers that do not advertise a policy safely return no control.
 func (a *Agent) ThinkingCapability() llm.ThinkingCapability {
@@ -315,9 +299,9 @@ func thinkingCapability(p llm.Provider, model string) llm.ThinkingCapability {
 	return llm.ThinkingCapability{RequestFormat: llm.ThinkingRequestNone, ReplayFormat: llm.ThinkingReplayNone}
 }
 
-// SetThinking chooses an optional model-supported level. An empty value means
+// setThinking chooses an optional model-supported level. An empty value means
 // use the provider/model default and omit optional request fields.
-func (a *Agent) SetThinking(level string) error {
+func (a *Agent) setThinking(level string) error {
 	level = strings.ToLower(strings.TrimSpace(level))
 	capability := thinkingCapability(a.provider, a.model)
 	if level != "" && (!capability.Adjustable || !thinkingLevelAllowed(capability, level)) {
@@ -344,89 +328,42 @@ func thinkingLevelAllowed(capability llm.ThinkingCapability, level string) bool 
 	return false
 }
 
-// SetSkills replaces the user-selected skills advertised to the model.
-// Always-loaded bodies already cached are kept for skills that remain
-// marked AlwaysLoad; others are pruned.
-func (a *Agent) SetSkills(skills []prompt.SkillSummary) {
-	a.selectedSkills = append([]prompt.SkillSummary(nil), skills...)
-	keep := map[string]bool{}
-	for _, skill := range skills {
-		if skill.AlwaysLoad {
-			keep[skill.Name] = true
-		}
-	}
-	if len(keep) == 0 {
-		a.alwaysContents = nil
-	} else if a.alwaysContents != nil {
-		pruned := make(map[string]string, len(keep))
-		for name, body := range a.alwaysContents {
-			if keep[name] {
-				pruned[name] = body
-			}
-		}
-		a.alwaysContents = pruned
-	}
-	defer a.invalidateContextUsage()
-	a.system = a.modeSystem(skills)
-	if len(a.messages) > 0 && a.messages[0].Role == "system" {
-		a.messages[0].Content = a.system
-	}
+// A skillSelection owns its summaries and bodies. Both are immutable once
+// published so readers can use a snapshot after releasing stateMu.
+type skillSelection struct {
+	summaries []prompt.SkillSummary
+	bodies    map[string]string
 }
 
-// SetSkillsWithContents replaces the selection and the cached always-loaded
-// bodies atomically.
-func (a *Agent) SetSkillsWithContents(skills []prompt.SkillSummary, contents map[string]string) {
-	a.selectedSkills = append([]prompt.SkillSummary(nil), skills...)
-	if len(contents) == 0 {
-		a.alwaysContents = nil
-	} else {
-		cloned := make(map[string]string, len(contents))
-		for name, body := range contents {
-			cloned[name] = body
-		}
-		a.alwaysContents = cloned
+func (a *Agent) storeSkillSelection(skills []prompt.SkillSummary, bodies map[string]string) {
+	next := skillSelection{summaries: append([]prompt.SkillSummary(nil), skills...)}
+	if len(bodies) > 0 {
+		next.bodies = maps.Clone(bodies)
 	}
-	defer a.invalidateContextUsage()
-	a.system = a.modeSystem(a.selectedSkills)
-	if len(a.messages) > 0 && a.messages[0].Role == "system" {
-		a.messages[0].Content = a.system
-	}
+	a.stateMu.Lock()
+	a.skills = next
+	a.stateMu.Unlock()
 }
 
-// SetAlwaysContents replaces the cached always-loaded bodies and rebuilds
-// the system prompt. Bodies must use the skill tool header format.
-func (a *Agent) SetAlwaysContents(contents map[string]string) {
-	if len(contents) == 0 {
-		a.alwaysContents = nil
-	} else {
-		cloned := make(map[string]string, len(contents))
-		for name, body := range contents {
-			cloned[name] = body
-		}
-		a.alwaysContents = cloned
-	}
-	defer a.invalidateContextUsage()
-	a.system = a.modeSystem(a.selectedSkills)
-	if len(a.messages) > 0 && a.messages[0].Role == "system" {
-		a.messages[0].Content = a.system
-	}
+func (a *Agent) skillSelection() skillSelection {
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	return a.skills
 }
 
-// AlwaysContents returns the cached always-loaded skill bodies.
+func (a *Agent) setSkillsWithContents(skills []prompt.SkillSummary, contents map[string]string) {
+	a.storeSkillSelection(skills, contents)
+	a.updateModeSystem()
+}
+
+// AlwaysContents returns a copy of the cached always-loaded skill bodies.
 func (a *Agent) AlwaysContents() map[string]string {
-	if len(a.alwaysContents) == 0 {
-		return nil
-	}
-	cloned := make(map[string]string, len(a.alwaysContents))
-	for name, body := range a.alwaysContents {
-		cloned[name] = body
-	}
-	return cloned
+	return maps.Clone(a.skillSelection().bodies)
 }
 
-// SelectedSkills returns the skills currently advertised to the model.
+// SelectedSkills returns a copy of the skills advertised to the model.
 func (a *Agent) SelectedSkills() []prompt.SkillSummary {
-	return append([]prompt.SkillSummary(nil), a.selectedSkills...)
+	return slices.Clone(a.skillSelection().summaries)
 }
 
 // InheritCapabilitiesFrom copies the user-facing capabilities of source into
@@ -444,7 +381,8 @@ func (a *Agent) InheritCapabilitiesFrom(source *Agent) error {
 			}
 		}
 	}
-	a.SetSkillsWithContents(source.SelectedSkills(), source.AlwaysContents())
+	skills := source.skillSelection()
+	a.setSkillsWithContents(skills.summaries, skills.bodies)
 	a.SetInteractiveMode(source.InteractiveMode())
 	a.SetMaxSteps(source.MaxSteps())
 	return nil
@@ -479,7 +417,7 @@ func (a *Agent) resetSession() {
 	a.latestTodo = nil
 	a.todoVersion++
 	a.stateMu.Unlock()
-	a.system = a.modeSystem(a.selectedSkills)
+	a.system = a.modeSystem()
 	a.messages = []llm.Message{{Role: "system", Content: a.system}}
 	a.chatGPTContext = chatGPTContextHistory{}
 	// /new rotates the cache-session identity so the next session cannot
@@ -595,6 +533,7 @@ func (a *Agent) Run(ctx context.Context, userText string) error {
 }
 
 func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskInput) error {
+	a.applyRequestedAutoreview()
 	stopProgress := a.trackProgress("")
 	defer stopProgress()
 	if validator, ok := a.provider.(llm.ModelValidator); ok {
@@ -671,7 +610,7 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 	if trust.Suspicious(a.taskContext) {
 		warnInjection("task context", a.taskContext)
 	}
-	for _, skill := range a.selectedSkills {
+	for _, skill := range a.skillSelection().summaries {
 		if trust.Suspicious(skill.Name + " " + skill.Description) {
 			warnInjection("skill:"+skill.Name, skill.Name+" "+skill.Description)
 		}

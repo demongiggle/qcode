@@ -10,6 +10,7 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
+	"qcode/internal/session"
 	"qcode/internal/skills"
 	"qcode/internal/tools"
 	"qcode/internal/trace"
@@ -47,14 +48,14 @@ func TestRestoreFreshStatePreservesSettingsAndClearsConversation(t *testing.T) {
 	}
 	provider := &freshStateProvider{identity: "old-provider-session"}
 	a := NewWithSystem(provider, "current-model", registry, trace.New(io.Discard, false), io.Discard, 21, "current system")
-	if err := a.SetThinking("high"); err != nil {
+	if err := a.setThinking("high"); err != nil {
 		t.Fatal(err)
 	}
 	a.SetContextWindow(19000)
 	a.SetAutoCompact(false, 67)
 	a.SetInteractiveAvailable(true)
 	a.SetInteractiveMode(true)
-	a.SetSkills([]prompt.SkillSummary{{Name: "review", Description: "Review changes"}})
+	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "review", Description: "Review changes"}}, nil)
 	a.messages = append(a.messages, llm.Message{Role: "user", Content: "old conversation"})
 	a.lastResponse = "old answer"
 	a.pendingImages = []llm.Image{{Data: []byte("old image")}}
@@ -120,7 +121,7 @@ func TestRestoreFreshStatePreservesSettingsAndClearsConversation(t *testing.T) {
 func TestRestoreFreshStateClearsStartupThinkingWhenCurrentLevelIsDefault(t *testing.T) {
 	a := New(&freshStateProvider{}, "model", &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4)
 	b := New(&freshStateProvider{}, "model", &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4)
-	if err := b.SetThinking("high"); err != nil {
+	if err := b.setThinking("high"); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.RestoreFreshState(*a.checkpoint.Load()); err != nil {
@@ -146,5 +147,51 @@ func TestRestoreFreshStateRejectsInvalidSettingsAndTools(t *testing.T) {
 	data := json.RawMessage(`{"Provider":"resume-test","Model":"model","MaxSteps":4,"Tools":{"Disabled":true}}`)
 	if err := b.RestoreFreshState(data); err == nil {
 		t.Fatal("invalid tool selections accepted")
+	}
+}
+
+func TestInheritSkillsDuringSettingsUpdates(t *testing.T) {
+	manager := newTestManager(t, 2)
+	parent, _ := manager.Agent("main")
+	child := New(&managerProvider{}, "child", &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4)
+	setSkill := func(name string) {
+		t.Helper()
+		revision, err := manager.ConfigurationRevision("main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = manager.ApplySettings("main", revision, func(settings session.AgentSettings) error {
+			settings.SetSkills(
+				[]prompt.SkillSummary{{Name: name, AlwaysLoad: true}},
+				map[string]string{name: "body for " + name},
+			)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSkill("first")
+
+	done := make(chan struct{})
+	defer func() { <-done }()
+	go func() {
+		defer close(done)
+		for i := 0; i < 100; i++ {
+			if err := child.InheritCapabilitiesFrom(parent); err != nil {
+				t.Error(err)
+				return
+			}
+			selected, bodies := child.SelectedSkills(), child.AlwaysContents()
+			if len(selected) != 1 || len(bodies) != 1 || bodies[selected[0].Name] != "body for "+selected[0].Name {
+				t.Errorf("inherited inconsistent skill selection: %v, %v", selected, bodies)
+				return
+			}
+		}
+	}()
+
+	for i := 0; i < 50; i++ {
+		setSkill("second")
+		setSkill("first")
 	}
 }

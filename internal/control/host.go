@@ -184,23 +184,19 @@ func (h *Host) GetResult(requestID string) (session.PromptResult, error) {
 	return h.manager.GetResult(requestID)
 }
 
-func (h *Host) Rename(id, name string) error       { return h.manager.Rename(id, name) }
-func (h *Host) Cancel(id string) error             { return h.manager.Cancel(id) }
-func (h *Host) Close(id string) error              { return h.manager.Close(id) }
-func (h *Host) ClosedIDs() []string                { return h.manager.ClosedIDs() }
-func (h *Host) Reset(id string) error              { return h.manager.Reset(id) }
-func (h *Host) UpdateModel(id, model string) error { return h.manager.UpdateModel(id, model) }
+func (h *Host) Rename(id, name string) error { return h.manager.Rename(id, name) }
+func (h *Host) Cancel(id string) error       { return h.manager.Cancel(id) }
+func (h *Host) Close(id string) error        { return h.manager.Close(id) }
+func (h *Host) ClosedIDs() []string          { return h.manager.ClosedIDs() }
+func (h *Host) Reset(id string) error        { return h.manager.Reset(id) }
 func (h *Host) SetAllowedAgentModels(entries []agent.AllowedAgentModel) {
 	h.manager.SetAllowedAgentModels(entries)
 }
 func (h *Host) AllowedAgentModels() []agent.AllowedAgentModel {
 	return h.manager.AllowedAgentModels()
 }
-func (h *Host) Configure(id string, update func() error) error {
-	return h.manager.Configure(id, update)
-}
-func (h *Host) ConfigureIdle(id string, revision uint64, update func() error) error {
-	return h.manager.ConfigureIdle(id, revision, update)
+func (h *Host) ApplySettings(id string, revision uint64, update func(session.AgentSettings) error) error {
+	return h.manager.ApplySettings(id, revision, update)
 }
 
 func (h *Host) SetWaitingForApproval(id string, waiting bool) {

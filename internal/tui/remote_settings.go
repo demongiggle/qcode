@@ -23,11 +23,6 @@ type RemoteAgentSettings struct {
 	Skills   []string        `json:"skills,omitempty"`
 }
 
-type idleAgentConfigurer interface {
-	ConfigurationRevision(string) (uint64, error)
-	ConfigureIdle(string, uint64, func() error) error
-}
-
 // ConfigureRemoteAgent applies one settings change to the browser's target,
 // without injecting keystrokes or selecting a different terminal tab.
 func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings RemoteAgentSettings) error {
@@ -42,7 +37,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 	}
 	u.screenMu.Unlock()
 
-	configurer, ok := manager.(idleAgentConfigurer)
+	configurer, ok := manager.(agentSettingsController)
 	if !ok || view == nil {
 		return fmt.Errorf("%w %q", session.ErrUnknownAgent, id)
 	}
@@ -91,31 +86,9 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 				return fmt.Errorf("%w: unsupported thinking level %q", ErrInvalidRemoteAgentSettings, settings.Thinking)
 			}
 		}
-		var refreshContext func()
-		if tracker, ok := runner.(interface {
-			PrepareContextRefresh(context.Context, string) func()
-		}); ok {
-			refreshContext = tracker.PrepareContextRefresh(ctx, settings.Model)
-		}
-		u.modelChangeMu.Lock()
-		defer u.modelChangeMu.Unlock()
-		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func() error {
-			oldLevel := ""
-			if thinking != nil {
-				oldLevel = thinking.ThinkingLevel()
-			}
-			model.SetModel(settings.Model)
-			if thinking != nil {
-				if err := thinking.SetThinking(settings.Thinking); err != nil {
-					model.SetModel(summary.Model)
-					_ = thinking.SetThinking(oldLevel)
-					return err
-				}
-			}
-			if refreshContext != nil {
-				refreshContext()
-			}
-			return nil
+		capacity := modelContextCapacity(ctx, runner, settings.Model)
+		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func(editor session.AgentSettings) error {
+			return editor.SetModel(settings.Model, settings.Thinking, capacity)
 		}, func() error {
 			u.screenMu.Lock()
 			view.model = settings.Model
@@ -138,7 +111,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 		if !ok {
 			return fmt.Errorf("%w: tool selection is unavailable", ErrInvalidRemoteAgentSettings)
 		}
-		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func() error {
+		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func(session.AgentSettings) error {
 			names := tools.ToolNames()
 			for name := range settings.Tools {
 				if !slices.Contains(names, name) {
@@ -154,10 +127,6 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 		}, nil)
 
 	case settings.Model == "" && settings.Thinking == "" && settings.Tools == nil && settings.Skills != nil:
-		skills, ok := runner.(skillRunner)
-		if !ok {
-			return fmt.Errorf("%w: skill selection is unavailable", ErrInvalidRemoteAgentSettings)
-		}
 		if loader != nil {
 			catalog, err = loader()
 			if err != nil {
@@ -178,11 +147,11 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 				return err
 			}
 		}
-		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func() error {
+		return u.applyRemoteSettings(ctx, manager, view, configurer, revision, func(editor session.AgentSettings) error {
 			if onSkills != nil {
 				onSkills(names, always)
 			}
-			setRunnerSkills(skills, summaries, bodies)
+			editor.SetSkills(summaries, bodies)
 			return nil
 		}, func() error {
 			if id == "main" && writer != nil {
@@ -195,7 +164,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 	return fmt.Errorf("%w: provide one model, nonempty tool patch, or skill list", ErrInvalidRemoteAgentSettings)
 }
 
-func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, view *agentView, configurer idleAgentConfigurer, revision uint64, apply, persist func() error) error {
+func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, view *agentView, configurer agentSettingsController, revision uint64, apply func(session.AgentSettings) error, persist func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -207,6 +176,8 @@ func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, v
 			u.signalPresentation()
 		}
 	}()
+	u.settingsChangeMu.Lock()
+	defer u.settingsChangeMu.Unlock()
 	// Keep a resumed session from replacing the target during the change.
 	// Provider discovery is already done, and the deferred redraw runs after unlock.
 	if p := u.persistence; p != nil {
@@ -222,7 +193,7 @@ func (u *UI) applyRemoteSettings(ctx context.Context, manager AgentController, v
 	if !current {
 		return ErrRemoteSessionChanged
 	}
-	if err := configurer.ConfigureIdle(view.id, revision, apply); err != nil {
+	if err := configurer.ApplySettings(view.id, revision, apply); err != nil {
 		return err
 	}
 	applied = true

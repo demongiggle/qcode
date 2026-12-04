@@ -161,11 +161,6 @@ func (u *UI) createAndSelectAgent(ctx context.Context, model, thinking string) {
 		}
 		return
 	}
-	if created, ok := u.manager.Runner(summary.ID); ok {
-		if tracker, ok := created.(contextRunner); ok {
-			tracker.RefreshContext(ctx)
-		}
-	}
 	if err := u.switchAgent(summary.ID); err != nil {
 		u.printSystemMessage(yellow + err.Error() + reset)
 		return
@@ -231,10 +226,17 @@ func (u *UI) agentUsage() {
 }
 
 func (u *UI) activeAgentConfigurable() bool {
-	if u.manager == nil {
+	u.screenMu.Lock()
+	manager, id := u.manager, u.activeAgent
+	u.screenMu.Unlock()
+	return u.agentConfigurable(manager, id)
+}
+
+func (u *UI) agentConfigurable(manager AgentController, id string) bool {
+	if manager == nil {
 		return true
 	}
-	summary, err := u.manager.Summary(u.activeAgent)
+	summary, err := manager.Summary(id)
 	if err != nil {
 		u.printSystemMessage(yellow + err.Error() + reset)
 		return false
@@ -246,22 +248,86 @@ func (u *UI) activeAgentConfigurable() bool {
 	return true
 }
 
-// Recheck under the manager lock when applying settings after a selector or
-// provider lookup; main may have closed the selected helper in the meantime.
-func (u *UI) configureActive(update func() error) bool {
-	var err error
-	if manager, ok := u.manager.(interface {
-		Configure(string, func() error) error
-	}); ok {
-		err = manager.Configure(u.activeAgent, update)
-	} else {
-		err = update()
+type agentSettingsController interface {
+	ConfigurationRevision(string) (uint64, error)
+	ApplySettings(string, uint64, func(session.AgentSettings) error) error
+}
+
+type settingsTarget struct {
+	id         string
+	manager    AgentController
+	configurer agentSettingsController
+	revision   uint64
+}
+
+func (u *UI) beginActiveSettings() (settingsTarget, bool) {
+	u.screenMu.Lock()
+	target := settingsTarget{id: u.activeAgent, manager: u.manager}
+	u.screenMu.Unlock()
+	if target.manager != nil {
+		configurer, ok := target.manager.(agentSettingsController)
+		if !ok {
+			u.printSystemMessage(yellow + "Agent settings are unavailable." + reset)
+			return settingsTarget{}, false
+		}
+		revision, err := configurer.ConfigurationRevision(target.id)
+		if err != nil {
+			u.printSystemMessage(yellow + err.Error() + reset)
+			return settingsTarget{}, false
+		}
+		target.configurer, target.revision = configurer, revision
 	}
+	return target, u.agentConfigurable(target.manager, target.id)
+}
+
+// applyActiveSettings commits to the agent and session observed before discovery
+// or an interactive selector. A standalone runner has no managed prompt queue.
+func (u *UI) applyActiveSettings(target settingsTarget, update func(session.AgentSettings) error, after func()) bool {
+	err := func() error {
+		u.settingsChangeMu.Lock()
+		defer u.settingsChangeMu.Unlock()
+		if p := u.persistence; p != nil {
+			p.Lock()
+			defer p.Unlock()
+		}
+		u.screenMu.Lock()
+		current := u.manager == target.manager && u.activeAgent == target.id
+		u.screenMu.Unlock()
+		if !current {
+			return ErrRemoteSessionChanged
+		}
+		if target.configurer != nil {
+			if err := target.configurer.ApplySettings(target.id, target.revision, update); err != nil {
+				return err
+			}
+		} else if err := update(nil); err != nil {
+			return err
+		}
+		if after != nil {
+			after()
+		}
+		return nil
+	}()
 	if err != nil {
-		u.printSystemMessage(yellow + err.Error() + reset)
+		u.printSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return false
 	}
+	u.requestSessionSave()
 	return true
+}
+
+// configureTarget also advances the captured revision for a guarded rollback.
+func (u *UI) configureTarget(target *settingsTarget, update func() error) bool {
+	if !u.applyActiveSettings(*target, func(session.AgentSettings) error { return update() }, nil) {
+		return false
+	}
+	target.revision++
+	return true
+}
+
+func (u *UI) configureActive(update func() error) bool {
+	target, ok := u.beginActiveSettings()
+	return ok && u.configureTarget(&target, update)
 }
 
 type agentView struct {
