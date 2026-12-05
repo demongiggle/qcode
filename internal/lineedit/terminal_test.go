@@ -313,3 +313,17 @@ func TestModifiedEnterRespectsMaxLength(t *testing.T) {
 		t.Fatalf("newline bypassed length cap: len=%d", len(terminal.line))
 	}
 }
+
+func TestSetEnhancedKeyboardMode(t *testing.T) {
+	var out bytes.Buffer
+	terminal := NewTerminal(readWriter{keyReader{strings.NewReader("")}, &out}, "> ")
+	terminal.SetEnhancedKeyboardMode(true)
+	if got := out.String(); got != "\x1b[>1u\x1b[>4;2m" {
+		t.Fatalf("enable = %q, want kitty + modifyOtherKeys", got)
+	}
+	out.Reset()
+	terminal.SetEnhancedKeyboardMode(false)
+	if got := out.String(); got != "\x1b[<u\x1b[>4;0m" {
+		t.Fatalf("disable = %q, want kitty restore + modifyOtherKeys off", got)
+	}
+}

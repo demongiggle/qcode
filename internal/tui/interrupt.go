@@ -552,37 +552,83 @@ func isKnownSequencePrefix(input []byte) bool {
 }
 
 // isModifiedEnterPrefix reports whether input is a strict prefix of a
-// supported modified-Enter sequence. Modifiers are single digits 1-8 in
-// practice; longer digit runs still reassemble in the line editor via its
-// remainder buffer, so they do not need to be buffered here.
+// supported modified-Enter sequence. Modifiers are digits (2-8 in practice
+// for Shift/Ctrl/Alt combos, multi-digit when Meta/Super are involved), so
+// any digit run buffers here; the line editor reassembles the rest via its
+// remainder buffer.
 func isModifiedEnterPrefix(input []byte) bool {
 	s := string(input)
 	// Complete sequences handled by parseModifiedEnter in lineedit:
 	//   ESC[13u, ESC[13;{m}u, ESC[13;{m}~, ESC[27;{m};13~, ESC[27;{m};13u
-	// where {m} is 1-8. Only strict prefixes buffer.
-	candidates := []string{
-		"\x1b[13u",
-		"\x1b[13;1u", "\x1b[13;2u", "\x1b[13;3u", "\x1b[13;4u",
-		"\x1b[13;5u", "\x1b[13;6u", "\x1b[13;7u", "\x1b[13;8u",
-		"\x1b[13;1~", "\x1b[13;2~", "\x1b[13;3~", "\x1b[13;4~",
-		"\x1b[13;5~", "\x1b[13;6~", "\x1b[13;7~", "\x1b[13;8~",
+	// where {m} is one or more digits. Only strict prefixes buffer; lone
+	// ESC / ESC[ are already covered above by existing prefix checks.
+	if len(s) < 3 {
+		return false
 	}
-	for m := '1'; m <= '8'; m++ {
-		mod := string([]rune{m})
-		candidates = append(candidates,
-			"\x1b[27;"+mod+";13~",
-			"\x1b[27;"+mod+";13u",
-		)
+	// CSI 13 ... : ESC [ 1 3 [; digits]
+	if len(s) >= 3 && s[0] == 0x1b && s[1] == '[' && s[2] == '1' {
+		if s == "\x1b[1" {
+			return true
+		}
+		if len(s) >= 4 && s[3] == '3' {
+			if s == "\x1b[13" {
+				return true
+			}
+			if len(s) >= 5 && s[4] == ';' {
+				if s == "\x1b[13;" {
+					return true
+				}
+				// "\x1b[13;" + digits (strict prefix, terminator u/~ not yet seen)
+				digits := s[5:]
+				if len(digits) > 0 && allDigits(digits) {
+					return true
+				}
+			} else if len(s) == 4 {
+				// Already handled "\x1b[13" above; "\x1b[1X" with X != '3'
+				// is not a modified-Enter start.
+				return false
+			}
+		}
 	}
-	for _, c := range candidates {
-		if len(s) < len(c) && c[:len(s)] == s {
-			// Only treat inputs that actually look like the start of a
-			// modified-Enter sequence; lone ESC / ESC[ are already covered
-			// above by existing prefix checks.
-			if len(s) >= 3 {
+	// CSI 27 ... : ESC [ 2 7 ; digits [; digits [; 1 3]]
+	if len(s) >= 4 && s[0] == 0x1b && s[1] == '[' && s[2] == '2' && s[3] == '7' {
+		if s == "\x1b[27" {
+			return true
+		}
+		if len(s) >= 5 && s[4] == ';' {
+			rest := s[5:]
+			if rest == "" {
+				return true
+			}
+			// Split modifier digits, then optional ";", ";1", ";13".
+			i := 0
+			for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+				i++
+			}
+			if i == 0 {
+				return false
+			}
+			tail := rest[i:]
+			if tail == "" {
+				// "\x1b[27;{m}" — modifier complete, ";13~/u" still missing.
+				return true
+			}
+			if tail == ";" || tail == ";1" || tail == ";13" {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func allDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

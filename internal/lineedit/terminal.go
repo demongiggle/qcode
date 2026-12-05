@@ -1192,6 +1192,23 @@ func (t *Terminal) SetBracketedPasteMode(on bool) {
 	}
 }
 
+// SetEnhancedKeyboardMode opts into distinct Shift+Enter / Ctrl+Enter
+// encodings so they can insert a newline instead of submitting like plain
+// Enter. It enables Kitty keyboard disambiguation (CSI > 1 u) and xterm
+// modifyOtherKeys level 2 (CSI > 4 ; 2 m); plain Enter/Tab keep their legacy
+// bytes, only modified keys gain CSI-u / CSI-27 encodings which
+// parseModifiedEnter already decodes. Terminals without support ignore these
+// sequences. Call with false on exit to restore legacy reporting.
+func (t *Terminal) SetEnhancedKeyboardMode(on bool) {
+	if on {
+		io.WriteString(t.c, "\x1b[>1u")
+		io.WriteString(t.c, "\x1b[>4;2m")
+	} else {
+		io.WriteString(t.c, "\x1b[<u")
+		io.WriteString(t.c, "\x1b[>4;0m")
+	}
+}
+
 // stRingBuffer is a ring buffer of strings.
 type stRingBuffer struct {
 	// entries contains max elements.

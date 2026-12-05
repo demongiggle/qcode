@@ -673,6 +673,7 @@ func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
 		return nil, fmt.Errorf("enable terminal mode: %w", err)
 	}
 	u.inputController.SetBracketedPasteMode(true)
+	u.inputController.SetEnhancedKeyboardMode(true)
 	u.inputController.StartInput()
 	u.view.fixedInput = true
 	u.view.inputLabel = u.currentInputPrompt()
@@ -690,6 +691,7 @@ func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
 			u.shutdownAgentManager()
 			u.closeSession()
 		}
+		u.inputController.SetEnhancedKeyboardMode(false)
 		u.inputController.SetBracketedPasteMode(false)
 		u.termView().TeardownStatusBar()
 		_ = term.Restore(int(u.inputController.In().Fd()), state)

@@ -206,6 +206,12 @@ func (c *InputController) SetBracketedPasteMode(enabled bool) {
 	}
 }
 
+func (c *InputController) SetEnhancedKeyboardMode(enabled bool) {
+	if c.terminal != nil {
+		c.terminal.SetEnhancedKeyboardMode(enabled)
+	}
+}
+
 func (c *InputController) DisplayInput(line string, pos int) (string, int) {
 	if c.terminal == nil {
 		return line, pos
