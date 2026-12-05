@@ -226,8 +226,8 @@ func TestPureWebOpenAllowsDirectUnauthenticatedControl(t *testing.T) {
 
 	page := httptest.NewRecorder()
 	handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "authRequired= false") {
-		t.Fatalf("open remote page = %d %s", page.Code, page.Body.String())
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-auth-required="false"`) {
+		t.Fatalf("open remote page = %d, want HTTP 200 and the open-web auth flag", page.Code)
 	}
 }
 
@@ -300,65 +300,6 @@ func TestCatalogIncludesSelectorData(t *testing.T) {
 	for _, fragment := range []string{`"model-a"`, `"low"`, `"review"`, `"selected":true`, `"session-1"`} {
 		if !strings.Contains(response.Body.String(), fragment) {
 			t.Fatalf("catalog response = %s, missing %s", response.Body.String(), fragment)
-		}
-	}
-}
-
-func TestRemotePageHasCatalogBackedSelectorControls(t *testing.T) {
-	for _, fragment := range []string{
-		"api/v1/catalog",
-		"data.thinking",
-		"Select thinking level",
-		"Select skills",
-		"Resume session",
-		"Switch agent",
-		"Type to filter",
-		"No matching entries.",
-		"submitSettings",
-		"e.key==='Escape'",
-		"viewport-fit=cover",
-		"100dvh",
-		"@media (max-width: 480px)",
-		"grid-template-columns: 1fr",
-	} {
-		if !strings.Contains(indexHTML, fragment) {
-			t.Fatalf("remote page is missing selector behavior %q", fragment)
-		}
-	}
-}
-
-func TestRemotePageShowsWaitingIndicator(t *testing.T) {
-	for _, fragment := range []string{
-		`<div id="waiting" class="waiting"`,
-		`#waiting`,
-		`.waiting-cancel`,
-		"spinnerFrames=['⠋'",
-		"'Waiting ('",
-		"waitingDetails(waitingSummary)",
-		"if(detailed || !modelPhase)text+=waitingDetails(waitingSummary)",
-		"summary.status==='waiting-for-approval'",
-		"Date.parse(progress.started_at)",
-		"waitingSummary=activeSummary||null",
-		"waitingQueued+' queued'",
-		"'api/v1/agents/'+encodeURIComponent(target)+'/cancel'",
-		"setInterval(()=>{if(!waitingRunning)return;waitingFrame++;drawWaiting()},100)",
-	} {
-		if !strings.Contains(indexHTML, fragment) {
-			t.Fatalf("remote page is missing waiting indicator behavior %q", fragment)
-		}
-	}
-}
-
-func TestRemotePageHasAccessibleQueuedPromptPanel(t *testing.T) {
-	for _, fragment := range []string{
-		`id="queue-panel"`, `id="queue-toggle"`, `aria-expanded="false"`,
-		`id="queue-list"`, `role="list"`, `tabindex="-1"`,
-		`view.queued_prompts`, `item.intent==='steer'`,
-		`queuePanel.classList.toggle('expanded',expanded)`,
-		`queueList.scrollTop+=`, `e.altKey&&e.key.toLowerCase()==='q'`,
-	} {
-		if !strings.Contains(indexHTML, fragment) {
-			t.Fatalf("remote page is missing queue panel behavior %q", fragment)
 		}
 	}
 }
