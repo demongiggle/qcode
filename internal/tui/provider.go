@@ -75,7 +75,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 	}
 	u.view.mu.Lock()
 	id, oldProvider, oldModel, runner := u.activeAgent, u.provider, u.model, u.runner
-	writer := u.runtimePreferences
+	writer := u.runtimePreferences.Model
 	u.view.mu.Unlock()
 	revision, err := manager.ConfigurationRevision(id)
 	if err != nil {
@@ -265,7 +265,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 }
 
 // Keep autosave from sampling the new checkpoint with an old view identity.
-func (u *UI) commitProvider(manager backendController, id string, revision uint64, writer RuntimePreferenceWriter, next session.BackendSwitch) error {
+func (u *UI) commitProvider(manager backendController, id string, revision uint64, writer providerPreferenceWriter, next session.BackendSwitch) error {
 	u.settingsChangeMu.Lock()
 	defer u.settingsChangeMu.Unlock()
 	if u.persistence != nil {
@@ -359,7 +359,7 @@ func (u *UI) selectProviderModel(ctx context.Context, runner *providerModelRunne
 	}
 }
 
-func (u *UI) persistProviderPreference(writer RuntimePreferenceWriter, id, provider, model, thinking string) {
+func (u *UI) persistProviderPreference(writer providerPreferenceWriter, id, provider, model, thinking string) {
 	u.rememberProviderModel(provider, model, thinking)
 	if writer == nil || id != "main" {
 		return

@@ -97,6 +97,13 @@ type runtimePreferenceRecorder struct {
 	allowedErr       error
 }
 
+func (r *runtimePreferenceRecorder) writers() RuntimePreferenceWriters {
+	return RuntimePreferenceWriters{
+		Model: r, Autoreview: r, Display: r,
+		Interactive: r, Skills: r, AllowedModels: r,
+	}
+}
+
 func (r *runtimePreferenceRecorder) PersistProvider(provider, model, thinking string) error {
 	r.providerCalls++
 	r.provider, r.model, r.thinking = provider, model, thinking
@@ -181,7 +188,7 @@ func TestInteractiveCommandPersistsFromEveryTab(t *testing.T) {
 			u := &UI{
 				runner:      runner,
 				manager:     &interactiveTestManager{&layoutManager{states: map[string]session.Status{id: session.StatusIdle}}},
-				activeAgent: id, runtimePreferences: recorder,
+				activeAgent: id, runtimePreferences: RuntimePreferenceWriters{Interactive: recorder},
 				view: TerminalView{display: newHistoryWriter(&output)},
 			}
 			u.handleInteractiveCommand([]string{"/interactive", "on"})
@@ -210,7 +217,7 @@ func TestInteractiveCommandRetainsToggleWhenPersistenceFails(t *testing.T) {
 	var output bytes.Buffer
 	runner := &interactiveTestRunner{}
 	recorder := &runtimePreferenceRecorder{interactiveErr: errors.New("disk full")}
-	u := &UI{runner: runner, runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&output)}}
+	u := &UI{runner: runner, runtimePreferences: recorder.writers(), view: TerminalView{display: newHistoryWriter(&output)}}
 	u.handleInteractiveCommand([]string{"/interactive", "on"})
 	if !runner.enabled || recorder.interactiveCalls != 1 {
 		t.Fatal("save failure reverted the interactive toggle")
@@ -331,7 +338,7 @@ func TestRuntimePreferencePersistenceFollowsSuccessfulRuntimeChanges(t *testing.
 	u := &UI{
 		runner:             runner,
 		inputController:    InputController{input: newInterruptReader(strings.NewReader(""))},
-		runtimePreferences: recorder,
+		runtimePreferences: recorder.writers(),
 		view:               TerminalView{display: newHistoryWriter(&output)},
 	}
 
@@ -357,7 +364,7 @@ func TestInvalidRuntimeCommandsDoNotPersist(t *testing.T) {
 	var output bytes.Buffer
 	runner := &configurableMaxStepsRunner{maxSteps: 32}
 	recorder := &runtimePreferenceRecorder{}
-	u := &UI{runner: runner, runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&output)}}
+	u := &UI{runner: runner, runtimePreferences: recorder.writers(), view: TerminalView{display: newHistoryWriter(&output)}}
 
 	u.updateMaxSteps([]string{"/maxsteps", "0"})
 	u.updateMaxSteps([]string{"/maxsteps", "not-a-number"})
@@ -371,7 +378,7 @@ func TestRuntimePreferencesAreMainTabOnly(t *testing.T) {
 	u := &UI{
 		manager:            &preferenceAgentController{},
 		activeAgent:        "agent-1",
-		runtimePreferences: recorder,
+		runtimePreferences: recorder.writers(),
 	}
 
 	u.persistModelPreference("ollama", "child-model", "high")

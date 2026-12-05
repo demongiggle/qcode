@@ -125,7 +125,7 @@ func TestStatuslineShortensInteractiveBeforeDropping(t *testing.T) {
 
 func TestStatuslineCommandShowHideReset(t *testing.T) {
 	var output bytes.Buffer
-	u := &UI{runtimePreferences: &runtimePreferenceRecorder{}, view: TerminalView{display: newHistoryWriter(&output)}}
+	u := &UI{runtimePreferences: (&runtimePreferenceRecorder{}).writers(), view: TerminalView{display: newHistoryWriter(&output)}}
 	u.SetStatuslineHidden(nil)
 
 	u.handleStatuslineCommand([]string{"/statusline", "tok", "off"})
@@ -166,7 +166,7 @@ func TestStatuslineCommandShowHideReset(t *testing.T) {
 
 func TestStatuslinePreferenceMainTabOnly(t *testing.T) {
 	recorder := &runtimePreferenceRecorder{}
-	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", runtimePreferences: recorder, view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
+	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", runtimePreferences: recorder.writers(), view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
 	u.applyStatuslineHidden([]string{"tok"})
 	if recorder.statusCalls != 0 {
 		t.Fatalf("child tab persisted statusline: %+v", recorder)

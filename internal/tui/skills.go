@@ -228,7 +228,8 @@ func (u *UI) applySkillSelection(target settingsTarget, runner Runner, names, al
 }
 
 func (u *UI) persistSkillsPreference(selected, always []string) {
-	writer, main := u.runtimePreferenceTarget()
+	preferences, main := u.runtimePreferenceTarget()
+	writer := preferences.Skills
 	if writer == nil || !main {
 		return
 	}

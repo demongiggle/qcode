@@ -19,7 +19,6 @@ import (
 	"qcode/internal/llm"
 	"qcode/internal/redaction"
 
-	"qcode/internal/config"
 	"qcode/internal/prompt"
 	"qcode/internal/question"
 	"qcode/internal/session"
@@ -117,23 +116,6 @@ type contextRunner interface {
 type maxStepsController interface {
 	MaxSteps() int
 	SetMaxSteps(int)
-}
-
-// RuntimePreferenceWriter persists preferences changed by the TUI. Provider,
-// model, step-limit, statusline, and skills controls save from main; theme and
-// interactive preferences can be saved from any tab.
-type RuntimePreferenceWriter interface {
-	PersistModel(provider, model, thinking string) error
-	PersistProvider(provider, model, thinking string) error
-	PersistMaxSteps(maxSteps int) error
-	PersistInteractive(enabled bool) error
-	PersistAutoreview(enabled bool) error
-	PersistAutoreviewModel(provider, model string) error
-	PersistAutoreviewRuns(runs int) error
-	PersistStatuslineHidden(hidden []string) error
-	PersistTheme(id string) error
-	PersistSelectedSkills(selected, always []string) error
-	PersistAllowedAgentModels(entries []config.AllowedAgentModel) error
 }
 
 type planController interface {
@@ -276,7 +258,7 @@ type UI struct {
 	verbose            bool
 	agentEventsDone    chan struct{}
 	uiEvents           chan struct{}
-	runtimePreferences RuntimePreferenceWriter
+	runtimePreferences RuntimePreferenceWriters
 	memoStore          memoStore
 	persistence        *sessionPersistence
 }
@@ -574,13 +556,6 @@ func (u *UI) applyVerbose() {
 func (u *UI) SetStartupNotice(message string, requireChoice bool) {
 	u.startup.notice = message
 	u.startup.choice = requireChoice
-}
-
-// SetRuntimePreferenceWriter enables persistence for interactive preferences.
-func (u *UI) SetRuntimePreferenceWriter(writer RuntimePreferenceWriter) {
-	u.view.mu.Lock()
-	u.runtimePreferences = writer
-	u.view.mu.Unlock()
 }
 
 // SetTheme selects a terminal palette without persisting it. Startup uses the
@@ -1203,7 +1178,8 @@ func (u *UI) updateMaxSteps(fields []string) {
 
 func (u *UI) persistModelPreference(provider, model, thinking string) {
 	u.rememberProviderModel(provider, model, thinking)
-	writer, main := u.runtimePreferenceTarget()
+	preferences, main := u.runtimePreferenceTarget()
+	writer := preferences.Model
 	if writer == nil || !main {
 		return
 	}
@@ -1302,7 +1278,8 @@ func (u *UI) SetRememberedProviderModels(models map[string]string, thinking map[
 }
 
 func (u *UI) persistMaxStepsPreference(maxSteps int) {
-	writer, main := u.runtimePreferenceTarget()
+	preferences, main := u.runtimePreferenceTarget()
+	writer := preferences.Model
 	if writer == nil || !main {
 		return
 	}
@@ -1312,21 +1289,14 @@ func (u *UI) persistMaxStepsPreference(maxSteps int) {
 }
 
 func (u *UI) persistInteractivePreference(enabled bool) {
-	writer, _ := u.runtimePreferenceTarget()
+	preferences, _ := u.runtimePreferenceTarget()
+	writer := preferences.Interactive
 	if writer == nil {
 		return
 	}
 	if err := writer.PersistInteractive(enabled); err != nil {
 		u.view.PrintSystemMessage(yellow + "Warning: unable to persist interactive preference: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
-}
-
-func (u *UI) runtimePreferenceTarget() (RuntimePreferenceWriter, bool) {
-	u.view.mu.Lock()
-	defer u.view.mu.Unlock()
-	// A UI without an agent manager is the legacy single/main-agent mode.
-	main := u.manager == nil || u.activeAgent == "main"
-	return u.runtimePreferences, main
 }
 
 func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {

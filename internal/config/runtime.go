@@ -1,10 +1,8 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +11,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"qcode/internal/settings"
 	"qcode/internal/theme"
 )
 
@@ -271,30 +270,12 @@ func (w *RuntimePreferenceWriter) PersistAllowedAgentModels(entries []AllowedAge
 			return errors.New("allowed agent model must not set thinking_level; main decides thinking at runtime")
 		}
 	}
-	normalized := normalizeAllowedAgentModels(entries, w.hasProvider)
-	// Validate after normalization: normalization drops invalid rows, so any
-	// drop means the caller passed a bad entry. Report it instead of silently
-	// persisting a subset.
-	if len(normalized) != len(entries) {
-		// Find first bad entry for a helpful error. Re-check with same rules.
-		seen := map[string]bool{}
-		for _, raw := range entries {
-			provider := strings.TrimSpace(raw.Provider)
-			model := strings.TrimSpace(raw.Model)
-			role := strings.TrimSpace(strings.ToLower(raw.Role))
-			key := provider + "\x00" + model
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			if provider == "" || model == "" || !w.hasProvider(provider) || !validAgentRole(role) {
-				return fmt.Errorf("invalid allowed agent model %q %q %q (want valid provider, non-empty model, role smart|balanced|cheap)", raw.Provider, raw.Model, raw.Role)
-			}
-		}
-		// Dedupe caused the length difference; that's fine, persist deduped.
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	normalized, rejected := settings.NormalizeAllowedAgentModels(entries, w.providerConfig.HasProvider)
+	if rejected != nil {
+		return fmt.Errorf("invalid allowed agent model %q %q %q (want valid provider, non-empty model, role smart|balanced|cheap)", rejected.Provider, rejected.Model, rejected.Role)
+	}
 	return w.persistAllowedModels(normalized)
 }
 
@@ -338,86 +319,17 @@ func encodeStatuslineHidden(hidden []string) string {
 }
 
 func (w *RuntimePreferenceWriter) persist(changes map[string]*string) error {
-	if strings.TrimSpace(w.path) == "" {
-		return errors.New("runtime preference path is empty")
-	}
-	path := filepath.Clean(w.path)
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return fmt.Errorf("create user config directory %s: %w", parent, err)
-	}
-
-	data, mode, exists, err := readRuntimeConfig(path)
-	if err != nil {
-		return err
-	}
-	original := append([]byte(nil), data...)
-	if _, switching := changes["provider"]; switching {
-		data, err = migrateLegacyConnection(data, w.legacyProvider)
-		if err != nil {
-			return fmt.Errorf("update config %s: %w", path, err)
+	return w.updateConfig(func(data []byte) ([]byte, error) {
+		if _, switching := changes["provider"]; switching {
+			migrated, err := migrateLegacyConnection(data, w.legacyProvider)
+			if err != nil {
+				return nil, err
+			}
+			data = migrated
 		}
-	}
-	updated, changed, err := patchRuntimeConfig(data, changes)
-	changed = changed || !bytes.Equal(original, data)
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	if !changed {
-		return nil
-	}
-	if !exists {
-		mode = 0o600
-	}
-	if err := writeRuntimeConfigAtomically(path, updated, mode); err != nil {
-		return fmt.Errorf("write config %s: %w", path, err)
-	}
-	return nil
-}
-
-func readRuntimeConfig(path string) ([]byte, os.FileMode, bool, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, 0o600, false, nil
-	}
-	if err != nil {
-		return nil, 0, true, fmt.Errorf("read config %s: %w", path, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, 0, true, fmt.Errorf("stat config %s: %w", path, err)
-	}
-	return data, info.Mode().Perm(), true, nil
-}
-
-func writeRuntimeConfigAtomically(path string, data []byte, mode os.FileMode) error {
-	parent := filepath.Dir(path)
-	temporary, err := os.CreateTemp(parent, ".config.toml.tmp-*")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-
-	if err := temporary.Chmod(mode.Perm()); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return err
-	}
-	return nil
+		updated, _, err := patchRuntimeConfig(data, changes)
+		return updated, err
+	})
 }
 
 func (w *RuntimePreferenceWriter) hasProvider(name string) bool {

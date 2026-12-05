@@ -81,7 +81,7 @@ func newProviderUI(t *testing.T, keys string) (*UI, *control.Host, *runtimePrefe
 	}
 	u.SetRunner(a)
 	recorder := &runtimePreferenceRecorder{}
-	u.SetRuntimePreferenceWriter(recorder)
+	u.SetRuntimePreferenceWriters(recorder.writers())
 	u.SetProviderFactory(func(_ context.Context, name string) (llm.Provider, string, error) {
 		return &providerUIBackend{name: name, models: []string{"shared"}}, "https://profile.test/v1", nil
 	})

@@ -25,7 +25,7 @@ type RemoteAgentSettings = remoteview.AgentSettings
 func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings RemoteAgentSettings) error {
 	u.view.mu.Lock()
 	manager, view := u.manager, u.views[id]
-	loader, bodyLoader, writer := u.skills.catalogLoader, u.skills.bodyLoader, u.runtimePreferences
+	loader, bodyLoader, preferences := u.skills.catalogLoader, u.skills.bodyLoader, u.runtimePreferences
 	catalog := append([]prompt.SkillSummary(nil), u.skills.items...)
 	var onSkills skillChangeFunc
 	var provider string
@@ -97,8 +97,8 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 			if llm.ProviderRouteChanged(u.providerKind(provider), summary.Model, settings.Model) {
 				fmt.Fprintln(transcript.NewGroup(view.display), "The selected model uses a different OpenCode Go backend. If the next request fails, run /new to start fresh.")
 			}
-			if id == "main" && writer != nil {
-				return writer.PersistModel(provider, settings.Model, settings.Thinking)
+			if id == "main" && preferences.Model != nil {
+				return preferences.Model.PersistModel(provider, settings.Model, settings.Thinking)
 			}
 			return nil
 		})
@@ -151,8 +151,8 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 			editor.SetSkills(summaries, bodies)
 			return nil
 		}, func() error {
-			if id == "main" && writer != nil {
-				return writer.PersistSelectedSkills(names, always)
+			if id == "main" && preferences.Skills != nil {
+				return preferences.Skills.PersistSelectedSkills(names, always)
 			}
 			return nil
 		})
