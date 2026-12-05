@@ -75,7 +75,8 @@ func TestGeminiProviderCredentialsAndDefaultEndpoint(t *testing.T) {
 	builder := &providerBuilder{config: config.Config{Providers: map[string]config.ProviderProfile{
 		"gemini": {APIKey: profileValue("profile-key")},
 	}}, launchProvider: "openai", policy: policy}
-	connection := builder.connection("gemini", nil)
+	descriptor := llm.DescribeProvider("gemini")
+	connection := builder.connection("gemini", descriptor, nil)
 	if connection.APIKey != "gemini-env" || connection.BaseURL != "" {
 		t.Fatalf("Gemini connection = %+v", connection)
 	}
@@ -94,15 +95,15 @@ func TestGeminiProviderCredentialsAndDefaultEndpoint(t *testing.T) {
 		t.Fatal("Gemini environment key must not enable OpenAI")
 	}
 	t.Setenv("GEMINI_API_KEY", "")
-	if got := builder.connection("gemini", nil).APIKey; got != "google-env" {
+	if got := builder.connection("gemini", descriptor, nil).APIKey; got != "google-env" {
 		t.Fatalf("GOOGLE_API_KEY fallback = %q", got)
 	}
 	t.Setenv("GOOGLE_API_KEY", "")
-	if got := builder.connection("gemini", nil).APIKey; got != "profile-key" {
+	if got := builder.connection("gemini", descriptor, nil).APIKey; got != "profile-key" {
 		t.Fatalf("profile fallback = %q", got)
 	}
 	delete(builder.config.Providers, "gemini")
-	if got := builder.connection("gemini", nil).APIKey; got != "" {
+	if got := builder.connection("gemini", descriptor, nil).APIKey; got != "" {
 		t.Fatalf("missing key = %q", got)
 	}
 	if ok, hint := builder.availability("gemini"); ok || !strings.Contains(hint, "GEMINI_API_KEY") {
@@ -188,7 +189,7 @@ func TestProviderBuilderSeparatesEndpointsKeysAndInstances(t *testing.T) {
 	if aCalls != 1 || bCalls != 2 || identities[0] == "" || identities[0] == identities[1] {
 		t.Fatal("backend identity was reused")
 	}
-	if connection := builder.connection("ollama", nil); connection.BaseURL != "" || connection.APIKey != "" {
+	if connection := builder.connection("ollama", llm.DescribeProvider("ollama"), nil); connection.BaseURL != "" || connection.APIKey != "" {
 		t.Fatal("generic launch override escaped its provider")
 	}
 	if policy.Text(redaction.Terminal, "echo launch-key other-key") != "echo [REDACTED] [REDACTED]" {
@@ -196,7 +197,7 @@ func TestProviderBuilderSeparatesEndpointsKeysAndInstances(t *testing.T) {
 	}
 	// Saved default endpoints must stay default rather than inheriting a launch URL.
 	empty := ""
-	if connection := builder.connection("openai", &empty); connection.BaseURL != "" {
+	if connection := builder.connection("openai", llm.DescribeProvider("openai"), &empty); connection.BaseURL != "" {
 		t.Fatal("saved default endpoint was overwritten")
 	}
 }
@@ -248,11 +249,16 @@ func TestProviderBuilderCredentialErrorsAndOAuthRedaction(t *testing.T) {
 	}
 	builder.config.ChatGPT.OAuthPath = path
 	builder.launch.APIKey = "launch-key-must-not-be-used-for-chatgpt"
+	authCalls := 0
 	builder.launch.HTTP = providerHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		authCalls++
 		return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader("old-access-test-secret old-refresh-test-secret")), Header: make(http.Header)}, nil
 	})
+	if ok, hint := builder.availability("chatgpt"); !ok || authCalls != 0 {
+		t.Fatalf("offline availability = %v, %q, refreshes = %d", ok, hint, authCalls)
+	}
 	_, err := builder.prepare(context.Background(), "chatgpt", nil)
-	if err == nil || strings.Contains(err.Error(), "old-access-test-secret") || strings.Contains(err.Error(), "old-refresh-test-secret") {
+	if authCalls != 1 || err == nil || strings.Contains(err.Error(), "old-access-test-secret") || strings.Contains(err.Error(), "old-refresh-test-secret") {
 		t.Fatal("OAuth preflight error leaked stored credentials")
 	}
 	if err := chatgptoauth.Save(path, chatgptoauth.Tokens{AccessToken: "valid-access-test-secret", RefreshToken: "valid-refresh-test-secret", ExpiresAt: time.Now().Add(time.Hour).Unix(), ClientID: "oaiapp_test123", ExtAgentHostID: "urn:uuid:host-test"}); err != nil {

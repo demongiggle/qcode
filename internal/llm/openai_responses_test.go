@@ -77,11 +77,13 @@ func TestOpenAIResponsesWireRoundTrip(t *testing.T) {
 	p := newResponsesProvider(t, "", responsesMeta("gpt-6.2-sol"), client)
 
 	response, err := p.Complete(context.Background(), Request{
-		Model:          "gpt-6.2-sol",
-		Thinking:       "high",
-		Messages:       []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
-		Tools:          []Tool{{Name: "read", Description: "read a file", Parameters: map[string]any{"type": "object"}}},
-		PromptCacheKey: "cache-session",
+		Model:    "gpt-6.2-sol",
+		Thinking: "high",
+		Messages: []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
+		Tools:    []Tool{{Name: "read", Description: "read a file", Parameters: map[string]any{"type": "object"}}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "cache-session",
+		},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -164,9 +166,11 @@ func TestOpenAIResponsesCustomBaseURLOmitsCacheKey(t *testing.T) {
 	client := recordingClient(t, []*http.Response{okResponse(responsesCompletedStream)}, &captured)
 	p := newResponsesProvider(t, "http://gateway.test/v1", nil, client)
 	_, err := p.Complete(context.Background(), Request{
-		Model:          "gpt-6.2-sol",
-		Messages:       []Message{{Role: "user", Content: "hi"}},
-		PromptCacheKey: "cache-session",
+		Model:    "gpt-6.2-sol",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "cache-session",
+		},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +186,11 @@ func TestOpenAIResponsesRequestOnlyInstructionsDualTrack(t *testing.T) {
 		client := recordingClient(t, []*http.Response{okResponse(responsesCompletedStream)}, &captured)
 		p := newResponsesProvider(t, "", responsesMeta("gpt-6.2-sol"), client)
 		_, err := p.Complete(context.Background(), Request{
-			Model:                   "gpt-6.2-sol",
-			Messages:                []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
-			RequestOnlyInstructions: "request only",
+			Model:    "gpt-6.2-sol",
+			Messages: []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				RequestOnlyInstructions: "request only",
+			},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -208,9 +214,11 @@ func TestOpenAIResponsesRequestOnlyInstructionsDualTrack(t *testing.T) {
 		client := recordingClient(t, []*http.Response{okResponse(responsesCompletedStream)}, &captured)
 		p := newResponsesProvider(t, "", nil, client)
 		_, err := p.Complete(context.Background(), Request{
-			Model:                   "gpt-5.4",
-			Messages:                []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
-			RequestOnlyInstructions: "request only",
+			Model:    "gpt-5.4",
+			Messages: []Message{{Role: "system", Content: "durable rules"}, {Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				RequestOnlyInstructions: "request only",
+			},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -239,9 +247,11 @@ func TestOpenAIResponsesCacheKeyRejectionRetriesWithoutCacheFields(t *testing.T)
 	}, &captured)
 	p := newResponsesProvider(t, "", nil, client)
 	response, err := p.Complete(context.Background(), Request{
-		Model:          "gpt-6.2-sol",
-		Messages:       []Message{{Role: "user", Content: "hi"}},
-		PromptCacheKey: "cache-session",
+		Model:    "gpt-6.2-sol",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "cache-session",
+		},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -267,9 +277,11 @@ func TestOpenAIResponsesCacheWording400WithoutCacheFieldsIsNotRetried(t *testing
 	client := recordingClient(t, []*http.Response{errResponse("prompt caching is not supported on this model")}, &captured)
 	p := newResponsesProvider(t, "http://gateway.test/v1", nil, client)
 	_, err := p.Complete(context.Background(), Request{
-		Model:          "gpt-6.2-sol",
-		Messages:       []Message{{Role: "user", Content: "hi"}},
-		PromptCacheKey: "cache-session", // must be withheld on a custom base URL
+		Model:    "gpt-6.2-sol",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "cache-session",
+		}, // must be withheld on a custom base URL
 	}, nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -289,14 +301,20 @@ func TestOpenAIResponsesComparisonRejectionKeepsCacheKey(t *testing.T) {
 		okResponse(responsesCompletedStream),
 	}, &captured)
 	p := newResponsesProvider(t, "", nil, client)
-	response, err := p.Complete(context.Background(), Request{
-		Model:                "gpt-6.2-sol",
-		Messages:             []Message{{Role: "user", Content: "hi"}},
+	opts := &ResponsesOptions{
 		PromptCacheKey:       "cache-session",
 		ComparisonResponseID: "resp_prev",
+	}
+	response, err := p.Complete(context.Background(), Request{
+		Model:     "gpt-6.2-sol",
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+		Responses: opts,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if opts.ComparisonResponseID != "resp_prev" {
+		t.Fatal("retry mutated the caller's Responses options")
 	}
 	if len(captured) != 2 {
 		t.Fatalf("requests = %d", len(captured))
@@ -317,9 +335,11 @@ func TestOpenAIResponsesOther400IsNotRetried(t *testing.T) {
 	client := recordingClient(t, []*http.Response{errResponse("model not found")}, &captured)
 	p := newResponsesProvider(t, "", nil, client)
 	_, err := p.Complete(context.Background(), Request{
-		Model:          "gpt-6.2-sol",
-		Messages:       []Message{{Role: "user", Content: "hi"}},
-		PromptCacheKey: "cache-session",
+		Model:    "gpt-6.2-sol",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "cache-session",
+		},
 	}, nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -335,9 +355,11 @@ func TestOpenAIResponsesStoreOptIn(t *testing.T) {
 		client := recordingClient(t, []*http.Response{okResponse(responsesCompletedStream)}, &captured)
 		p := newResponsesProvider(t, "", nil, client)
 		_, err := p.Complete(context.Background(), Request{
-			Model:          "gpt-6.2-sol",
-			Messages:       []Message{{Role: "user", Content: "hi"}},
-			StoreResponses: true,
+			Model:    "gpt-6.2-sol",
+			Messages: []Message{{Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				StoreResponses: true,
+			},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -351,9 +373,11 @@ func TestOpenAIResponsesStoreOptIn(t *testing.T) {
 		client := recordingClient(t, []*http.Response{okResponse(responsesCompletedStream)}, &captured)
 		p := newResponsesProvider(t, "", nil, client)
 		_, err := p.Complete(context.Background(), Request{
-			Model:              "gpt-6.2-sol",
-			Messages:           []Message{{Role: "user", Content: "hi"}},
-			PreviousResponseID: "resp_prev",
+			Model:    "gpt-6.2-sol",
+			Messages: []Message{{Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				PreviousResponseID: "resp_prev",
+			},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)

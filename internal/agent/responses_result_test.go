@@ -54,7 +54,7 @@ func TestPreparedRequestWiresResponsesOptInsBehindFlags(t *testing.T) {
 	a.recordResponsesResult(llm.Response{ResponseID: "resp_123", Usage: &llm.Usage{InputTokens: llm.IntPtr(10)}})
 	t.Setenv("QCODE_RESPONSES_DIAGNOSTICS", "")
 	prep := a.prepareNormalRequest(context.Background(), "")
-	if prep.Request.ReportCacheComparison || prep.Request.ComparisonResponseID != "" || prep.Request.PreviousResponseID != "" || prep.Request.StoreResponses {
+	if prep.Request.ResponsesOptions().ReportCacheComparison || prep.Request.ResponsesOptions().ComparisonResponseID != "" || prep.Request.ResponsesOptions().PreviousResponseID != "" || prep.Request.ResponsesOptions().StoreResponses {
 		t.Fatalf("default must stay stateless: %+v", prep.Request)
 	}
 	// Diagnostics flag reuses last id as comparison baseline.
@@ -62,10 +62,10 @@ func TestPreparedRequestWiresResponsesOptInsBehindFlags(t *testing.T) {
 	a.recordResponsesResult(llm.Response{ResponseID: "resp_123", Usage: &llm.Usage{InputTokens: llm.IntPtr(10)}})
 	t.Setenv("QCODE_RESPONSES_DIAGNOSTICS", "1")
 	prep = a.prepareNormalRequest(context.Background(), "")
-	if !prep.Request.ReportCacheComparison || prep.Request.ComparisonResponseID != "resp_123" {
+	if !prep.Request.ResponsesOptions().ReportCacheComparison || prep.Request.ResponsesOptions().ComparisonResponseID != "resp_123" {
 		t.Fatalf("diagnostics flag must set comparison: %+v", prep.Request)
 	}
-	if prep.Request.PreviousResponseID != "" {
+	if prep.Request.ResponsesOptions().PreviousResponseID != "" {
 		t.Fatalf("diagnostics must not imply continuation: %+v", prep.Request)
 	}
 	// No continuation auto-wiring: full history + previous_response_id would
@@ -75,7 +75,7 @@ func TestPreparedRequestWiresResponsesOptInsBehindFlags(t *testing.T) {
 	a.recordResponsesResult(llm.Response{ResponseID: "resp_456", Usage: &llm.Usage{InputTokens: llm.IntPtr(10)}})
 	t.Setenv("QCODE_RESPONSES_DIAGNOSTICS", "")
 	prep = a.prepareNormalRequest(context.Background(), "")
-	if prep.Request.PreviousResponseID != "" || prep.Request.StoreResponses {
+	if prep.Request.ResponsesOptions().PreviousResponseID != "" || prep.Request.ResponsesOptions().StoreResponses {
 		t.Fatalf("agent must not auto-chain previous_response_id (delta deferred): %+v", prep.Request)
 	}
 }

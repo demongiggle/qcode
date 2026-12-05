@@ -168,7 +168,9 @@ func TestChatGPTTemporaryFailureRetriesSameRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", PromptCacheKey: "stable", Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
+	resp, err := p.Complete(context.Background(), Request{Model: "gpt-6.2-sol", Responses: &ResponsesOptions{
+		PromptCacheKey: "stable",
+	}, Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
 	if err != nil || resp.Message.Content != "ok" || len(bodies) != 2 || bodies[0] != bodies[1] {
 		t.Fatalf("unexpected retry: calls=%d, response=%q, err=%v", len(bodies), resp.Message.Content, err)
 	}

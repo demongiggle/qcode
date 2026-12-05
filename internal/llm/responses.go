@@ -28,7 +28,8 @@ type responsesContentIndex struct{ output, content int }
 // Request carries a key. Only the official OpenAI Responses route (the
 // openai provider) may transmit that field.
 func (p *openAIProvider) completeResponses(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
-	if input.PreviousResponseID != "" && input.ConversationID != "" {
+	options := input.ResponsesOptions()
+	if options.PreviousResponseID != "" && options.ConversationID != "" {
 		return Response{}, errors.New("Responses: use either PreviousResponseID or ConversationID")
 	}
 	inputItems := responsesInput(input.Messages)
@@ -40,7 +41,7 @@ func (p *openAIProvider) completeResponses(ctx context.Context, input Request, o
 	resp, err := p.postResponses(ctx, payload, onText)
 	resp.ComparisonStatus = input.comparisonStatus()
 	var status *responsesStatusError
-	if input.ComparisonResponseID == "" || !errors.As(err, &status) ||
+	if options.ComparisonResponseID == "" || !errors.As(err, &status) ||
 		(status.statusCode != http.StatusBadRequest && status.statusCode != http.StatusNotFound) {
 		return resp, err
 	}
@@ -51,7 +52,8 @@ func (p *openAIProvider) completeResponses(ctx context.Context, input Request, o
 
 	// Only diagnostics can be removed safely. A continuation payload may
 	// contain just the new items, so retrying it needs history from the caller.
-	input.ComparisonResponseID = ""
+	options.ComparisonResponseID = ""
+	input.Responses = &options
 	payload, err = json.Marshal(buildResponsesBody(input.Model, capability, input, inputItems, "", false))
 	if err != nil {
 		return resp, err
@@ -96,7 +98,8 @@ func (p *openAIProvider) postResponses(ctx context.Context, payload []byte, onTe
 // unless the caller opts into stored state or continuation, because qcode
 // resends the full history every turn.
 func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
-	if input.PreviousResponseID != "" && input.ConversationID != "" {
+	options := input.ResponsesOptions()
+	if options.PreviousResponseID != "" && options.ConversationID != "" {
 		return Response{}, errors.New("Responses: use either PreviousResponseID or ConversationID")
 	}
 	capability := p.ThinkingCapability(input.Model)
@@ -107,22 +110,24 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 	// uncached) or a trailing developer message everywhere else.
 	instructions, rest := splitChatGPTMessages(input.Messages)
 	items := chatGPTCacheInput(instructions, rest)
-	afterInput := official && input.RequestOnlyInstructions != "" && chatGPTInstructionsAfterInput(input.Model)
-	if input.RequestOnlyInstructions != "" && !afterInput {
-		items = append(items, responsesMessage("developer", input.RequestOnlyInstructions, nil))
+	afterInput := official && options.RequestOnlyInstructions != "" && chatGPTInstructionsAfterInput(input.Model)
+	if options.RequestOnlyInstructions != "" && !afterInput {
+		items = append(items, responsesMessage("developer", options.RequestOnlyInstructions, nil))
 	}
 	cacheKey := ""
 	if official {
-		cacheKey = input.PromptCacheKey
+		cacheKey = options.PromptCacheKey
 	}
 	usedCache := cacheKey != ""
-	usedComparison := input.ComparisonResponseID != ""
+	usedComparison := options.ComparisonResponseID != ""
 	build := func(in Request, key string) map[string]any {
-		if capability.Supported && !in.StoreResponses && in.PreviousResponseID == "" && in.ConversationID == "" && strings.ToLower(strings.TrimSpace(in.Thinking)) != "none" {
-			in.Include = appendUnique(append([]string(nil), in.Include...), "reasoning.encrypted_content")
+		options := in.ResponsesOptions()
+		if capability.Supported && !options.StoreResponses && options.PreviousResponseID == "" && options.ConversationID == "" && strings.ToLower(strings.TrimSpace(in.Thinking)) != "none" {
+			options.Include = appendUnique(append([]string(nil), options.Include...), "reasoning.encrypted_content")
+			in.Responses = &options
 		}
 		body := buildResponsesBody(in.Model, capability, in, items, key, official && key != "")
-		if !in.StoreResponses && in.PreviousResponseID == "" && in.ConversationID == "" {
+		if !options.StoreResponses && options.PreviousResponseID == "" && options.ConversationID == "" {
 			body["store"] = false
 		}
 		// Reasoning models reject temperature, mirroring the Chat path.
@@ -130,7 +135,7 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 			body["temperature"] = *in.Temperature
 		}
 		if afterInput {
-			body["instructions"] = in.RequestOnlyInstructions
+			body["instructions"] = options.RequestOnlyInstructions
 		}
 		return body
 	}
@@ -157,7 +162,8 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 	mentionsKey := strings.Contains(lower, "prompt_cache_key")
 	mentionsComparison := strings.Contains(lower, "prompt_cache_options") || strings.Contains(lower, "comparison_response")
 	cleanInput := input
-	cleanInput.ComparisonResponseID = ""
+	options.ComparisonResponseID = ""
+	cleanInput.Responses = &options
 	cleanKey := cacheKey
 	if mentionsKey || !mentionsComparison {
 		cleanKey = ""
@@ -227,6 +233,7 @@ func responsesBuiltinTools(extra []map[string]any) []map[string]any {
 // session-stable prompt_cache_key; it is only emitted when official==true and
 // non-empty, preserving the #81/Codex-parity policy.
 func buildResponsesBody(model string, capability ThinkingCapability, input Request, inputItems []any, cacheKey string, official bool) map[string]any {
+	options := input.ResponsesOptions()
 	body := map[string]any{
 		"model":  model,
 		"input":  inputItems,
@@ -238,17 +245,17 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 	// omitted so the opencode-go Responses route keeps its previous wire
 	// (no store key, server default); the chatgpt wrapper re-adds
 	// store:false to preserve the SIWC stateless contract.
-	if input.StoreResponses || input.PreviousResponseID != "" || input.ConversationID != "" {
+	if options.StoreResponses || options.PreviousResponseID != "" || options.ConversationID != "" {
 		body["store"] = true
 	}
-	if input.PreviousResponseID != "" {
-		body["previous_response_id"] = input.PreviousResponseID
+	if options.PreviousResponseID != "" {
+		body["previous_response_id"] = options.PreviousResponseID
 	}
-	if input.ConversationID != "" {
-		body["conversation"] = input.ConversationID
+	if options.ConversationID != "" {
+		body["conversation"] = options.ConversationID
 	}
 	fields := thinkingFields(capability, input.Thinking)
-	if input.ReasoningSummary != "" {
+	if options.ReasoningSummary != "" {
 		// Override the summary detail while keeping the effort from
 		// thinkingFields. When no effort is set, synthesize the minimal
 		// reasoning object so the summary override still has an effect.
@@ -259,7 +266,7 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 			reasoning = map[string]any{}
 			fields = map[string]any{"reasoning": reasoning}
 		}
-		reasoning["summary"] = input.ReasoningSummary
+		reasoning["summary"] = options.ReasoningSummary
 	}
 	for field, value := range fields {
 		// Skip empty reasoning objects (no effort and no summary override).
@@ -273,10 +280,10 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 	if official && cacheKey != "" {
 		body["prompt_cache_key"] = cacheKey
 	}
-	if input.ComparisonResponseID != "" {
-		body["prompt_cache_options"] = map[string]any{"comparison_response_id": input.ComparisonResponseID}
+	if options.ComparisonResponseID != "" {
+		body["prompt_cache_options"] = map[string]any{"comparison_response_id": options.ComparisonResponseID}
 	}
-	tools := make([]map[string]any, 0, len(input.Tools)+len(input.BuiltinTools))
+	tools := make([]map[string]any, 0, len(input.Tools)+len(options.BuiltinTools))
 	for _, tool := range input.Tools {
 		item := map[string]any{"type": "function", "name": tool.Name}
 		if tool.Description != "" {
@@ -287,52 +294,52 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 		}
 		tools = append(tools, item)
 	}
-	tools = append(tools, responsesBuiltinTools(input.BuiltinTools)...)
+	tools = append(tools, responsesBuiltinTools(options.BuiltinTools)...)
 	if len(tools) > 0 {
 		body["tools"] = tools
 	}
-	if input.ToolChoice != nil {
-		body["tool_choice"] = input.ToolChoice
+	if options.ToolChoice != nil {
+		body["tool_choice"] = options.ToolChoice
 	}
-	if input.ParallelToolCalls != nil {
-		body["parallel_tool_calls"] = *input.ParallelToolCalls
+	if options.ParallelToolCalls != nil {
+		body["parallel_tool_calls"] = *options.ParallelToolCalls
 	}
-	if input.ResponseFormat != nil {
-		format := map[string]any{"type": input.ResponseFormat.Type}
-		if input.ResponseFormat.Name != "" {
-			format["name"] = input.ResponseFormat.Name
+	if options.ResponseFormat != nil {
+		format := map[string]any{"type": options.ResponseFormat.Type}
+		if options.ResponseFormat.Name != "" {
+			format["name"] = options.ResponseFormat.Name
 		}
-		if input.ResponseFormat.Schema != nil {
-			format["schema"] = input.ResponseFormat.Schema
+		if options.ResponseFormat.Schema != nil {
+			format["schema"] = options.ResponseFormat.Schema
 		}
-		if input.ResponseFormat.Strict != nil {
-			format["strict"] = *input.ResponseFormat.Strict
+		if options.ResponseFormat.Strict != nil {
+			format["strict"] = *options.ResponseFormat.Strict
 		}
 		text := map[string]any{"format": format}
-		if input.Verbosity != "" {
-			text["verbosity"] = input.Verbosity
+		if options.Verbosity != "" {
+			text["verbosity"] = options.Verbosity
 		}
 		body["text"] = text
-	} else if input.Verbosity != "" {
-		body["text"] = map[string]any{"verbosity": input.Verbosity}
+	} else if options.Verbosity != "" {
+		body["text"] = map[string]any{"verbosity": options.Verbosity}
 	}
-	if input.MaxOutputTokens != nil {
-		body["max_output_tokens"] = *input.MaxOutputTokens
+	if options.MaxOutputTokens != nil {
+		body["max_output_tokens"] = *options.MaxOutputTokens
 	}
-	if input.ServiceTier != "" {
-		body["service_tier"] = input.ServiceTier
+	if options.ServiceTier != "" {
+		body["service_tier"] = options.ServiceTier
 	}
-	if input.Metadata != nil {
-		body["metadata"] = input.Metadata
+	if options.Metadata != nil {
+		body["metadata"] = options.Metadata
 	}
-	if input.Background != nil {
-		body["background"] = *input.Background
+	if options.Background != nil {
+		body["background"] = *options.Background
 	}
-	if input.Truncation != "" {
-		body["truncation"] = input.Truncation
+	if options.Truncation != "" {
+		body["truncation"] = options.Truncation
 	}
-	if len(input.Include) > 0 {
-		body["include"] = input.Include
+	if len(options.Include) > 0 {
+		body["include"] = options.Include
 	}
 	return body
 }

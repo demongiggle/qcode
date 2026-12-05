@@ -50,7 +50,9 @@ func TestChatGPTCachePolicyRouting(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, key := range []string{"session-key", ""} {
-				_, err = p.(*chatGPTProvider).doCodex(context.Background(), Request{Model: tc.model, PromptCacheKey: key, Messages: []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "question"}}}, chatgptoauth.Tokens{AccessToken: "test"}, nil)
+				_, err = p.(*chatGPTProvider).doCodex(context.Background(), Request{Model: tc.model, Responses: &ResponsesOptions{
+					PromptCacheKey: key,
+				}, Messages: []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "question"}}}, chatgptoauth.Tokens{AccessToken: "test"}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -155,7 +157,15 @@ func TestChatGPTCacheRejectionRetriesWithoutCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := p.Complete(context.Background(), Request{Model: "gpt-6.1-terra", PromptCacheKey: "session-key", Messages: []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "hi"}}}, nil)
+	opts := &ResponsesOptions{PromptCacheKey: "session-key"}
+	resp, err := p.Complete(context.Background(), Request{
+		Model:     "gpt-6.1-terra",
+		Messages:  []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "hi"}},
+		Responses: opts,
+	}, nil)
+	if opts.PromptCacheKey != "session-key" || len(opts.Include) != 0 {
+		t.Fatal("cache fallback or defaults mutated the caller's Responses options")
+	}
 	if err != nil || calls != 2 {
 		t.Fatalf("err=%v requests=%d", err, calls)
 	}
@@ -195,7 +205,9 @@ func TestChatGPTCacheRejectionGivesUpAfterFallback(t *testing.T) {
 	}
 	// A key must be present to enter the cache-fallback path; without a key
 	// there is nothing to strip and no retry occurs (covered separately).
-	_, err = p.Complete(context.Background(), Request{Model: "gpt-6.1-sol", PromptCacheKey: "session-key", Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
+	_, err = p.Complete(context.Background(), Request{Model: "gpt-6.1-sol", Responses: &ResponsesOptions{
+		PromptCacheKey: "session-key",
+	}, Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
 	if err == nil || calls != 2 {
 		t.Fatalf("err=%v requests=%d", err, calls)
 	}

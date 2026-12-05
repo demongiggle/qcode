@@ -18,7 +18,13 @@ import (
 const OllamaCloudKind = "ollama-cloud"
 const ollamaCloudBaseURL = "https://ollama.com"
 
-func init() { Register(OllamaCloudKind, newOllamaCloud) }
+func init() {
+	registerProvider(ProviderDescriptor{
+		Kind: OllamaCloudKind, DisplayName: "Ollama Cloud", DefaultEndpoint: ollamaCloudBaseURL,
+		SetupOrder: 2, Auth: ProviderAuthAPIKey, NormalizeEndpoint: OllamaCloudBaseURL, UseProfileEndpoint: true,
+		apiKeyHint: "OLLAMA_API_KEY, QCODE_API_KEY, or --api-key",
+	}, newOllamaCloud)
+}
 
 type ollamaCloudProvider struct {
 	name, baseURL, key string

@@ -46,7 +46,13 @@ func OpenCodeGoRoute(model string) string {
 	return openCodeGoChatRoute
 }
 
-func init() { Register("opencode-go", newOpenCodeGo) }
+func init() {
+	registerProvider(ProviderDescriptor{
+		Kind: "opencode-go", DisplayName: "OpenCode Go", DefaultEndpoint: openCodeGoBaseURL, SetupOrder: 4,
+		Auth: ProviderAuthAPIKey, OfficialEndpoint: IsOfficialOpenCodeGoEndpoint, ModelRoute: OpenCodeGoRoute,
+		apiKeyHint: "QCODE_API_KEY, or a launch API-key override",
+	}, newOpenCodeGo)
+}
 
 // newOpenCodeGo configures OpenCode Go's OpenAI-compatible Chat Completions
 // endpoint. OpenCode asks third-party agents to identify themselves, so these

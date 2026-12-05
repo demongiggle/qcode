@@ -37,8 +37,8 @@ func newCacheTestAgent(provider *captureAgentProvider) *Agent {
 func TestCacheSessionStableAcrossTurnsAndResume(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
-	first := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
-	second := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	first := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
+	second := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if first == "" || first != second {
 		t.Fatalf("chat key unstable: %q vs %q", first, second)
 	}
@@ -65,7 +65,7 @@ func TestCacheSessionStableAcrossTurnsAndResume(t *testing.T) {
 	if err := b.RestoreState(data); err != nil {
 		t.Fatal(err)
 	}
-	restored := b.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	restored := b.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if restored != first {
 		t.Fatalf("resume key = %q, want %q", restored, first)
 	}
@@ -75,14 +75,14 @@ func TestCacheSessionDistinctPerAgentAndNew(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
 	b := newCacheTestAgent(provider)
-	keyA := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
-	keyB := b.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	keyA := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
+	keyB := b.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if keyA == "" || keyB == "" || keyA == keyB {
 		t.Fatalf("agents share key: %q vs %q", keyA, keyB)
 	}
 	before := keyA
 	a.ResetSession()
-	after := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	after := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if after == "" || after == before {
 		t.Fatalf("/new did not rotate identity: %q vs %q", before, after)
 	}
@@ -91,7 +91,7 @@ func TestCacheSessionDistinctPerAgentAndNew(t *testing.T) {
 	if err := child.InheritCapabilitiesFrom(a); err != nil {
 		t.Fatal(err)
 	}
-	if childKey := child.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey; childKey == "" || childKey == after {
+	if childKey := child.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey; childKey == "" || childKey == after {
 		t.Fatalf("inherited child shared parent cache key: %q", childKey)
 	}
 }
@@ -99,7 +99,7 @@ func TestCacheSessionDistinctPerAgentAndNew(t *testing.T) {
 func TestCachePurposeNamespaceDiffers(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
-	chat := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	chat := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	// Compaction and learning keys via helpers (same base, distinct purpose).
 	compact := a.compactCacheKey("openai", "test-model")
 	learn := a.learnCacheKey("openai", "test-model")
@@ -115,10 +115,10 @@ func TestCacheModelProviderSwitchNamespaces(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
 	base := a.ensureCacheSessionID()
-	before := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	before := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	// Model switch keeps base identity but changes transmitted key.
 	a.model = "other-model"
-	switched := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	switched := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if switched == before {
 		t.Fatal("model switch did not change namespace")
 	}
@@ -127,7 +127,7 @@ func TestCacheModelProviderSwitchNamespaces(t *testing.T) {
 	}
 	// Switching back reuses the namespace.
 	a.model = "test-model"
-	if got := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey; got != before {
+	if got := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey; got != before {
 		t.Fatalf("switch back = %q, want %q", got, before)
 	}
 	// Auxiliary requests never share the chat key even on the same model.
@@ -170,7 +170,7 @@ func TestCacheLegacyResumeInitializesOnce(t *testing.T) {
 	if err := d.RestoreState(data2); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey; got != b.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey {
+	if got := d.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey; got != b.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey {
 		t.Fatal("initialized identity not stable across resume")
 	}
 }
@@ -198,7 +198,7 @@ func TestCacheMalformedStoredIdentityRegenerated(t *testing.T) {
 	if b.ensureCacheSessionID() == "not-a-uuid" {
 		t.Fatal("malformed identity retained")
 	}
-	if key := b.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey; key == "" {
+	if key := b.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey; key == "" {
 		t.Fatal("regenerated identity yields no key")
 	}
 }
@@ -207,11 +207,11 @@ func TestCacheKeyAbsentFromTraceAndUnrelatedToPrompt(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
 	a.messages = append(a.messages, llm.Message{Role: "user", Content: "secret prompt alpha"})
-	keyAlpha := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	keyAlpha := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	// Changing only prompt content must not change the transmitted key: the
 	// digest covers base+provider+model+purpose, never prompt bytes.
 	a.messages[len(a.messages)-1].Content = "entirely different prompt beta with PII-like text"
-	keyBeta := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	keyBeta := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	if keyAlpha != keyBeta {
 		t.Fatal("key depends on prompt content")
 	}
@@ -238,7 +238,7 @@ func TestCacheCompactionAndLearningUseSeparatePurposes(t *testing.T) {
 		llm.Message{Role: "user", Content: "again"},
 		llm.Message{Role: "assistant", Content: "reply"},
 	)
-	chat := a.prepareNormalRequest(context.Background(), "").Request.PromptCacheKey
+	chat := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
 	provider.requests = nil
 	if _, err := a.Compact(context.Background()); err != nil {
 		t.Fatal(err)
@@ -247,15 +247,15 @@ func TestCacheCompactionAndLearningUseSeparatePurposes(t *testing.T) {
 		t.Fatal("compaction sent no request")
 	}
 	for _, req := range provider.requests {
-		if req.PromptCacheKey == "" {
+		if req.ResponsesOptions().PromptCacheKey == "" {
 			t.Fatal("compaction request missing key")
 		}
-		if req.PromptCacheKey == chat {
+		if req.ResponsesOptions().PromptCacheKey == chat {
 			t.Fatal("compaction shares chat key")
 		}
 		want := a.compactCacheKey("openai", a.model)
-		if req.PromptCacheKey != want {
-			t.Fatalf("compaction key = %q, want %q", req.PromptCacheKey, want)
+		if req.ResponsesOptions().PromptCacheKey != want {
+			t.Fatalf("compaction key = %q, want %q", req.ResponsesOptions().PromptCacheKey, want)
 		}
 	}
 }

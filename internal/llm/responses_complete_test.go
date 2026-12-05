@@ -29,7 +29,9 @@ func TestBuildResponsesBodyDefaultsStayStateless(t *testing.T) {
 
 func TestBuildResponsesBodyComparisonSendsOptions(t *testing.T) {
 	body := buildResponsesBody("gpt-6-astra", ThinkingCapability{}, Request{
-		Model: "gpt-6-astra", ComparisonResponseID: "resp_123",
+		Model: "gpt-6-astra", Responses: &ResponsesOptions{
+			ComparisonResponseID: "resp_123",
+		},
 	}, []any{map[string]any{"role": "user"}}, "", false)
 	opts, ok := body["prompt_cache_options"].(map[string]any)
 	if !ok || opts["comparison_response_id"] != "resp_123" {
@@ -39,13 +41,17 @@ func TestBuildResponsesBodyComparisonSendsOptions(t *testing.T) {
 
 func TestBuildResponsesBodyContinuationImpliesStore(t *testing.T) {
 	body := buildResponsesBody("gpt-6-astra", ThinkingCapability{}, Request{
-		Model: "gpt-6-astra", PreviousResponseID: "resp_prev",
+		Model: "gpt-6-astra", Responses: &ResponsesOptions{
+			PreviousResponseID: "resp_prev",
+		},
 	}, []any{map[string]any{"role": "user"}}, "", false)
 	if body["store"] != true || body["previous_response_id"] != "resp_prev" {
 		t.Fatalf("continuation must imply store:true: %v", body)
 	}
 	explicit := buildResponsesBody("gpt-6-astra", ThinkingCapability{}, Request{
-		Model: "gpt-6-astra", StoreResponses: true,
+		Model: "gpt-6-astra", Responses: &ResponsesOptions{
+			StoreResponses: true,
+		},
 	}, []any{}, "", false)
 	if explicit["store"] != true {
 		t.Fatalf("explicit store must be true: %v", explicit)
@@ -57,17 +63,19 @@ func TestBuildResponsesBodyStructuredOutputAndControls(t *testing.T) {
 	parallel := false
 	maxTokens := 1024
 	body := buildResponsesBody("gpt-6-astra", ThinkingCapability{}, Request{
-		Model:             "gpt-6-astra",
-		ResponseFormat:    &ResponsesTextFormat{Type: "json_schema", Name: "person", Schema: map[string]any{"type": "object"}, Strict: &strict},
-		Verbosity:         "medium",
-		ToolChoice:        "required",
-		ParallelToolCalls: &parallel,
-		MaxOutputTokens:   &maxTokens,
-		ServiceTier:       "flex",
-		Metadata:          map[string]any{"run": "test"},
-		Background:        &parallel,
-		Truncation:        "auto",
-		Include:           []string{"reasoning.encrypted_content"},
+		Model: "gpt-6-astra",
+		Responses: &ResponsesOptions{
+			ResponseFormat:    &ResponsesTextFormat{Type: "json_schema", Name: "person", Schema: map[string]any{"type": "object"}, Strict: &strict},
+			Verbosity:         "medium",
+			ToolChoice:        "required",
+			ParallelToolCalls: &parallel,
+			MaxOutputTokens:   &maxTokens,
+			ServiceTier:       "flex",
+			Metadata:          map[string]any{"run": "test"},
+			Background:        &parallel,
+			Truncation:        "auto",
+			Include:           []string{"reasoning.encrypted_content"},
+		},
 	}, []any{}, "", false)
 	text, ok := body["text"].(map[string]any)
 	if !ok {
@@ -89,10 +97,12 @@ func TestBuildResponsesBodyBuiltinAllowlist(t *testing.T) {
 	body := buildResponsesBody("gpt-6-astra", ThinkingCapability{}, Request{
 		Model: "gpt-6-astra",
 		Tools: []Tool{{Name: "read", Parameters: map[string]any{"type": "object"}}},
-		BuiltinTools: []map[string]any{
-			{"type": "web_search"},
-			{"type": "evil_tool"},
-			{"type": "mcp", "server_label": "docs"},
+		Responses: &ResponsesOptions{
+			BuiltinTools: []map[string]any{
+				{"type": "web_search"},
+				{"type": "evil_tool"},
+				{"type": "mcp", "server_label": "docs"},
+			},
 		},
 	}, []any{}, "", false)
 	tools, ok := body["tools"].([]map[string]any)
@@ -249,15 +259,23 @@ func TestChatGPTBodyUsesSupportedHTTPFields(t *testing.T) {
 	p := &chatGPTProvider{baseURL: "https://api.openai.com/v1"}
 	background, maxTokens := true, 500
 	body := p.buildCodexBody(Request{
-		Model: "gpt-6.2-sol", PromptCacheKey: "k", ComparisonResponseID: "resp_base",
-		PreviousResponseID: "resp_prev", ConversationID: "conv_prev", StoreResponses: true,
-		Background: &background, MaxOutputTokens: &maxTokens, Truncation: "auto",
-		Metadata: map[string]any{"test": "value"},
-		Tools:    []Tool{{Name: "read"}},
-		BuiltinTools: []map[string]any{
-			{"type": "web_search"}, {"type": "file_search"}, {"type": "code_interpreter"},
-			{"type": "image_generation"}, {"type": "computer"}, {"type": "mcp"},
+		Model: "gpt-6.2-sol", Responses: &ResponsesOptions{
+			PromptCacheKey:       "k",
+			ComparisonResponseID: "resp_base",
+			PreviousResponseID:   "resp_prev",
+			ConversationID:       "conv_prev",
+			StoreResponses:       true,
+			Background:           &background,
+			MaxOutputTokens:      &maxTokens,
+			Truncation:           "auto",
+			Metadata:             map[string]any{"test": "value"},
+			BuiltinTools: []map[string]any{
+				{"type": "web_search"}, {"type": "file_search"}, {"type": "code_interpreter"},
+				{"type": "image_generation"}, {"type": "computer"}, {"type": "mcp"},
+			},
 		},
+
+		Tools: []Tool{{Name: "read"}},
 	}, "durable", []Message{{Role: "user", Content: "hi"}}, true)
 	if body["store"] != false || body["stream"] != true {
 		t.Fatalf("wrong HTTP defaults: %v", body)
@@ -291,9 +309,9 @@ func TestChatGPTRejectsContinuationBeforeHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, req := range []Request{
-		{PreviousResponseID: "resp_missing"},
-		{ConversationID: "conv_missing"},
-		{StoreResponses: true},
+		{Responses: &ResponsesOptions{PreviousResponseID: "resp_missing"}},
+		{Responses: &ResponsesOptions{ConversationID: "conv_missing"}},
+		{Responses: &ResponsesOptions{StoreResponses: true}},
 	} {
 		req.Model = "gpt-6.2-sol"
 		_, err := provider.Complete(context.Background(), req, nil)
@@ -322,7 +340,9 @@ func TestOpenCodeGoRejectedContinuationSendsNoContextFreeRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = provider.Complete(context.Background(), Request{
-		Model: "muse-spark-1.3-contributor", PreviousResponseID: "resp_missing",
+		Model: "muse-spark-1.3-contributor", Responses: &ResponsesOptions{
+			PreviousResponseID: "resp_missing",
+		},
 		Messages: []Message{{Role: "tool", ToolCallID: "call_1", Content: "done"}},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "previous_response_id not found") || calls != 1 {
@@ -351,7 +371,10 @@ func TestChatGPTComparisonFallbackStripsOptionsKeepsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, err := provider.Complete(context.Background(), Request{
-		Model: "gpt-6-astra", PromptCacheKey: "k", ComparisonResponseID: "resp_expired",
+		Model: "gpt-6-astra", Responses: &ResponsesOptions{
+			PromptCacheKey:       "k",
+			ComparisonResponseID: "resp_expired",
+		},
 		Messages: []Message{{Role: "user", Content: "hi"}},
 	}, nil)
 	if err != nil || calls != 2 || resp.ComparisonStatus != CacheComparisonRetriedWithoutID || resp.CacheDiagnostics != nil {

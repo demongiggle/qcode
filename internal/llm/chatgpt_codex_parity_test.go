@@ -34,9 +34,11 @@ func TestChatGPTCodexParityBaselineWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = p.(*chatGPTProvider).doCodex(context.Background(), Request{
-		Model:          "gpt-6.1-sol",
-		PromptCacheKey: "session-key",
-		Messages:       []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "question"}},
+		Model: "gpt-6.1-sol",
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "session-key",
+		},
+		Messages: []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "question"}},
 	}, chatgptoauth.Tokens{AccessToken: "test"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +86,9 @@ func TestChatGPTRequestOnlyInstructionsFollowReplayableInput(t *testing.T) {
 			baseline := provider.buildCodexBody(Request{Model: tc.model}, "durable", rest, true)
 			baseItems := baseline["input"].([]any)
 			for _, guidance := range []string{"retry only the failed action", "another notice", ""} {
-				body := provider.buildCodexBody(Request{Model: tc.model, RequestOnlyInstructions: guidance}, "durable", rest, true)
+				body := provider.buildCodexBody(Request{Model: tc.model, Responses: &ResponsesOptions{
+					RequestOnlyInstructions: guidance,
+				}}, "durable", rest, true)
 				items := body["input"].([]any)
 				wantItems := baseItems
 				var wantInstructions any
@@ -151,7 +155,9 @@ func TestChatGPTCodexParityTerraSendsKeyOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Complete(context.Background(), Request{Model: "gpt-6.1-terra", PromptCacheKey: "k", Messages: []Message{{Role: "user", Content: "hi"}}}, nil); err != nil {
+	if _, err := p.Complete(context.Background(), Request{Model: "gpt-6.1-terra", Responses: &ResponsesOptions{
+		PromptCacheKey: "k",
+	}, Messages: []Message{{Role: "user", Content: "hi"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {

@@ -910,19 +910,6 @@ func (u *UI) compactConversation(ctx context.Context) {
 	transcript.PrintNotice(u.view.display, result+compactHint)
 }
 
-// openCodeGoBackendChanged reports whether switching models crosses an
-// OpenCode Go wire protocol (chat/completions vs messages vs responses).
-// Other providers use one protocol, so model switches there never warn.
-func openCodeGoBackendChanged(provider, oldModel, newModel string) bool {
-	if provider != "opencode-go" {
-		return false
-	}
-	if oldModel == "" || oldModel == newModel {
-		return false
-	}
-	return llm.OpenCodeGoRoute(oldModel) != llm.OpenCodeGoRoute(newModel)
-}
-
 func (u *UI) currentModel() string {
 	u.view.mu.Lock()
 	defer u.view.mu.Unlock()
@@ -1003,7 +990,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + level
 	}
 	u.view.PrintSystemMessage(message + reset)
-	if openCodeGoBackendChanged(u.providerKind(provider), oldModel, selected) {
+	if llm.ProviderRouteChanged(u.providerKind(provider), oldModel, selected) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }
@@ -1075,7 +1062,7 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 		return
 	}
 	u.view.PrintSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
-	if openCodeGoBackendChanged(u.providerKind(provider), oldModel, fields[1]) {
+	if llm.ProviderRouteChanged(u.providerKind(provider), oldModel, fields[1]) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }

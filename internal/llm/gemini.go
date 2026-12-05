@@ -23,7 +23,13 @@ func isKnownGeminiEmbeddingModel(modelID string) bool {
 	return strings.HasPrefix(modelID, "gemini-embedding-") || modelID == "embedding-001" || modelID == "text-embedding-004"
 }
 
-func init() { Register("gemini", newGemini) }
+func init() {
+	registerProvider(ProviderDescriptor{
+		Kind: "gemini", DisplayName: "Gemini", DefaultEndpoint: geminiBaseURL, SetupOrder: 5,
+		Auth: ProviderAuthAPIKey, OfficialEndpoint: isGeminiOfficialBaseURL,
+		apiKeyHint: "GEMINI_API_KEY, GOOGLE_API_KEY, QCODE_API_KEY, or --api-key",
+	}, newGemini)
+}
 
 // Gemini uses Google's OpenAI-compatible Chat Completions endpoint, but has
 // model-specific reasoning controls and needs tool-call thought signatures
