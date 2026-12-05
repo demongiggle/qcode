@@ -14,7 +14,7 @@ func TestBrowserCloseReconcilesStaleViewsAndCaches(t *testing.T) {
 		t.Skip("node is unavailable")
 	}
 	var functions []string
-	for _, line := range strings.Split(indexHTML, "\n") {
+	for _, line := range strings.Split(appJS, "\n") {
 		for _, name := range []string{"render", "agents", "closeCommand"} {
 			if strings.HasPrefix(line, "function "+name+"(") {
 				functions = append(functions, line)
@@ -22,15 +22,15 @@ func TestBrowserCloseReconcilesStaleViewsAndCaches(t *testing.T) {
 		}
 	}
 	for _, block := range [][2]string{{"function drawWaiting(", "setInterval("}, {"function renderTranscript(", "function render(){"}} {
-		start := strings.Index(indexHTML, block[0])
+		start := strings.Index(appJS, block[0])
 		if start < 0 {
 			t.Fatal("missing browser function", block[0])
 		}
-		end := strings.Index(indexHTML[start:], block[1])
+		end := strings.Index(appJS[start:], block[1])
 		if end < 0 {
 			t.Fatal("missing end of browser function", block[0])
 		}
-		functions = append(functions, indexHTML[start:start+end])
+		functions = append(functions, appJS[start:start+end])
 	}
 	if len(functions) != 5 {
 		t.Fatal("browser render functions missing")

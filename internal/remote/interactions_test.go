@@ -11,7 +11,7 @@ func TestBrowserPreservesPendingQuestionAcrossSnapshots(t *testing.T) {
 	if err != nil {
 		t.Skip("node is unavailable")
 	}
-	_, functions, _ := strings.Cut(indexHTML, "function renderInteractions(")
+	_, functions, _ := strings.Cut(appJS, "function renderInteractions(")
 	functions, _, _ = strings.Cut(functions, "async function downloadExport(")
 	if functions == "" {
 		t.Fatal("browser interaction functions missing")
@@ -78,7 +78,7 @@ func TestBrowserSettingsSelectorKeepsDraftTypedDuringCatalogLoad(t *testing.T) {
 	if err != nil {
 		t.Skip("node is unavailable")
 	}
-	_, functions, _ := strings.Cut(indexHTML, "function clearComposerLine(")
+	_, functions, _ := strings.Cut(appJS, "function clearComposerLine(")
 	functions, _, _ = strings.Cut(functions, "function handleSettingsLine(")
 	if functions == "" {
 		t.Fatal("browser setting functions missing")
