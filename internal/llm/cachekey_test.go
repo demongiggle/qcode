@@ -94,9 +94,11 @@ func TestOfficialOpenAIEmitsStableKey(t *testing.T) {
 	key := NamespacedCacheKey("11111111-2222-4333-8444-555555555555", "openai", "gpt-5", CachePurposeChat)
 	for i := 0; i < 2; i++ {
 		if _, err := provider.Complete(context.Background(), Request{
-			Model:          "gpt-5",
-			Messages:       []Message{{Role: "user", Content: "hi"}},
-			PromptCacheKey: key,
+			Model:    "gpt-5",
+			Messages: []Message{{Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				PromptCacheKey: key,
+			},
 		}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +151,9 @@ func TestCustomOpenAIBaseURLOmitsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{Model: "gpt-5", Messages: []Message{{Role: "user", Content: "hi"}}, PromptCacheKey: "stable-key"}
+	req := Request{Model: "gpt-5", Messages: []Message{{Role: "user", Content: "hi"}}, Responses: &ResponsesOptions{
+		PromptCacheKey: "stable-key",
+	}}
 	if _, err := provider.Complete(context.Background(), req, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +181,9 @@ func TestOpenCodeGoChatRouteOmitsKeyKeepsHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{Model: "unknown-chat-model", Messages: []Message{{Role: "user", Content: "hi"}}, PromptCacheKey: "stable-key"}
+	req := Request{Model: "unknown-chat-model", Messages: []Message{{Role: "user", Content: "hi"}}, Responses: &ResponsesOptions{
+		PromptCacheKey: "stable-key",
+	}}
 	for i := 0; i < 2; i++ {
 		if _, err := provider.Complete(context.Background(), req, nil); err != nil {
 			t.Fatal(err)
@@ -217,7 +223,9 @@ func TestOpenCodeGoOtherRoutesOmitKey(t *testing.T) {
 			server.Close()
 			t.Fatal(err)
 		}
-		req := Request{Model: model, Messages: []Message{{Role: "user", Content: "hi"}}, PromptCacheKey: "stable-key"}
+		req := Request{Model: model, Messages: []Message{{Role: "user", Content: "hi"}}, Responses: &ResponsesOptions{
+			PromptCacheKey: "stable-key",
+		}}
 		if _, err := provider.Complete(context.Background(), req, nil); err != nil {
 			server.Close()
 			t.Fatal(err)
@@ -244,7 +252,9 @@ func TestOllamaOmitsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{Model: "llama", Messages: []Message{{Role: "user", Content: "hi"}}, PromptCacheKey: "stable-key"}
+	req := Request{Model: "llama", Messages: []Message{{Role: "user", Content: "hi"}}, Responses: &ResponsesOptions{
+		PromptCacheKey: "stable-key",
+	}}
 	if _, err := provider.Complete(context.Background(), req, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -264,9 +274,11 @@ func TestChatGPTRouteEmitsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := provider.Complete(context.Background(), Request{
-		Model:          "gpt-5.6-codex",
-		Messages:       []Message{{Role: "user", Content: "hello"}},
-		PromptCacheKey: "stable-key",
+		Model:    "gpt-5.6-codex",
+		Messages: []Message{{Role: "user", Content: "hello"}},
+		Responses: &ResponsesOptions{
+			PromptCacheKey: "stable-key",
+		},
 	}, nil); err != nil {
 		t.Fatal(err)
 	}

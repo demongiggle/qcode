@@ -82,7 +82,11 @@ func (a *Agent) Compact(ctx context.Context) (string, error) {
 		if a.provider != nil {
 			backend = a.provider.Name()
 		}
-		request := llm.Request{Model: a.model, Thinking: "", Messages: append([]llm.Message{{Role: "system", Content: prompt.ConversationCompact}}, msgs...), PromptCacheKey: a.compactCacheKey(backend, a.model)}
+		request := llm.Request{
+			Model:     a.model,
+			Messages:  append([]llm.Message{{Role: "system", Content: prompt.ConversationCompact}}, msgs...),
+			Responses: &llm.ResponsesOptions{PromptCacheKey: a.compactCacheKey(backend, a.model)},
+		}
 		streamed := false
 		response, err := a.completeWithRunUsage(ctx, request, func(event llm.StreamEvent) {
 			if ctx.Err() != nil || event.Text == "" || streamed {

@@ -52,17 +52,24 @@ type Request struct {
 	Thinking string
 	Messages []Message
 	Tools    []Tool
-	// RequestOnlyInstructions carries current-request guidance outside the
-	// replayable conversation. The ChatGPT adapter encodes it after history.
-	RequestOnlyInstructions string
 	// Temperature is optional: nil preserves the provider's model default.
 	// A non-nil value, including zero, is sent only by adapters that support it.
 	Temperature *float64
+	Responses   *ResponsesOptions
+}
+
+// ResponsesOptions configures providers and model routes that speak Responses.
+// Other routes ignore it. Adapters copy the options before applying defaults
+// or removing fields for a retry.
+type ResponsesOptions struct {
+	// RequestOnlyInstructions carries current-request guidance outside the
+	// replayable conversation. The ChatGPT adapter encodes it after history.
+	RequestOnlyInstructions string
 	// PromptCacheKey carries a session-stable namespaced cache identity for
 	// the official OpenAI Responses and ChatGPT SIWC routes (see cachekey.go).
 	// The agent sets it for normal, compaction, and learning requests with
 	// purpose namespacing; only OpenAI and ChatGPT adapters with an official endpoint
-	// emits it as prompt_cache_key. All other adapters must omit it even
+	// emit it as prompt_cache_key. All other adapters must omit it even
 	// when set. ChatGPT may retry once without any cache fields after a 400
 	// cache-field rejection (safe: a 400 rejects before execution); no adapter
 	// may replay a potentially billable completion.
@@ -125,6 +132,14 @@ type Request struct {
 	BuiltinTools []map[string]any
 }
 
+// ResponsesOptions returns the supplied options or their zero value.
+func (r Request) ResponsesOptions() ResponsesOptions {
+	if r.Responses == nil {
+		return ResponsesOptions{}
+	}
+	return *r.Responses
+}
+
 type Response struct {
 	Message Message
 	Usage   *Usage
@@ -153,10 +168,11 @@ const (
 )
 
 func (r Request) comparisonStatus() CacheComparisonStatus {
-	if r.ComparisonResponseID != "" {
+	options := r.ResponsesOptions()
+	if options.ComparisonResponseID != "" {
 		return CacheComparisonRequested
 	}
-	if r.ReportCacheComparison {
+	if options.ReportCacheComparison {
 		return CacheComparisonNoBaseline
 	}
 	return ""
@@ -356,25 +372,32 @@ type HTTPDoer interface {
 type httpRequest = requestAlias
 type httpResponse = responseAlias
 
+type providerRegistration struct {
+	factory    Factory
+	descriptor ProviderDescriptor
+}
+
 var (
 	registryMu sync.RWMutex
-	registry   = map[string]Factory{}
+	registry   = map[string]providerRegistration{}
 )
 
 func Register(name string, factory Factory) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	registry[name] = factory
+	entry := registry[name]
+	entry.factory = factory
+	registry[name] = entry
 }
 
 func New(name string, config Config) (Provider, error) {
 	registryMu.RLock()
-	factory, ok := registry[name]
+	entry, ok := registry[name]
 	registryMu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown provider %q (available: %v)", name, Names())
 	}
-	return factory(config)
+	return entry.factory(config)
 }
 
 func Names() []string {

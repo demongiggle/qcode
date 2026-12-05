@@ -118,7 +118,10 @@ func (p *chatGPTProvider) ContextWindow(_ context.Context, model string) (int, e
 }
 
 func init() {
-	Register("chatgpt", newChatGPT)
+	registerProvider(ProviderDescriptor{
+		Kind: "chatgpt", DisplayName: "ChatGPT", DefaultEndpoint: chatGPTBaseURL, SetupOrder: 6,
+		Auth: ProviderAuthOAuth,
+	}, newChatGPT)
 }
 
 func newChatGPT(config Config) (Provider, error) {
@@ -287,7 +290,8 @@ func splitChatGPTMessages(messages []Message) (string, []Message) {
 // refreshing once on 401 before giving up. An explicit thinking level is sent
 // as the Responses reasoning object; empty preserves the provider default.
 func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
-	if input.StoreResponses || input.PreviousResponseID != "" || input.ConversationID != "" {
+	options := input.ResponsesOptions()
+	if options.StoreResponses || options.PreviousResponseID != "" || options.ConversationID != "" {
 		return Response{}, fmt.Errorf("Sign in with ChatGPT over HTTP requires full conversation history and store:false")
 	}
 	level := strings.ToLower(strings.TrimSpace(input.Thinking))
@@ -327,39 +331,41 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 }
 
 func (p *chatGPTProvider) buildCodexBody(input Request, instructions string, rest []Message, useCache bool) map[string]any {
+	options := input.ResponsesOptions()
 	// Durable instructions lead the replayable history for implicit caching.
 	items := chatGPTCacheInput(instructions, rest)
 	topLevelInstructions := ""
-	if input.RequestOnlyInstructions != "" {
+	if options.RequestOnlyInstructions != "" {
 		if IsOfficialOpenAIEndpoint(p.baseURL) && chatGPTInstructionsAfterInput(input.Model) {
-			topLevelInstructions = input.RequestOnlyInstructions
+			topLevelInstructions = options.RequestOnlyInstructions
 		} else {
-			items = append(items, responsesMessage("developer", input.RequestOnlyInstructions, nil))
+			items = append(items, responsesMessage("developer", options.RequestOnlyInstructions, nil))
 		}
 	}
 	cacheKey := ""
 	if useCache && IsOfficialOpenAIEndpoint(p.baseURL) {
-		cacheKey = input.PromptCacheKey
+		cacheKey = options.PromptCacheKey
 	}
 	// The Sign in with ChatGPT HTTP route only supports web search among
 	// the hosted tools. Availability still depends on the model and account.
 	var hostedTools []map[string]any
-	for _, tool := range input.BuiltinTools {
+	for _, tool := range options.BuiltinTools {
 		switch tool["type"] {
 		case "web_search", "web_search_preview":
 			hostedTools = append(hostedTools, tool)
 		}
 	}
-	input.BuiltinTools = hostedTools
-	input.Background = nil
-	input.MaxOutputTokens = nil
-	input.Metadata = nil
-	input.Truncation = ""
+	options.BuiltinTools = hostedTools
+	options.Background = nil
+	options.MaxOutputTokens = nil
+	options.Metadata = nil
+	options.Truncation = ""
 
 	capability := p.ThinkingCapability(input.Model)
 	if capability.Supported && strings.ToLower(strings.TrimSpace(input.Thinking)) != "none" {
-		input.Include = appendUnique(append([]string(nil), input.Include...), "reasoning.encrypted_content")
+		options.Include = appendUnique(append([]string(nil), options.Include...), "reasoning.encrypted_content")
 	}
+	input.Responses = &options
 	body := buildResponsesBody(input.Model, capability, input, items, cacheKey, useCache && IsOfficialOpenAIEndpoint(p.baseURL))
 	body["store"] = false
 	delete(body, "previous_response_id")
@@ -513,13 +519,14 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 		mentionsKey := strings.Contains(lower, "prompt_cache_key")
 		mentionsComparison := strings.Contains(lower, "prompt_cache_options") || strings.Contains(lower, "comparison_response")
 		cleanInput := input
-		cleanInput.ComparisonResponseID = ""
+		options := input.ResponsesOptions()
+		options.ComparisonResponseID = ""
+		cleanInput.Responses = &options
 		useCache := true
 		if mentionsKey || !mentionsComparison {
 			// Key rejection, or generic cache rejection without a field
 			// name: strip all cache fields to avoid looping into the same
 			// 400 (previously the keyless fallback always ran).
-			cleanInput.PromptCacheKey = ""
 			useCache = false
 		}
 		clean := p.buildCodexBody(cleanInput, instructions, rest, useCache)

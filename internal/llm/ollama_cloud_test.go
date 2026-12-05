@@ -140,7 +140,9 @@ func TestOllamaCloudChatAndModelMetadata(t *testing.T) {
 	} {
 		var events []StreamEvent
 		zero := 0.0
-		resp, err := p.Complete(ctx, Request{Model: tc.model, Thinking: tc.level, Temperature: &zero, PromptCacheKey: "not-sent",
+		resp, err := p.Complete(ctx, Request{Model: tc.model, Thinking: tc.level, Temperature: &zero, Responses: &ResponsesOptions{
+			PromptCacheKey: "not-sent",
+		},
 			Messages: []Message{{Role: "user", Images: []Image{{Data: []byte{1, 2, 3}}}}, {Role: "assistant", ToolCalls: []ToolCall{{Name: "inspect", Arguments: json.RawMessage(`{"a":1}`)}}}, {Role: "tool", Name: "inspect", Content: "found"}},
 			Tools:    []Tool{{Name: "inspect"}},
 		}, func(event StreamEvent) { events = append(events, event) })

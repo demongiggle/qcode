@@ -21,8 +21,6 @@ import (
 	"qcode/internal/tui"
 )
 
-var setupBuiltInProviders = []string{"ollama", llm.OllamaCloudKind, "openai", "opencode-go", "gemini", "chatgpt"}
-
 var defaultSandboxCandidatePaths = []string{
 	"~/.local/bin",
 	"~/bin",
@@ -258,14 +256,15 @@ func (s *setupState) effectiveConnection(provider string) (baseURL, apiKey strin
 }
 
 func (s *setupState) isConfigured(provider string) bool {
+	auth := llm.DescribeProvider(provider).Auth
 	if d, ok := s.providers[provider]; ok {
-		if provider == "chatgpt" && d.chatgptOAuthDone {
+		if auth == llm.ProviderAuthOAuth && d.chatgptOAuthDone {
 			return true
 		}
 		if d.apiKey != "" || (d.apiKeyPath != nil && strings.TrimSpace(*d.apiKeyPath) != "") {
 			return true
 		}
-		if provider == "ollama" && ((d.baseURL != nil && strings.TrimSpace(*d.baseURL) != "") || d.modelChanged) {
+		if auth == llm.ProviderAuthNone && ((d.baseURL != nil && strings.TrimSpace(*d.baseURL) != "") || d.modelChanged) {
 			return true
 		}
 	}
@@ -399,11 +398,12 @@ func runMainMenu(ui setupUI, state *setupState, stdin io.Reader, stdout, stderr 
 
 func runProvidersMenu(ui setupUI, state *setupState, stdin io.Reader, stdout, stderr io.Writer, policy *redaction.Policy, deps setupDeps) (bool, error) {
 	currentProvider := state.activeProvider
+	providers := llm.SetupProviderKinds()
 	for {
-		options := make([]string, 0, len(setupBuiltInProviders)+1)
-		labelToProvider := make(map[string]string, len(setupBuiltInProviders))
+		options := make([]string, 0, len(providers)+1)
+		labelToProvider := make(map[string]string, len(providers))
 		defaultChoice := ""
-		for _, p := range setupBuiltInProviders {
+		for _, p := range providers {
 			var tags []string
 			if p == state.activeProvider {
 				tags = append(tags, "active")
@@ -512,9 +512,10 @@ func configureProviderCredentials(ui setupUI, state *setupState, provider string
 	profile := state.initial.Providers[provider]
 	draft := state.draft(provider)
 
-	switch provider {
-	case "chatgpt":
-		if state.isConfigured("chatgpt") {
+	descriptor := llm.DescribeProvider(provider)
+	switch descriptor.Auth {
+	case llm.ProviderAuthOAuth:
+		if state.isConfigured(provider) {
 			choice, nav, err := ui.SelectOptionNav(
 				"ChatGPT authentication",
 				[]string{"Re-authenticate with ChatGPT", backMenuItem},
@@ -539,12 +540,12 @@ func configureProviderCredentials(ui setupUI, state *setupState, provider string
 		draft.chatgptOAuthDone = true
 		return tui.SetupAccepted, nil
 
-	case "ollama":
+	case llm.ProviderAuthNone:
 		defURL := existingBase
 		if defURL == "" {
-			defURL = "http://127.0.0.1:11434"
+			defURL = descriptor.DefaultEndpoint
 		}
-		url, nav, err := ui.PromptLineNav("Ollama base URL", defURL, false)
+		url, nav, err := ui.PromptLineNav(descriptor.DisplayName+" base URL", defURL, false)
 		if err != nil || nav != tui.SetupAccepted {
 			return nav, err
 		}
@@ -626,8 +627,8 @@ func configureProviderCredentials(ui setupUI, state *setupState, provider string
 			stagedBaseURL = &empty
 		}
 
-		if stagedBaseURL != nil && provider == llm.OllamaCloudKind {
-			if _, err := llm.OllamaCloudBaseURL(*stagedBaseURL); err != nil {
+		if stagedBaseURL != nil && descriptor.NormalizeEndpoint != nil {
+			if _, err := descriptor.NormalizeEndpoint(*stagedBaseURL); err != nil {
 				fmt.Fprintln(stderr, err)
 				return tui.SetupBack, nil
 			}
@@ -986,7 +987,7 @@ func printSetupSummary(out io.Writer, userPath string, state *setupState) {
 	if state.providerChanged {
 		fmt.Fprintf(out, "  provider: %s\n", state.activeProvider)
 	}
-	for _, p := range setupBuiltInProviders {
+	for _, p := range llm.SetupProviderKinds() {
 		d, ok := state.providers[p]
 		if !ok {
 			continue
@@ -1035,23 +1036,16 @@ func registerSetupSecret(policy *redaction.Policy, stderr io.Writer, secret stri
 }
 
 func isProviderConfigured(cfg config.Config, name string) bool {
-	if name == "chatgpt" {
-		oauthPath := cfg.ChatGPT.OAuthPath
-		if oauthPath == "" {
-			oauthPath = chatgptoauth.DefaultPath
-		}
-		tokens, err := chatgptoauth.Load(oauthPath)
-		if err != nil || tokens.AccessToken == "" {
-			return false
-		}
-		if tokens.RefreshToken == "" && tokens.NeedsRefresh(time.Now()) {
-			return false
-		}
-		return true
+	descriptor := llm.DescribeProvider(name)
+	if descriptor.Auth == llm.ProviderAuthOAuth {
+		_, err := descriptor.ResolveConnection(context.Background(), llm.Config{
+			ChatGPTOAuthPath: cfg.ChatGPT.OAuthPath,
+		}, llm.ProviderOffline)
+		return err == nil
 	}
 	base, key := cfg.ProviderConnection(name)
 	profile := cfg.Providers[name]
-	if name == "ollama" {
+	if descriptor.Auth == llm.ProviderAuthNone {
 		return strings.TrimSpace(base) != "" || (profile.Model != nil && strings.TrimSpace(*profile.Model) != "")
 	}
 	if name == llm.OllamaCloudKind && config.ProviderEnvironmentAPIKey(name) != "" {

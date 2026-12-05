@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const ollamaBaseURL = "http://127.0.0.1:11434"
+
 const ollamaThinkingCapability = "thinking"
 
 type ollamaModelMetadata struct {
@@ -29,12 +31,16 @@ type ollamaProvider struct {
 	models       map[string]ollamaModelMetadata
 }
 
-func init() { Register("ollama", newOllama) }
+func init() {
+	registerProvider(ProviderDescriptor{
+		Kind: "ollama", DisplayName: "Ollama", DefaultEndpoint: ollamaBaseURL, SetupOrder: 1,
+	}, newOllama)
+}
 
 func newOllama(config Config) (Provider, error) {
 	baseURL := strings.TrimRight(config.BaseURL, "/")
 	if baseURL == "" {
-		baseURL = "http://127.0.0.1:11434"
+		baseURL = ollamaBaseURL
 	}
 	return &ollamaProvider{instanceName: config.InstanceName, baseURL: baseURL, client: httpClient(config), models: make(map[string]ollamaModelMetadata)}, nil
 }

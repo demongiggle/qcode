@@ -361,7 +361,7 @@ func TestChatGPTChangingContextPreservesConversationPrefix(t *testing.T) {
 	if first.PrefixHash == second.PrefixHash {
 		t.Fatal("changing tail must invalidate calibration")
 	}
-	if !strings.Contains(first.Request.RequestOnlyInstructions, "retry once") || second.Request.RequestOnlyInstructions != "" {
+	if !strings.Contains(first.Request.ResponsesOptions().RequestOnlyInstructions, "retry once") || second.Request.ResponsesOptions().RequestOnlyInstructions != "" {
 		t.Fatal("recovery must be request-only")
 	}
 	if !stablePrefixEqual(a.messages, before) {

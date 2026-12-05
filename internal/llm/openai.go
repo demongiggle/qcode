@@ -43,7 +43,11 @@ func (p *openAIProvider) RestoreSessionIdentity(id string) error {
 }
 
 func init() {
-	Register("openai", newOpenAI)
+	registerProvider(ProviderDescriptor{
+		Kind: "openai", DisplayName: "OpenAI", DefaultEndpoint: openAIBaseURL, SetupOrder: 3,
+		Auth: ProviderAuthAPIKey, OfficialEndpoint: IsOfficialOpenAIEndpoint,
+		apiKeyHint: "QCODE_API_KEY, or a launch API-key override",
+	}, newOpenAI)
 }
 
 func newOpenAI(config Config) (Provider, error) {

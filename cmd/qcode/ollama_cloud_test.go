@@ -72,21 +72,21 @@ func TestCloudListingAndCheckpointEndpointAuthorization(t *testing.T) {
 	}
 	t.Setenv("OLLAMA_API_KEY", testCloudKey)
 	cfg := config.Config{Providers: map[string]config.ProviderProfile{
-		"work-cloud": {Type: profileValue(llm.OllamaCloudKind), BaseURL: profileValue("https://configured.test/gateway/api/")},
+		"work-cloud": {Type: profileValue(llm.OllamaCloudKind), BaseURL: profileValue("https://configured.test/gateway/api/api/")},
 	}}
 	out.Reset()
 	if err := listConfiguredProviders(&out, cfg, policy); err != nil || !strings.Contains(out.String(), "\nollama-cloud\n") || !strings.Contains(out.String(), "\nwork-cloud (ollama-cloud)\n") {
 		t.Fatalf("cloud unavailable: %q, %v", out.String(), err)
 	}
 	b := providerBuilder{config: cfg, policy: policy, launchProvider: "ollama", launch: llm.Config{APIKey: "unrelated-launch-key", HTTP: providerHTTPFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "configured.test" || r.Header.Get("Authorization") != "Bearer "+testCloudKey {
+		if r.URL.Host != "configured.test" || r.URL.Path != "/gateway/api/api/chat" || r.Header.Get("Authorization") != "Bearer "+testCloudKey {
 			t.Errorf("wrong endpoint or credential: %s", r.URL)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"done":true}`))}, nil
 	})}}
 	savedEndpoint := "https://checkpoint-only.test"
 	prepared, err := b.prepare(context.Background(), "work-cloud", &savedEndpoint)
-	if err != nil || prepared.Endpoint != "https://configured.test/gateway" {
+	if err != nil || prepared.Endpoint != "https://configured.test/gateway/api" {
 		t.Fatalf("saved endpoint was not ignored: %q %v", prepared.Endpoint, err)
 	}
 	if _, err := prepared.Provider.Complete(context.Background(), llm.Request{Model: "Exact:Direct"}, nil); err != nil {

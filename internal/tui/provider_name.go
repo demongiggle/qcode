@@ -1,6 +1,10 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+
+	"qcode/internal/llm"
+)
 
 // providerNeedsSetupSuffix marks providers that cannot be selected until
 // credentials are configured. It is appended to the picker label so an
@@ -10,22 +14,12 @@ const providerNeedsSetupSuffix = " (Need Setup First)"
 // providerDisplayName maps provider IDs to their commonly used brand spelling.
 // Unknown/custom provider names are left untouched.
 func providerDisplayName(provider string) string {
-	switch strings.ToLower(provider) {
-	case "ollama":
-		return "Ollama"
-	case "ollama-cloud":
-		return "Ollama Cloud"
-	case "openai":
-		return "OpenAI"
-	case "opencode-go":
-		return "OpenCode Go"
-	case "chatgpt":
-		return "ChatGPT"
-	case "gemini":
-		return "Gemini"
-	default:
+	kind := strings.ToLower(provider)
+	name := llm.DescribeProvider(kind).DisplayName
+	if name == kind {
 		return provider
 	}
+	return name
 }
 
 // providerPickerLabels returns the status-line display names for the registry

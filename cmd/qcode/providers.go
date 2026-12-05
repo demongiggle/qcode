@@ -2,25 +2,17 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
 	"time"
 
-	"qcode/internal/chatgptoauth"
 	"qcode/internal/config"
 	"qcode/internal/llm"
 	"qcode/internal/redaction"
 )
-
-func isGeminiOfficialEndpoint(endpoint string) bool {
-	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	return endpoint == "" || endpoint == "https://generativelanguage.googleapis.com/v1beta/openai" || endpoint == "https://generativelanguage.googleapis.com/v1beta"
-}
 
 // providerBuilder owns the launch snapshot. Generic flags/environment overrides
 // belong to the launch provider; a different backend must resolve its own profile.
@@ -41,18 +33,18 @@ type preparedProvider struct {
 	MissingThinkingMeta bool
 }
 
-func (b *providerBuilder) connection(name string, endpoint *string) llm.Config {
+func (b *providerBuilder) connection(name string, descriptor llm.ProviderDescriptor, endpoint *string) llm.Config {
 	base, key := b.config.ProviderConnection(name)
 	if name == b.launchProvider {
 		base, key = b.launch.BaseURL, b.launch.APIKey
 	} else {
-		if value := config.ProviderEnvironmentAPIKey(providerKind(b.config, name)); value != "" {
+		if value := config.ProviderEnvironmentAPIKey(descriptor.Kind); value != "" {
 			key = value
 		}
 	}
 	// A saved/inherited endpoint is not authorization to send a Cloud key.
 	// Resolve Cloud destinations from the current launch options or profile.
-	if endpoint != nil && providerKind(b.config, name) != llm.OllamaCloudKind {
+	if endpoint != nil && !descriptor.UseProfileEndpoint {
 		base = *endpoint // An empty saved endpoint means the provider's default.
 	}
 	return llm.Config{InstanceName: name, BaseURL: base, APIKey: key, HTTP: b.launch.HTTP,
@@ -60,57 +52,18 @@ func (b *providerBuilder) connection(name string, endpoint *string) llm.Config {
 		RegisterSecrets: b.policy.RegisterSecrets}
 }
 
-// availability reports whether name can be selected without additional setup.
-// It mirrors prepare's credential checks without network or model-metadata
-// work so the /provider picker can disable unconfigured backends. The hint
-// describes the setup step when unavailable. api_key_path files are already
-// resolved into the connection during config load, so an empty key here means
-// neither inline, file, nor env provided one.
+// availability checks the same connection policy as prepare without refresh,
+// network discovery, or model-metadata loading.
 func (b *providerBuilder) availability(name string) (bool, string) {
 	kind, err := resolveProviderKind(b.config, name)
 	if err != nil {
 		return false, err.Error()
 	}
-	connection := b.connection(name, nil)
-	if kind == llm.OllamaCloudKind {
-		if _, err := cloudConnection(name, connection); err != nil {
-			return false, err.Error()
-		}
-	}
-	if kind == "chatgpt" {
-		if connection.APIKey != "" {
-			return false, fmt.Sprintf("provider %s (chatgpt) uses ChatGPT OAuth configured in qcode setup; clear api-key", name)
-		}
-		if tokens, err := chatgptoauth.Load(connection.ChatGPTOAuthPath); err != nil {
-			return false, "run `qcode setup` and configure ChatGPT credentials"
-		} else if tokens.RefreshToken == "" && tokens.NeedsRefresh(time.Now()) {
-			return false, "chatgpt token expired and no refresh token; re-authenticate with ChatGPT in `qcode setup`"
-		} else if tokens.AccessToken == "" {
-			return false, "run `qcode setup` and configure ChatGPT credentials"
-		}
-		return true, ""
-	}
-	if kind == "gemini" && isGeminiOfficialEndpoint(connection.BaseURL) && connection.APIKey == "" {
-		return false, fmt.Sprintf("provider %s (gemini) requires an API key: set [providers.%s].api_key_path (preferred), GEMINI_API_KEY, GOOGLE_API_KEY, QCODE_API_KEY, or --api-key", name, name)
-	}
-	if (kind == "openai" && llm.IsOfficialOpenAIEndpoint(connection.BaseURL)) ||
-		(kind == "opencode-go" && llm.IsOfficialOpenCodeGoEndpoint(connection.BaseURL)) {
-		if connection.APIKey == "" {
-			return false, fmt.Sprintf("provider %s ("+kind+") requires an API key: set [providers.%s].api_key_path (preferred), QCODE_API_KEY, or a launch API-key override", name, name)
-		}
+	descriptor := llm.DescribeProvider(kind)
+	if _, err := descriptor.ResolveConnection(context.Background(), b.connection(name, descriptor, nil), llm.ProviderOffline); err != nil {
+		return false, err.Error()
 	}
 	return true, ""
-}
-
-func cloudConnection(name string, connection llm.Config) (string, error) {
-	base, err := llm.OllamaCloudBaseURL(connection.BaseURL)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(connection.APIKey) == "" {
-		return "", fmt.Errorf("provider %s requires an API key: use `qcode setup`, [providers.%s].api_key_path, OLLAMA_API_KEY, QCODE_API_KEY, or --api-key", name, name)
-	}
-	return base, nil
 }
 
 func (b *providerBuilder) prepare(ctx context.Context, name string, endpoint *string) (result preparedProvider, err error) {
@@ -119,44 +72,14 @@ func (b *providerBuilder) prepare(ctx context.Context, name string, endpoint *st
 	if kindErr != nil {
 		return result, kindErr
 	}
-	connection := b.connection(name, endpoint)
+	descriptor := llm.DescribeProvider(kind)
+	connection := b.connection(name, descriptor, endpoint)
 	b.policy.RegisterSecrets(connection.APIKey)
-	result.Endpoint = connection.BaseURL
-	if kind == llm.OllamaCloudKind {
-		result.Endpoint, err = cloudConnection(name, connection)
-		if err != nil {
-			return result, err
-		}
+	result.Endpoint, err = descriptor.ResolveConnection(ctx, connection, llm.ProviderPrepare)
+	if err != nil {
+		return result, err
 	}
-	if kind == "chatgpt" {
-		if connection.APIKey != "" {
-			return result, fmt.Errorf("provider %s (chatgpt) uses ChatGPT OAuth configured in qcode setup; clear api-key", name)
-		}
-		client := connection.HTTP
-		if client == nil {
-			transport := http.DefaultTransport.(*http.Transport).Clone()
-			if connection.InsecureSkipVerify {
-				transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Explicit user opt-out.
-			}
-			client = &http.Client{Timeout: 30 * time.Second, Transport: transport}
-		}
-		authCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err := chatgptoauth.GetValidTokensWithSecrets(authCtx, client, connection.ChatGPTOAuthPath, b.policy.RegisterSecrets)
-		cancel()
-		if err != nil {
-			return result, err
-		}
-	}
-	if kind == "gemini" && isGeminiOfficialEndpoint(connection.BaseURL) && connection.APIKey == "" {
-		return result, fmt.Errorf("provider %s (gemini) requires an API key: set [providers.%s].api_key_path (preferred), GEMINI_API_KEY, GOOGLE_API_KEY, QCODE_API_KEY, or --api-key", name, name)
-	}
-	if connection.APIKey == "" && ((kind == "openai" && llm.IsOfficialOpenAIEndpoint(connection.BaseURL)) ||
-		(kind == "opencode-go" && llm.IsOfficialOpenCodeGoEndpoint(connection.BaseURL))) {
-		return result, fmt.Errorf("provider %s ("+kind+") requires an API key: set [providers.%s].api_key_path (preferred), QCODE_API_KEY, or a launch API-key override", name, name)
-	}
-	if (kind == "openai" && llm.IsOfficialOpenAIEndpoint(connection.BaseURL)) ||
-		(kind == "opencode-go" && llm.IsOfficialOpenCodeGoEndpoint(connection.BaseURL)) ||
-		(kind == "gemini" && isGeminiOfficialEndpoint(connection.BaseURL)) {
+	if descriptor.UsesModelMetadata(connection.BaseURL) {
 		meta := llm.EmptyProviderModelMeta(kind)
 		path, metaErr := llm.ProviderModelMetaCachePath(kind)
 		if metaErr == nil {
@@ -237,7 +160,8 @@ func (b *providerBuilder) ensureThinking(ctx context.Context, name string, endpo
 	if err != nil {
 		return
 	}
-	if kind == "chatgpt" {
+	descriptor := llm.DescribeProvider(kind)
+	if descriptor.Auth == llm.ProviderAuthOAuth {
 		lister, ok := prepared.Provider.(llm.ModelLister)
 		if !ok {
 			return
@@ -256,19 +180,8 @@ func (b *providerBuilder) ensureThinking(ctx context.Context, name string, endpo
 		}
 		return
 	}
-	if kind != "openai" && kind != "opencode-go" && kind != "gemini" {
-		return
-	}
-	connection := b.connection(name, endpoint)
-	// Only official endpoints use Models.dev metadata; custom base URLs do
-	// not load it, so a refresh would be misleading.
-	if kind == "openai" && !llm.IsOfficialOpenAIEndpoint(connection.BaseURL) {
-		return
-	}
-	if kind == "opencode-go" && !llm.IsOfficialOpenCodeGoEndpoint(connection.BaseURL) {
-		return
-	}
-	if kind == "gemini" && !isGeminiOfficialEndpoint(connection.BaseURL) {
+	connection := b.connection(name, descriptor, endpoint)
+	if !descriptor.UsesModelMetadata(connection.BaseURL) {
 		return
 	}
 	path, err := llm.ProviderModelMetaCachePath(kind)

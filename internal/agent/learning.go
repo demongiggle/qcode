@@ -104,7 +104,15 @@ func (a *Agent) Learn(ctx context.Context, arguments string, approve LearningApp
 		if a.provider != nil {
 			backend = a.provider.Name()
 		}
-		response, requestErr := a.provider.Complete(proposalCtx, llm.Request{Model: a.model, Messages: []llm.Message{{Role: "system", Content: instruction}, {Role: "user", Content: string(input)}}, PromptCacheKey: a.learnCacheKey(backend, a.model)}, func(event llm.StreamEvent) {
+		request := llm.Request{
+			Model: a.model,
+			Messages: []llm.Message{
+				{Role: "system", Content: instruction},
+				{Role: "user", Content: string(input)},
+			},
+			Responses: &llm.ResponsesOptions{PromptCacheKey: a.learnCacheKey(backend, a.model)},
+		}
+		response, requestErr := a.provider.Complete(proposalCtx, request, func(event llm.StreamEvent) {
 			streamedBytes += len(event.Text)
 			if streamedBytes > learning.MaxProposalBytes {
 				cancel()

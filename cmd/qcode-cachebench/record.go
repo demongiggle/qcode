@@ -93,7 +93,7 @@ func protocolFor(provider, model string) string {
 }
 
 // cacheIdentity returns a fresh routing/cache identity for one repetition.
-// Adapters receive it via Request.PromptCacheKey (currently inert by policy)
+// Adapters receive it via Request.Responses.PromptCacheKey
 // and, for opencode-go, via a fresh provider instance session ID. The
 // identity itself is never written to output.
 func cacheIdentity() string {
@@ -119,7 +119,9 @@ func (r *benchRunner) run(ctx context.Context, out io.Writer) (int, error) {
 			reqs := sc.turns(r.opts.model)
 			for turn, req := range reqs {
 				req.Model = r.opts.model
-				req.PromptCacheKey = identity
+				responses := req.ResponsesOptions()
+				responses.PromptCacheKey = identity
+				req.Responses = &responses
 				s := r.executeOnce(ctx, provider, sc.name, rep, turn, req)
 				data, err := json.Marshal(s)
 				if err != nil {
