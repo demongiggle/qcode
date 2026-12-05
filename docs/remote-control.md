@@ -172,16 +172,24 @@ and opens directly without a redirect. The web page sets its base URL to the
 session path so relative API requests still reach that session after Tailscale
 Serve strips the path prefix. URLs with a trailing slash also work.
 
-Browser model, tool, and skill settings apply to the selected browser agent.
-The terminal keeps its current selection and draft. In the settings API,
-`tools` is a nonempty map of the tool toggles to change. `skills` replaces
-the full selection, so an empty skill list clears it. Other browser slash commands
-use the normal TUI command loop and share its session state and handlers.
-Remote `/exit`, `/quit`, and `/remote` mutations are rejected; browser
-`/exit` only closes that browser view.
+## Browser command routing
 
-The browser also provides catalog-backed selectors for `/model`, `/tool`,
-`/skill`, `/resume`, `/agent`, `/agent new`, `/agent list`, and `/agent switch`.
+- `/exit` and `/quit` disconnect the browser view. `/clear` clears the visible
+  transcript for the selected browser tab. The terminal session keeps running.
+- `/export [pretty|raw]` uses the browser download endpoint.
+- Bare `/model`, `/tool`, and `/skill` open catalog-backed selectors. Applying a
+  selection or typing those commands with arguments uses
+  `POST /api/v1/agents/{id}/settings` for the selected browser agent. The terminal
+  keeps its current selection and draft. A tool update sends the changed toggles.
+  A skill update replaces the full selection, so an empty list clears it.
+- Bare `/resume`, `/agent`, `/agent new`, `/agent list`, and `/agent switch` open
+  browser selectors. Choosing a session, creating an agent, switching agents,
+  or confirming `/agent close <id>` sends the corresponding command to
+  `POST /api/v1/actions`. Browser close confirmation sends `/agent close <id> --yes`.
+- Other slash commands go to `POST /api/v1/actions` and run through the terminal
+  command loop. The endpoint rejects bare `/exit` and `/quit`, `/provider` with
+  or without arguments, and lines starting with `/remote`.
+
 Selectors can be filtered, and model selection opens a second selector when the
 chosen model supports adjustable thinking levels. Skill/tool selectors preserve
 the current multi-selection until Apply. Cancel or Escape leaves the qcode
