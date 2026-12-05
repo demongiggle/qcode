@@ -52,7 +52,7 @@ func (u *UI) chooseTheme() {
 
 func (u *UI) persistThemePreference(id string) {
 	u.view.mu.Lock()
-	writer := u.runtimePreferences
+	writer := u.runtimePreferences.Display
 	u.view.mu.Unlock()
 	if writer == nil {
 		return

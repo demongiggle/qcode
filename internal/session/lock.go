@@ -1,10 +1,13 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"qcode/internal/filelock"
 )
 
 const snapshotLockName = ".snapshots.lock"
@@ -46,4 +49,13 @@ func (s *Store) lockSnapshots() (*os.File, error) {
 		return nil, fmt.Errorf("lock session snapshots: %w", err)
 	}
 	return f, nil
+}
+
+// lockSnapshotFile preserves session-specific diagnostics on lock contention.
+func lockSnapshotFile(f *os.File) error {
+	err := filelock.Lock(f, snapshotLockTimeout, snapshotLockPollInterval)
+	if errors.Is(err, filelock.ErrBusy) {
+		return snapshotLockBusyError()
+	}
+	return err
 }

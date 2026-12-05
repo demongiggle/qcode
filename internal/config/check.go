@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
+	"qcode/internal/settings"
 )
 
 // Severity grades a config finding. Errors prevent reliable startup for the
@@ -277,7 +278,7 @@ func allowModelsWarnings(path string, cfg Config) []Issue {
 				Fix:      "Set model to a provider model ID, for example \"gpt-5\".",
 			})
 		}
-		if !validAgentRole(strings.ToLower(role)) {
+		if !settings.ValidAgentRole(strings.ToLower(role)) {
 			out = append(out, Issue{
 				Severity: SeverityWarning,
 				File:     path,

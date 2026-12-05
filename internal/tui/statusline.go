@@ -673,7 +673,8 @@ func (u *UI) applyStatuslineHidden(hidden []string) {
 }
 
 func (u *UI) persistStatuslinePreference(hidden []string) {
-	writer, main := u.runtimePreferenceTarget()
+	preferences, main := u.runtimePreferenceTarget()
+	writer := preferences.Display
 	if writer == nil || !main {
 		return
 	}

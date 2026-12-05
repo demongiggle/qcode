@@ -141,6 +141,15 @@ func TestPersistAllowedAgentModelsRoundTrip(t *testing.T) {
 	if err := w.PersistAllowedAgentModels([]AllowedAgentModel{{Provider: "openai", Model: "m", Role: "genius"}}); err == nil {
 		t.Fatal("persist with bad role must fail")
 	}
+	duplicate := []AllowedAgentModel{entries[0], entries[0]}
+	duplicate[1].Role = "invalid"
+	if err := w.PersistAllowedAgentModels(duplicate); err == nil {
+		t.Fatal("a valid entry must not mask a rejected duplicate")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(data) {
+		t.Fatalf("rejected roster changed the file: %q, %v", after, err)
+	}
 }
 
 func TestClearAllowedModelsOverridesLowerLayer(t *testing.T) {

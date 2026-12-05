@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"qcode/internal/llm"
 	"sort"
 	"strings"
 	"time"
 
-	"qcode/internal/config"
+	"qcode/internal/llm"
+	"qcode/internal/settings"
 )
 
 // Allow-model selector roles for the Space cycle:
@@ -239,8 +239,8 @@ func countAllowSelected(selected map[int]int) int {
 // allowedModelsController is the optional manager capability for reading and
 // updating the sub-agent allowed-models roster.
 type allowedModelsController interface {
-	AllowedAgentModels() []config.AllowedAgentModel
-	SetAllowedAgentModels([]config.AllowedAgentModel)
+	AllowedAgentModels() []settings.AllowedAgentModel
+	SetAllowedAgentModels([]settings.AllowedAgentModel)
 }
 
 func (u *UI) handleAllowModelsCommand(ctx context.Context, fields []string) {
@@ -323,7 +323,7 @@ func (u *UI) currentAllowProvider() string {
 	return strings.TrimSpace(u.provider)
 }
 
-func (u *UI) currentAllowedForProvider(provider string) []config.AllowedAgentModel {
+func (u *UI) currentAllowedForProvider(provider string) []settings.AllowedAgentModel {
 	if u.manager == nil {
 		return nil
 	}
@@ -331,7 +331,7 @@ func (u *UI) currentAllowedForProvider(provider string) []config.AllowedAgentMod
 	if !ok {
 		return nil
 	}
-	var out []config.AllowedAgentModel
+	var out []settings.AllowedAgentModel
 	for _, entry := range reader.AllowedAgentModels() {
 		if entry.Provider == provider {
 			out = append(out, entry)
@@ -347,7 +347,7 @@ func (u *UI) currentAllowedForProvider(provider string) []config.AllowedAgentMod
 }
 
 func (u *UI) listAllowModels(provider string) {
-	var entries []config.AllowedAgentModel
+	var entries []settings.AllowedAgentModel
 	if provider != "" {
 		entries = u.currentAllowedForProvider(provider)
 	} else if reader, ok := u.manager.(allowedModelsController); ok {
@@ -396,14 +396,14 @@ func (u *UI) clearAllowModels(provider string) {
 		return
 	}
 	reader, writer := ctrl, ctrl
-	var kept []config.AllowedAgentModel
+	var kept []settings.AllowedAgentModel
 	for _, entry := range reader.AllowedAgentModels() {
 		if provider != "*" && entry.Provider != provider {
 			kept = append(kept, entry)
 		}
 	}
 	if kept == nil {
-		kept = []config.AllowedAgentModel{}
+		kept = []settings.AllowedAgentModel{}
 	}
 	writer.SetAllowedAgentModels(kept)
 	u.persistAllowModelsPreference(kept)
@@ -506,7 +506,7 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 		u.view.PrintSystemMessage(dim + "Allowed model selection cancelled." + reset)
 		return
 	}
-	var chosen []config.AllowedAgentModel
+	var chosen []settings.AllowedAgentModel
 	for index, mode := range selected {
 		if mode == allowRoleOff {
 			continue
@@ -514,14 +514,14 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 		if index < 0 || index >= len(sorted) {
 			continue
 		}
-		chosen = append(chosen, config.AllowedAgentModel{
+		chosen = append(chosen, settings.AllowedAgentModel{
 			Provider: provider,
 			Model:    sorted[index],
 			Role:     allowRoleName(mode),
 		})
 	}
 	// Merge with other providers' entries so saving for one provider keeps the rest.
-	var merged []config.AllowedAgentModel
+	var merged []settings.AllowedAgentModel
 	if reader, ok := u.manager.(allowedModelsController); ok {
 		for _, entry := range reader.AllowedAgentModels() {
 			if provider != "*" && entry.Provider != provider {
@@ -531,7 +531,7 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	}
 	merged = append(merged, chosen...)
 	if merged == nil {
-		merged = []config.AllowedAgentModel{}
+		merged = []settings.AllowedAgentModel{}
 	}
 	if writer, ok := u.manager.(allowedModelsController); ok {
 		writer.SetAllowedAgentModels(merged)
@@ -550,8 +550,9 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 	u.view.PrintSystemMessage(dim + "main will call list_allow_agent_models to pick by hardness: hard->smart, routine->balanced, trivial->cheap" + reset)
 }
 
-func (u *UI) persistAllowModelsPreference(entries []config.AllowedAgentModel) {
-	writer, main := u.runtimePreferenceTarget()
+func (u *UI) persistAllowModelsPreference(entries []settings.AllowedAgentModel) {
+	preferences, main := u.runtimePreferenceTarget()
+	writer := preferences.AllowedModels
 	if writer == nil || !main {
 		return
 	}

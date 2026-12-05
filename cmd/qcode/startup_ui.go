@@ -55,7 +55,14 @@ type startupUIServices struct {
 
 func (s startupUIServices) attach(ui *tui.UI) {
 	if s.preferences != nil {
-		ui.SetRuntimePreferenceWriter(s.preferences)
+		ui.SetRuntimePreferenceWriters(tui.RuntimePreferenceWriters{
+			Model:         s.preferences,
+			Autoreview:    s.preferences,
+			Display:       s.preferences,
+			Interactive:   s.preferences,
+			Skills:        s.preferences,
+			AllowedModels: s.preferences,
+		})
 	}
 	ui.SetSkillCatalogLoader(s.loadSkills)
 	ui.SetSkillBodyLoader(s.loadSkillBodies)

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -27,16 +25,21 @@ func (w *RuntimePreferenceWriter) AddMCPServer(name string, server mcpclient.Ser
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	data, mode, exists, err := readRuntimeConfig(w.path)
-	if err != nil {
+	if err := w.updateConfig(func(data []byte) ([]byte, error) {
+		return appendMCPServer(data, name, server)
+	}); err != nil {
 		return "", err
 	}
+	return w.path, nil
+}
+
+func appendMCPServer(data []byte, name string, server mcpclient.ServerConfig) ([]byte, error) {
 	var current Config
-	if err = toml.Unmarshal(data, &current); err != nil {
-		return "", fmt.Errorf("read existing config: %w", err)
+	if err := toml.Unmarshal(data, &current); err != nil {
+		return nil, fmt.Errorf("read existing config: %w", err)
 	}
 	if _, ok := current.MCPServers[name]; ok {
-		return "", fmt.Errorf("server %q already exists in user config", name)
+		return nil, fmt.Errorf("server %q already exists in user config", name)
 	}
 	nl := detectedNewline(data)
 	var b strings.Builder
@@ -71,21 +74,12 @@ func (w *RuntimePreferenceWriter) AddMCPServer(name string, server mcpclient.Ser
 	} else {
 		fmt.Fprintf(&b, "url = %s%s", tomlString(server.URL), nl)
 	}
-	updated := append(append([]byte(nil), data...), []byte(b.String())...)
+	updated := append(append([]byte(nil), data...), b.String()...)
 	var check Config
-	if err = toml.Unmarshal(updated, &check); err != nil {
-		return "", fmt.Errorf("cannot add server to existing config: %w", err)
+	if err := toml.Unmarshal(updated, &check); err != nil {
+		return nil, fmt.Errorf("cannot add server to existing config: %w", err)
 	}
-	if err = os.MkdirAll(filepath.Dir(w.path), 0700); err != nil {
-		return "", err
-	}
-	if !exists {
-		mode = 0600
-	}
-	if err = writeRuntimeConfigAtomically(w.path, updated, mode); err != nil {
-		return "", err
-	}
-	return w.path, nil
+	return updated, nil
 }
 
 // ValidateMCPServer checks a server before staging or persisting it.

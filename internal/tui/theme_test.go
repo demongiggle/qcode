@@ -241,7 +241,7 @@ func TestThemeRecolorsRetainedHistoryForEveryAgentView(t *testing.T) {
 func TestThemePreferencePersistsFromChildAndReportsErrors(t *testing.T) {
 	var output bytes.Buffer
 	recorder := &runtimePreferenceRecorder{themeErr: os.ErrPermission}
-	u := &UI{runtimePreferences: recorder, activeAgent: "agent-2", view: TerminalView{display: newHistoryWriter(&output)}}
+	u := &UI{runtimePreferences: recorder.writers(), activeAgent: "agent-2", view: TerminalView{display: newHistoryWriter(&output)}}
 	if err := u.SetTheme("dracula"); err != nil {
 		t.Fatal(err)
 	}

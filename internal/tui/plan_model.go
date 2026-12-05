@@ -51,7 +51,7 @@ func (u *UI) selectPlanBackendAndCommit(ctx context.Context) bool {
 func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendController) bool {
 	u.view.mu.Lock()
 	id, oldProvider, oldModel, runner := u.activeAgent, u.provider, u.model, u.runner
-	writer := u.runtimePreferences
+	writer := u.runtimePreferences.Model
 	u.view.mu.Unlock()
 	revision, err := manager.ConfigurationRevision(id)
 	if err != nil {

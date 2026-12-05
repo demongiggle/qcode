@@ -15,7 +15,7 @@ func TestAutoreviewToggleOnOff(t *testing.T) {
 	var output bytes.Buffer
 	recorder := &runtimePreferenceRecorder{}
 	u := &UI{
-		runtimePreferences: recorder,
+		runtimePreferences: recorder.writers(),
 		activeAgent:        "main",
 		view:               TerminalView{display: newHistoryWriter(&output)},
 	}
@@ -41,7 +41,7 @@ func TestAutoreviewRunsCommand(t *testing.T) {
 	var output bytes.Buffer
 	recorder := &runtimePreferenceRecorder{}
 	u := &UI{
-		runtimePreferences: recorder,
+		runtimePreferences: recorder.writers(),
 		activeAgent:        "main",
 		view:               TerminalView{display: newHistoryWriter(&output)},
 	}
@@ -94,7 +94,7 @@ func TestAutoreviewWorksWhileBusy(t *testing.T) {
 	var output bytes.Buffer
 	recorder := &runtimePreferenceRecorder{}
 	u := &UI{
-		runtimePreferences: recorder,
+		runtimePreferences: recorder.writers(),
 		activeAgent:        "main",
 		manager:            &layoutManager{states: map[string]session.Status{"main": session.StatusRunning}},
 		view:               TerminalView{display: newHistoryWriter(&output)},

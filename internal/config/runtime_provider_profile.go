@@ -2,11 +2,6 @@ package config
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
@@ -25,75 +20,41 @@ func (w *RuntimePreferenceWriter) persistWithProviderProfile(rootChanges map[str
 		thinkingLiteral = stringPointer(tomlString(""))
 	}
 
-	if strings.TrimSpace(w.path) == "" {
-		return errors.New("runtime preference path is empty")
-	}
-	path := filepath.Clean(w.path)
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return fmt.Errorf("create user config directory %s: %w", parent, err)
-	}
-	data, mode, exists, err := readRuntimeConfig(path)
-	if err != nil {
-		return err
-	}
-	original := append([]byte(nil), data...)
-	if _, switching := rootChanges["provider"]; switching {
-		data, err = migrateLegacyConnection(data, w.legacyProvider)
-		if err != nil {
-			return fmt.Errorf("update config %s: %w", path, err)
+	return w.updateConfig(func(data []byte) ([]byte, error) {
+		var err error
+		if _, switching := rootChanges["provider"]; switching {
+			data, err = migrateLegacyConnection(data, w.legacyProvider)
+			if err != nil {
+				return nil, err
+			}
 		}
-	}
-	updated, changed, err := patchRuntimeConfig(data, rootChanges)
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	data = updated
-	if modelLiteral != nil {
-		updated, modelChanged, err := patchProviderProfile(data, provider, "model", modelLiteral)
+		data, _, err = patchRuntimeConfig(data, rootChanges)
 		if err != nil {
-			return fmt.Errorf("update config %s: %w", path, err)
+			return nil, err
 		}
-		data = updated
-		changed = changed || modelChanged
-	}
-	updated, thinkingChanged, err := patchProviderProfile(data, provider, "thinking", thinkingLiteral)
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	data = updated
-	changed = changed || thinkingChanged
-	// Drop the deprecated counterparts for this provider so saves converge to
-	// [providers.<name>] model/thinking.
-	updated, deprecatedChanged, err := patchRuntimeConfig(data, map[string]*string{"model": nil, "thinking": nil})
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	data = updated
-	changed = changed || deprecatedChanged
-	updated, deprecatedChanged, err = patchProviderMemoryTable(data, "provider_models", provider, nil)
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	data = updated
-	changed = changed || deprecatedChanged
-	updated, deprecatedChanged, err = patchProviderMemoryTable(data, "provider_thinking", provider, nil)
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	data = updated
-	changed = changed || deprecatedChanged
-	changed = changed || !bytes.Equal(original, data)
-	if !changed {
-		return nil
-	}
-	if !exists {
-		mode = 0o600
-	}
-	if err := writeRuntimeConfigAtomically(path, data, mode); err != nil {
-		return fmt.Errorf("write config %s: %w", path, err)
-	}
-	return nil
+		if modelLiteral != nil {
+			data, _, err = patchProviderProfile(data, provider, "model", modelLiteral)
+			if err != nil {
+				return nil, err
+			}
+		}
+		data, _, err = patchProviderProfile(data, provider, "thinking", thinkingLiteral)
+		if err != nil {
+			return nil, err
+		}
+		// Drop deprecated counterparts so saves converge to provider profiles.
+		data, _, err = patchRuntimeConfig(data, map[string]*string{"model": nil, "thinking": nil})
+		if err != nil {
+			return nil, err
+		}
+		for _, table := range []string{"provider_models", "provider_thinking"} {
+			data, _, err = patchProviderMemoryTable(data, table, provider, nil)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return data, nil
+	})
 }
 
 // patchProviderProfile upserts or removes a single field in a

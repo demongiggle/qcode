@@ -10,6 +10,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+	"qcode/internal/settings"
 )
 
 // SetLegacyProvider pins the original effective config provider for user files
@@ -90,7 +91,7 @@ func migrateLegacyConnection(data []byte, fallback string) ([]byte, error) {
 	if owner == "" {
 		owner = fallback
 	}
-	if !validInstanceName(owner) {
+	if !settings.ValidProviderName(owner) {
 		return nil, errors.New("legacy connection owner is unknown; call SetLegacyProvider before switching")
 	}
 	profile := cfg.Providers[owner]

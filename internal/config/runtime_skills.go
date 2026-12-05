@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -58,32 +56,10 @@ func encodeSkillSelectionList(names []string) string {
 }
 
 func (w *RuntimePreferenceWriter) persistSkills(selected, always []string) error {
-	if strings.TrimSpace(w.path) == "" {
-		return errors.New("runtime preference path is empty")
-	}
-	path := filepath.Clean(w.path)
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return fmt.Errorf("create user config directory %s: %w", parent, err)
-	}
-	data, mode, exists, err := readRuntimeConfig(path)
-	if err != nil {
-		return err
-	}
-	updated, changed, err := patchSkillsSelection(data, encodeSkillSelectionList(selected), encodeSkillSelectionList(always))
-	if err != nil {
-		return fmt.Errorf("update config %s: %w", path, err)
-	}
-	if !changed {
-		return nil
-	}
-	if !exists {
-		mode = 0o600
-	}
-	if err := writeRuntimeConfigAtomically(path, updated, mode); err != nil {
-		return fmt.Errorf("write config %s: %w", path, err)
-	}
-	return nil
+	return w.updateConfig(func(data []byte) ([]byte, error) {
+		updated, _, err := patchSkillsSelection(data, encodeSkillSelectionList(selected), encodeSkillSelectionList(always))
+		return updated, err
+	})
 }
 
 func patchSkillsSelection(data []byte, selectedValue, alwaysValue string) ([]byte, bool, error) {

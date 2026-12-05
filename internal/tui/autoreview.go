@@ -868,7 +868,8 @@ func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, cur
 }
 
 func (h uiAutoreviewHost) PersistAutoreviewPreference(enabled bool) {
-	writer, main := h.ui.runtimePreferenceTarget()
+	preferences, main := h.ui.runtimePreferenceTarget()
+	writer := preferences.Autoreview
 	if writer == nil || !main {
 		return
 	}
@@ -878,7 +879,8 @@ func (h uiAutoreviewHost) PersistAutoreviewPreference(enabled bool) {
 }
 
 func (h uiAutoreviewHost) PersistAutoreviewModel(provider, model string) {
-	writer, main := h.ui.runtimePreferenceTarget()
+	preferences, main := h.ui.runtimePreferenceTarget()
+	writer := preferences.Autoreview
 	if writer == nil || !main {
 		return
 	}
@@ -888,7 +890,8 @@ func (h uiAutoreviewHost) PersistAutoreviewModel(provider, model string) {
 }
 
 func (h uiAutoreviewHost) PersistAutoreviewRuns(runs int) {
-	writer, main := h.ui.runtimePreferenceTarget()
+	preferences, main := h.ui.runtimePreferenceTarget()
+	writer := preferences.Autoreview
 	if writer == nil || !main {
 		return
 	}

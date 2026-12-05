@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"qcode/internal/settings"
 )
 
 // UserConfigPath returns the path to the current user's qcode config.toml.
@@ -30,7 +32,7 @@ func NewRuntimePreferenceWriterForPath(path string) *RuntimePreferenceWriter {
 // (for example "~/.config/qcode/openai.key").
 func DefaultAPIKeyPath(provider string) (string, error) {
 	provider = strings.TrimSpace(provider)
-	if !validInstanceName(provider) {
+	if !settings.ValidProviderName(provider) {
 		return "", fmt.Errorf("invalid provider name %q", provider)
 	}
 	home, err := os.UserHomeDir()
@@ -131,57 +133,26 @@ func (w *RuntimePreferenceWriter) PersistProviderConnection(provider string, bas
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if strings.TrimSpace(w.path) == "" {
-		return errors.New("runtime preference path is empty")
-	}
-	path := filepath.Clean(w.path)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create user config directory %s: %w", filepath.Dir(path), err)
-	}
-
-	data, mode, exists, err := readRuntimeConfig(path)
-	if err != nil {
-		return err
-	}
-
-	changed := false
-	if baseURL != nil {
-		trimmed := strings.TrimSpace(*baseURL)
-		updated, fieldChanged, err := patchProviderProfile(data, provider, "base_url", optionalTOMLString(trimmed))
-		if err != nil {
-			return fmt.Errorf("update config %s: %w", path, err)
-		}
-		data = updated
-		changed = changed || fieldChanged
-	}
-	if apiKeyPath != nil {
-		trimmed := strings.TrimSpace(*apiKeyPath)
-		updated, fieldChanged, err := patchProviderProfile(data, provider, "api_key_path", optionalTOMLString(trimmed))
-		if err != nil {
-			return fmt.Errorf("update config %s: %w", path, err)
-		}
-		data = updated
-		changed = changed || fieldChanged
-		if trimmed != "" {
-			updated, keyChanged, err := patchProviderProfile(data, provider, "api_key", nil)
+	return w.updateConfig(func(data []byte) ([]byte, error) {
+		var err error
+		if baseURL != nil {
+			data, _, err = patchProviderProfile(data, provider, "base_url", optionalTOMLString(strings.TrimSpace(*baseURL)))
 			if err != nil {
-				return fmt.Errorf("update config %s: %w", path, err)
+				return nil, err
 			}
-			data = updated
-			changed = changed || keyChanged
 		}
-	}
-
-	if !changed {
-		return nil
-	}
-	if !exists {
-		mode = 0o600
-	}
-	if err := writeRuntimeConfigAtomically(path, data, mode); err != nil {
-		return fmt.Errorf("write config %s: %w", path, err)
-	}
-	return nil
+		if apiKeyPath != nil {
+			path := strings.TrimSpace(*apiKeyPath)
+			data, _, err = patchProviderProfile(data, provider, "api_key_path", optionalTOMLString(path))
+			if err != nil {
+				return nil, err
+			}
+			if path != "" {
+				data, _, err = patchProviderProfile(data, provider, "api_key", nil)
+			}
+		}
+		return data, err
+	})
 }
 
 // PersistSandbox records the Linux sandbox toggle in the user config.
