@@ -448,3 +448,22 @@ func TestInterruptReaderForwardsHistoryBoundariesWhileEditing(t *testing.T) {
 		}
 	}
 }
+
+func TestModifiedEnterPrefixIsNarrow(t *testing.T) {
+	// Supported modified-Enter partials buffer until the terminator.
+	for _, prefix := range []string{
+		"\x1b[13", "\x1b[13;", "\x1b[13;2",
+		"\x1b[27", "\x1b[27;", "\x1b[27;5", "\x1b[27;5;", "\x1b[27;5;1", "\x1b[27;5;13",
+	} {
+		if !isKnownSequencePrefix([]byte(prefix)) {
+			t.Fatalf("prefix %q should buffer", prefix)
+		}
+	}
+	// Unrelated numeric CSIs (e.g. Delete) must not buffer indefinitely;
+	// the line editor reassembles those via its remainder buffer.
+	for _, prefix := range []string{"\x1b[3", "\x1b[3;", "\x1b[3;5", "\x1b[5;5", "\x1b[6"} {
+		if isModifiedEnterPrefix([]byte(prefix)) {
+			t.Fatalf("prefix %q must not be treated as modified-Enter", prefix)
+		}
+	}
+}

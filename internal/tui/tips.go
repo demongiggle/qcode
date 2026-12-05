@@ -44,6 +44,7 @@ var tipTexts = []string{
 	"Move through your draft with Left/Right; Home/End or Ctrl+A/E jump to the line ends.",
 	"Use Ctrl/Alt+Left/Right or Alt+B/F to move by word; Ctrl+W deletes the previous word.",
 	"Long drafts wrap upward at word boundaries with indented continuation rows.",
+	"Press Shift+Enter or Ctrl+Enter for a newline; Enter sends the prompt.",
 	"Press Up/Down at the prompt to recall earlier input and return to your unfinished draft.",
 	"In pickers type to filter, move with Up/Down or PgUp/PgDn, Enter to apply, Esc to go back, Ctrl+C to cancel all.",
 	"Run `/compact` to summarize old context; watch STEP, CTX % left, and MODE PLAN in the status bar.",

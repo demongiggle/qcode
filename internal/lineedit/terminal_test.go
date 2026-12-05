@@ -264,3 +264,52 @@ func TestSubmissionKeyTabEnterAndPaste(t *testing.T) {
 		})
 	}
 }
+
+func TestModifiedEnterInsertsNewline(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"shift-enter-csi", "hello\x1b[13;2uworld\r", "hello\nworld"},
+		{"ctrl-enter-csi", "hello\x1b[13;5uworld\r", "hello\nworld"},
+		{"ctrl-shift-enter", "a\x1b[13;6ub\r", "a\nb"},
+		{"alt-enter-cr", "a\x1b\rb\r", "a\nb"},
+		{"alt-enter-lf", "a\x1b\nb\r", "a\nb"},
+		{"ctrl-j", "a\nb\r", "a\nb"},
+		{"modify-other-keys", "a\x1b[27;5;13~b\r", "a\nb"},
+		{"multi-break", "one\x1b[13;2utwo\x1b[13;5uthree\r", "one\ntwo\nthree"},
+		{"unicode", "你好\x1b[13;2u世界\r", "你好\n世界"},
+		{"plain-csi-enter-submits", "hi\x1b[13u", "hi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terminal := NewTerminal(readWriter{keyReader{strings.NewReader(tc.input)}, io.Discard}, "> ")
+			line, err := terminal.ReadLine()
+			if err != nil || line != tc.want {
+				t.Fatalf("ReadLine() = %q, %v; want %q", line, err, tc.want)
+			}
+			if terminal.SubmissionKey != '\r' {
+				t.Fatalf("SubmissionKey = %q, want %q", terminal.SubmissionKey, '\r')
+			}
+		})
+	}
+}
+
+func TestModifiedEnterRespectsMaxLength(t *testing.T) {
+	terminal := NewTerminal(readWriter{keyReader{strings.NewReader("")}, io.Discard}, "> ")
+	terminal.AutoCompleteCallback = func(line string, pos int, key rune) (string, int, bool) {
+		// Mimic composer: claim newline but enforce cap like production.
+		if key == '\n' {
+			if len([]rune(line)) >= MaxLineLength {
+				return line, pos, false
+			}
+			newLine := line[:pos] + "\n" + line[pos:]
+			return newLine, pos + 1, true
+		}
+		return line, pos, false
+	}
+	terminal.line = []rune(strings.Repeat("x", MaxLineLength))
+	terminal.pos = len(terminal.line)
+	terminal.handleKey('\n')
+	if len(terminal.line) != MaxLineLength {
+		t.Fatalf("newline bypassed length cap: len=%d", len(terminal.line))
+	}
+}

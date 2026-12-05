@@ -155,6 +155,80 @@ var (
 	pasteEnd   = []byte{keyEscape, '[', '2', '0', '1', '~'}
 )
 
+// parseModifiedEnter maps Shift+Enter and Ctrl+Enter terminal sequences to a
+// newline so they insert a line break instead of submitting the prompt.
+// It reports ok=false when b is not a complete modified-Enter sequence;
+// partial sequences return RuneError from the caller via the generic
+// incomplete-sequence path so the editor waits for the terminator.
+func parseModifiedEnter(b []byte) (key rune, rest []byte, ok bool) {
+	// Alt+Enter is ESC followed by CR or LF. Plain ESC alone is incomplete
+	// and falls through to the generic handler.
+	if len(b) >= 2 && b[0] == keyEscape && (b[1] == '\r' || b[1] == '\n') {
+		return '\n', b[2:], true
+	}
+	// Kitty/xterm CSI u: ESC [ 13 [; modifier] u (or ~). Plain ESC[13u
+	// submits like Enter; any modifier (Shift=2, Alt=3, Ctrl=5, etc.)
+	// inserts a newline.
+	if len(b) >= 5 && b[0] == keyEscape && b[1] == '[' && b[2] == '1' && b[3] == '3' {
+		if b[4] == 'u' || b[4] == '~' {
+			return keyEnter, b[5:], true
+		}
+		if len(b) >= 7 && b[4] == ';' {
+			for i := 5; i < len(b); i++ {
+				if b[i] == 'u' || b[i] == '~' {
+					mod := string(b[5:i])
+					if mod == "1" {
+						return keyEnter, b[i+1:], true
+					}
+					if isDigits(mod) {
+						return '\n', b[i+1:], true
+					}
+					return 0, nil, false
+				}
+				if b[i] < '0' || b[i] > '9' {
+					break
+				}
+			}
+		}
+	}
+	// xterm modifyOtherKeys: ESC [ 27 ; modifier ; 13 ~ (Enter with modifiers).
+	// Plain modifier 1 submits; Shift/Ctrl/Alt variants insert a newline.
+	if len(b) >= 6 && b[0] == keyEscape && b[1] == '[' && b[2] == '2' && b[3] == '7' && b[4] == ';' {
+		semi := -1
+		for i := 5; i < len(b); i++ {
+			if b[i] == ';' {
+				semi = i
+				break
+			}
+			if b[i] < '0' || b[i] > '9' {
+				break
+			}
+		}
+		if semi > 0 && semi+3 < len(b) && b[semi+1] == '1' && b[semi+2] == '3' && (b[semi+3] == '~' || b[semi+3] == 'u') {
+			mod := string(b[5:semi])
+			if mod == "1" {
+				return keyEnter, b[semi+4:], true
+			}
+			if isDigits(mod) {
+				return '\n', b[semi+4:], true
+			}
+		}
+	}
+	return 0, nil, false
+}
+
+func isDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // bytesToKey tries to parse a key sequence from b. If successful, it returns
 // the key and the remainder of the input. Otherwise it returns utf8.RuneError.
 func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
@@ -293,6 +367,16 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 		return keyPasteStart, b[6:]
 	}
 
+	if !pasteActive {
+		if key, rest, ok := parseModifiedEnter(b); ok {
+			return key, rest
+		}
+	}
+
+	// parseModifiedEnter reports Shift+Enter and Ctrl+Enter variants as a
+	// newline so they insert a line break instead of submitting the prompt.
+	// Plain Enter keeps submitting through keyEnter.
+
 	// If we get here then we have a key that we don't recognise, or a
 	// partial sequence. It's not clear how one should find the end of a
 	// sequence without knowing them all, but it seems that [a-zA-Z~] only
@@ -400,6 +484,11 @@ func (t *Terminal) clearLineToRight() {
 }
 
 const maxLineLength = 4096
+
+// MaxLineLength is the maximum number of editable runes in the prompt.
+// CompleteSlashCommand enforces the same cap as the line editor so a
+// newline inserted via autocomplete cannot bypass it.
+const MaxLineLength = maxLineLength
 
 func (t *Terminal) setLine(newLine []rune, newPos int) {
 	t.line = newLine
@@ -691,6 +780,13 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 		t.advanceCursor(visualLength(t.prompt))
 		t.clearAndRepaintLinePlusNPrevious(t.maxLine)
 	default:
+		// Shift+Enter / Ctrl+Enter (and Ctrl+J) insert a line break
+		// instead of submitting. Enforce the length cap before invoking
+		// autocomplete so plain LF has a deterministic path even when a
+		// callback is installed.
+		if key == '\n' && t.editableLength() >= maxLineLength {
+			return
+		}
 		if t.AutoCompleteCallback != nil {
 			prefix := string(t.line[:t.pos])
 			suffix := string(t.line[t.pos:])
@@ -703,6 +799,10 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 				t.replaceLine([]rune(newLine), utf8.RuneCount([]byte(newLine)[:newPos]))
 				return
 			}
+		}
+		if key == '\n' {
+			t.addKeyToLine('\n')
+			return
 		}
 		if !isPrintable(key) {
 			return

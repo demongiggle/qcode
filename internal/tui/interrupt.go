@@ -540,5 +540,49 @@ func isKnownSequencePrefix(input []byte) bool {
 			return true
 		}
 	}
+	// Buffer only strict prefixes of the supported Shift+Enter / Ctrl+Enter
+	// encodings (CSI 13;mod u/~ and CSI 27;mod;13~/u) so those bytes stay
+	// atomic until the terminator arrives. Other incomplete numeric CSIs
+	// (e.g. Delete) keep the legacy behavior of forwarding byte-by-byte;
+	// the line editor reassembles them via its remainder buffer.
+	if isModifiedEnterPrefix(input) {
+		return true
+	}
+	return false
+}
+
+// isModifiedEnterPrefix reports whether input is a strict prefix of a
+// supported modified-Enter sequence. Modifiers are single digits 1-8 in
+// practice; longer digit runs still reassemble in the line editor via its
+// remainder buffer, so they do not need to be buffered here.
+func isModifiedEnterPrefix(input []byte) bool {
+	s := string(input)
+	// Complete sequences handled by parseModifiedEnter in lineedit:
+	//   ESC[13u, ESC[13;{m}u, ESC[13;{m}~, ESC[27;{m};13~, ESC[27;{m};13u
+	// where {m} is 1-8. Only strict prefixes buffer.
+	candidates := []string{
+		"\x1b[13u",
+		"\x1b[13;1u", "\x1b[13;2u", "\x1b[13;3u", "\x1b[13;4u",
+		"\x1b[13;5u", "\x1b[13;6u", "\x1b[13;7u", "\x1b[13;8u",
+		"\x1b[13;1~", "\x1b[13;2~", "\x1b[13;3~", "\x1b[13;4~",
+		"\x1b[13;5~", "\x1b[13;6~", "\x1b[13;7~", "\x1b[13;8~",
+	}
+	for m := '1'; m <= '8'; m++ {
+		mod := string([]rune{m})
+		candidates = append(candidates,
+			"\x1b[27;"+mod+";13~",
+			"\x1b[27;"+mod+";13u",
+		)
+	}
+	for _, c := range candidates {
+		if len(s) < len(c) && c[:len(s)] == s {
+			// Only treat inputs that actually look like the start of a
+			// modified-Enter sequence; lone ESC / ESC[ are already covered
+			// above by existing prefix checks.
+			if len(s) >= 3 {
+				return true
+			}
+		}
+	}
 	return false
 }

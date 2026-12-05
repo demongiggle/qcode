@@ -463,6 +463,28 @@ func (c *InputController) CompleteSlashCommand(line string, pos int, key rune) (
 		c.RememberDraft(completed)
 		return completed, len(completed), true
 	}
+	if key == '\n' {
+		// Shift+Enter / Ctrl+Enter inserts a line break instead of
+		// submitting. Update the slash menu (a newline hides it) and keep
+		// the draft so the multiline prompt survives repaints.
+		// Enforce the same length cap as the line editor so autocomplete
+		// cannot bypass it; the editor also checks before invoking us.
+		if pos < 0 || pos > len(line) {
+			return line, pos, false
+		}
+		if len([]rune(line)) >= lineedit.MaxLineLength {
+			if host != nil {
+				host.UpdateCommandMenu(line)
+			}
+			return line, pos, false
+		}
+		newLine := line[:pos] + "\n" + line[pos:]
+		if host != nil {
+			host.UpdateCommandMenu(newLine)
+		}
+		c.RememberDraft(newLine)
+		return newLine, pos + 1, true
+	}
 	if key < 32 || key >= 0xd800 || pos < 0 || pos > len(line) {
 		return line, pos, false
 	}
