@@ -719,53 +719,30 @@ func (u *UI) processPendingInteractions(ctx context.Context) bool {
 }
 
 func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
-	tabPending := u.inputController.HasPendingTab()
-	trimmedMemo := strings.TrimSpace(line)
-	if trimmedMemo == "/memo" || strings.HasPrefix(trimmedMemo, "/memo ") || strings.HasPrefix(trimmedMemo, "/memo\t") {
-		u.handleMemoCommand(ctx, trimmedMemo)
-		return false
-	}
-	if !tabPending {
-		u.inputController.ClearDraft(u.activeAgent)
-	}
 	fullLine := line
 	line = strings.TrimSpace(line)
-	if line == "" {
-		return false
-	}
-	u.clearRemoteLogin()
-	if line == "/resume" || strings.HasPrefix(line, "/resume ") {
-		fields := strings.Fields(line)
-		if len(fields) > 2 {
-			u.view.PrintSystemMessage(yellow + "Usage: /resume [session-id]" + reset)
-		} else if len(fields) == 2 {
-			u.resumeSessionID(fields[1])
-		} else {
-			u.resumeSession()
+	command := parseSlashCommand(line)
+	presentation := command.presentation()
+	if presentation != commandPreserveDraft {
+		if !u.inputController.HasPendingTab() {
+			u.inputController.ClearDraft(u.activeAgent)
 		}
-		return false
-	}
-	historyFields := strings.Fields(line)
-	if len(historyFields) > 0 && historyFields[0] == "/history" {
-		if len(historyFields) != 1 {
-			u.view.PrintSystemMessage(yellow + "Usage: /history" + reset)
-		} else {
-			u.showHistory(ctx)
+		if line == "" {
+			return false
 		}
-		return false
+		u.clearRemoteLogin()
 	}
-	// Slash commands and the synchronous runner echo here. Manager prompts are
-	// echoed when the agent starts engaging with them, so steered and queued
-	// text stays out of the transcript while pending.
-	if u.manager == nil || strings.HasPrefix(line, "/") {
-		u.echoLine(u.activeAgent, fullLine)
+	if presentation == commandEcho {
+		// Slash commands and the synchronous runner echo here. Manager prompts
+		// echo when the agent starts engaging, so pending input stays out of
+		// the transcript.
+		if u.manager == nil || strings.HasPrefix(line, "/") {
+			u.echoLine(u.activeAgent, fullLine)
+		}
+		u.termView().ResetPage()
 	}
-	u.termView().ResetPage()
-	switch u.dispatchCommand(ctx, line) {
-	case commandHandled:
-		return false
-	case commandExit:
-		return true
+	if command.spec != nil {
+		return command.spec.run(u, ctx, command) == commandExit
 	}
 	u.view.responseWriter.ResetDiffs()
 	if u.manager != nil {
