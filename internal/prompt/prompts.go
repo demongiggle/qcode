@@ -111,11 +111,13 @@ is archived to the transcript and cleared when the next request starts, so
 the next request creates a new list. Keep titles short (one line each) and
 statuses current: add items as the work grows, flip an item to doing when
 you start it, and mark it done (todo_done, or todo_update with status done)
-when finished. Call these tools only when the list changes (add, remove,
-rename, or status flip); do not resend unchanged state every turn. Use /todo
-show expectations: the latest checklist is reviewable by the user at any
-time, so keep it accurate. These tools are unavailable in Plan and Skill Plan
-modes.`
+when finished. Before giving your final response, review the checklist and
+mark every completed item done so no finished work stays in todo or doing;
+leave an item incomplete only if it is genuinely unfinished or blocked. Call
+these tools only when the list changes (add, remove, rename, or status flip);
+do not resend unchanged state every turn. Use /todo show expectations: the
+latest checklist is reviewable by the user at any time, so keep it accurate.
+These tools are unavailable in Plan and Skill Plan modes.`
 
 // AutoreviewSuffix tells main when automatic code review applies and how to
 // opt out. It is appended only while /autoreview is enabled so read-only
@@ -318,7 +320,7 @@ const (
 	InteractiveQuestionsTool   = "Ask the user one focused blocking question when its answer will avoid several broad workspace searches or resolve an important ambiguity. The answer is returned so you can continue the current request."
 	TodoAddTool                = "Add one execution checklist item in status todo. Use it when multi-step work grows; keep titles short. The updated checklist is returned."
 	TodoUpdateTool             = "Rename an execution checklist item and/or flip its status. Call it only when the title or status actually changes; the updated checklist is returned."
-	TodoDoneTool               = "Mark one execution checklist item as done. Call it once per finished item; the updated checklist is returned."
+	TodoDoneTool               = "Mark one execution checklist item as done. Call it once per finished item before giving your final response; the updated checklist is returned."
 	ListAgentsTool             = "List the other agent sessions and their current task status. Available only to the main agent."
 	SearchAgentWorkTool        = "Search all recorded agent tasks and findings in this session, including earlier work and closed agents. Results are excerpts of reference data. Use an empty query to browse, agent_id to filter, and next_offset for further pages. Available only to the main agent."
 	ConsultAgentsTool          = "Ask several distinct agents focused questions about their previous work. All requests are submitted asynchronously before waiting for their specific replies. The configured agent timeout includes queue time. Returns individual completed, timed_out, failed, or cancelled outcomes; use successful replies and continue despite other failures. Available only to the main agent."
