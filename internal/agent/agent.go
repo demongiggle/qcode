@@ -18,7 +18,6 @@ import (
 	"qcode/internal/question"
 	"qcode/internal/redaction"
 	"qcode/internal/session"
-	"qcode/internal/tools"
 	"qcode/internal/trace"
 )
 
@@ -67,15 +66,6 @@ type Agent struct {
 	progressRecorder   func(*session.Progress)
 	progress           *session.Progress
 	progressTask       *trace.Task
-}
-
-// Toolset is the complete tool boundary used by the agent loop. Production and
-// demo implementations can provide the same schemas with different execution
-// behavior without adding mode-specific branches to the loop.
-type Toolset interface {
-	Schemas() []llm.Tool
-	EnabledSchemas() []llm.Tool
-	ExecuteDetailed(context.Context, llm.ToolCall) (llm.ToolResult, error)
 }
 
 // releaseContext runs only after the runner returns (or while it is idle).
@@ -298,16 +288,7 @@ func (a *Agent) ToolNames() []string {
 		}
 		return append(names, "propose_skill")
 	}
-	var names []string
-	if configurable, ok := a.tools.(interface{ ToolNames() []string }); ok {
-		names = configurable.ToolNames()
-	} else if registry, ok := a.tools.(*tools.Registry); ok {
-		names = registry.ToolNames()
-	} else {
-		for _, tool := range a.tools.Schemas() {
-			names = append(names, tool.Name)
-		}
-	}
+	names := toolNames(a.tools)
 	if a.InteractiveMode() && a.interactiveAvailable.Load() {
 		names = append(names, "ask_questions")
 	}
@@ -328,17 +309,7 @@ func (a *Agent) ToggleTool(name string, enabled bool) {
 		return
 	}
 	defer a.invalidateContextUsage()
-	if configurable, ok := a.tools.(interface{ ToggleTool(string, bool) }); ok {
-		configurable.ToggleTool(name, enabled)
-		return
-	}
-	if registry, ok := a.tools.(*tools.Registry); ok {
-		if enabled {
-			registry.EnableTool(name)
-		} else {
-			registry.DisableTool(name)
-		}
-	}
+	toggleTool(a.tools, name, enabled)
 }
 
 // ToolEnabled reports whether a tool is currently enabled.
@@ -356,18 +327,7 @@ func (a *Agent) ToolEnabled(name string) bool {
 	if name == "ask_questions" {
 		return a.InteractiveMode() && a.interactiveAvailable.Load()
 	}
-	if configurable, ok := a.tools.(interface{ ToolEnabled(string) bool }); ok {
-		return configurable.ToolEnabled(name)
-	}
-	if registry, ok := a.tools.(*tools.Registry); ok {
-		return registry.IsToolEnabled(name)
-	}
-	for _, tool := range a.tools.EnabledSchemas() {
-		if tool.Name == name {
-			return true
-		}
-	}
-	return false
+	return toolEnabled(a.tools, name)
 }
 
 // RunShell executes a user-requested command through the agent's shell tool,

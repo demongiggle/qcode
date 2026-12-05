@@ -724,35 +724,12 @@ func (t *modeToolset) ToolNames() []string {
 	}
 	return names
 }
-func toolNames(t Toolset) []string {
-	if named, ok := t.(interface{ ToolNames() []string }); ok {
-		return named.ToolNames()
-	}
-	result := make([]string, 0, len(t.Schemas()))
-	for _, schema := range t.Schemas() {
-		result = append(result, schema.Name)
-	}
-	return result
-}
 
 func (t *modeToolset) ToggleTool(name string, enabled bool) {
 	if (t.owner.PlanMode() || t.owner.SkillPlanMode()) && !t.owner.modeAllowedTool(name) {
 		return
 	}
-	if configurable, ok := t.base.(interface{ ToggleTool(string, bool) }); ok {
-		configurable.ToggleTool(name, enabled)
-		return
-	}
-	if configurable, ok := t.base.(interface {
-		EnableTool(string)
-		DisableTool(string)
-	}); ok {
-		if enabled {
-			configurable.EnableTool(name)
-		} else {
-			configurable.DisableTool(name)
-		}
-	}
+	toggleTool(t.base, name, enabled)
 }
 
 func (t *modeToolset) ToolEnabled(name string) bool {
@@ -763,15 +740,7 @@ func (t *modeToolset) ToolEnabled(name string) bool {
 	if (t.owner.PlanMode() || t.owner.SkillPlanMode()) && !t.owner.modeAllowedTool(name) {
 		return false
 	}
-	if configurable, ok := t.base.(interface{ ToolEnabled(string) bool }); ok {
-		return configurable.ToolEnabled(name)
-	}
-	for _, schema := range t.base.EnabledSchemas() {
-		if schema.Name == name {
-			return true
-		}
-	}
-	return false
+	return toolEnabled(t.base, name)
 }
 
 func (t *modeToolset) SaveTools() json.RawMessage {
