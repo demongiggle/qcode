@@ -231,31 +231,36 @@ func (r *Registry) EnabledSchemas() []llm.Tool {
 	return result
 }
 
-// EnableTool re-enables a previously disabled tool.
-func (r *Registry) EnableTool(name string) {
+// ToggleTool changes whether a registered tool is advertised and executable.
+func (r *Registry) ToggleTool(name string, enabled bool) {
 	r.toolMu.Lock()
 	defer r.toolMu.Unlock()
-	delete(r.disabled, name)
-	r.updateSandboxNetworkAccessLocked()
-}
-
-// DisableTool prevents a tool from being advertised or executed.
-func (r *Registry) DisableTool(name string) {
-	r.toolMu.Lock()
-	defer r.toolMu.Unlock()
-	if r.disabled == nil {
-		r.disabled = make(map[string]bool)
+	if enabled {
+		delete(r.disabled, name)
+	} else {
+		if r.disabled == nil {
+			r.disabled = make(map[string]bool)
+		}
+		r.disabled[name] = true
 	}
-	r.disabled[name] = true
 	r.updateSandboxNetworkAccessLocked()
 }
 
-// IsToolEnabled reports whether a tool is currently enabled.
-func (r *Registry) IsToolEnabled(name string) bool {
+// ToolEnabled reports whether the tool has been left enabled.
+func (r *Registry) ToolEnabled(name string) bool {
 	r.toolMu.RLock()
 	defer r.toolMu.RUnlock()
 	return !r.disabled[name]
 }
+
+// EnableTool re-enables a previously disabled tool.
+func (r *Registry) EnableTool(name string) { r.ToggleTool(name, true) }
+
+// DisableTool prevents a tool from being advertised or executed.
+func (r *Registry) DisableTool(name string) { r.ToggleTool(name, false) }
+
+// IsToolEnabled reports whether a tool is currently enabled.
+func (r *Registry) IsToolEnabled(name string) bool { return r.ToolEnabled(name) }
 
 // ToolNames returns the names of all registered tools in registration order.
 func (r *Registry) ToolNames() []string {
@@ -276,7 +281,7 @@ func (r *Registry) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (Exec
 	if err := ctx.Err(); err != nil {
 		return ExecutionResult{}, err
 	}
-	if !r.IsToolEnabled(call.Name) {
+	if !r.ToolEnabled(call.Name) {
 		return ExecutionResult{}, fmt.Errorf("tool %q is disabled; the user must enable it through /tool for this session", call.Name)
 	}
 	if r.mcp != nil {

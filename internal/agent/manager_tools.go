@@ -31,40 +31,15 @@ func (t *managedToolset) ResetSession() {
 }
 
 func (t *managedToolset) ToolNames() []string {
-	if configurable, ok := t.base.(interface{ ToolNames() []string }); ok {
-		return configurable.ToolNames()
-	}
-	tools := t.base.Schemas()
-	names := make([]string, len(tools))
-	for i, tool := range tools {
-		names[i] = tool.Name
-	}
-	return names
+	return toolNames(t.base)
 }
 
 func (t *managedToolset) ToggleTool(name string, enabled bool) {
-	if configurable, ok := t.base.(interface {
-		EnableTool(string)
-		DisableTool(string)
-	}); ok {
-		if enabled {
-			configurable.EnableTool(name)
-		} else {
-			configurable.DisableTool(name)
-		}
-	}
+	toggleTool(t.base, name, enabled)
 }
 
 func (t *managedToolset) ToolEnabled(name string) bool {
-	if configurable, ok := t.base.(interface{ IsToolEnabled(string) bool }); ok {
-		return configurable.IsToolEnabled(name)
-	}
-	for _, tool := range t.base.EnabledSchemas() {
-		if tool.Name == name {
-			return true
-		}
-	}
-	return false
+	return toolEnabled(t.base, name)
 }
 
 func (t *managedToolset) Schemas() []llm.Tool {
