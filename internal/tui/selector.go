@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"unicode/utf8"
+
+	"qcode/internal/lineedit"
 )
 
 const (
@@ -21,6 +23,28 @@ const (
 )
 
 func readSelectorKey(in io.Reader) (string, error) {
+	for {
+		key, err := readRawSelectorKey(in)
+		if err != nil {
+			return "", err
+		}
+		if len(key) >= 3 && key[0] == 27 && key[1] == '[' {
+			if decoded, ok := lineedit.ParseEnhancedKey([]byte(key)); ok {
+				switch decoded.Kind {
+				case lineedit.EnhancedIgnore:
+					continue
+				case lineedit.EnhancedEscape:
+					return "\x1b", nil
+				case lineedit.EnhancedBytes:
+					return string(decoded.Bytes), nil
+				}
+			}
+		}
+		return key, nil
+	}
+}
+
+func readRawSelectorKey(in io.Reader) (string, error) {
 	var first [1]byte
 	if _, err := io.ReadFull(in, first[:]); err != nil {
 		return "", err

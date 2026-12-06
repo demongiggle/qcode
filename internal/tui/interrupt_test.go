@@ -449,21 +449,210 @@ func TestInterruptReaderForwardsHistoryBoundariesWhileEditing(t *testing.T) {
 	}
 }
 
-func TestModifiedEnterPrefixIsNarrow(t *testing.T) {
-	// Supported modified-Enter partials buffer until the terminator.
-	for _, prefix := range []string{
-		"\x1b[13", "\x1b[13;", "\x1b[13;2",
-		"\x1b[27", "\x1b[27;", "\x1b[27;5", "\x1b[27;5;", "\x1b[27;5;1", "\x1b[27;5;13",
-	} {
-		if !isKnownSequencePrefix([]byte(prefix)) {
-			t.Fatalf("prefix %q should buffer", prefix)
+func TestInterruptReaderHandlesEnhancedCtrlC(t *testing.T) {
+	sequences := []struct {
+		name string
+		seq  string
+	}{
+		{name: "kitty-csi-u", seq: "\x1b[99;5u"},
+		{name: "kitty-numlock", seq: "\x1b[99;133u"},
+		{name: "kitty-capslock", seq: "\x1b[99;69u"},
+		{name: "kitty-event-press", seq: "\x1b[99;5:1u"},
+		{name: "kitty-base-layout", seq: "\x1b[1089::99;5u"},
+		{name: "xterm-modify-other-keys", seq: "\x1b[27;5;99~"},
+		{name: "xterm-capslock-upper", seq: "\x1b[27;5;67~"},
+	}
+	for _, tc := range sequences {
+		for _, split := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/split=%v", tc.name, split), func(t *testing.T) {
+				// Active task: cancels without forwarding bytes.
+				reader := newInterruptReader(nil)
+				cancelled := false
+				reader.setCancel(func() { cancelled = true })
+				if split {
+					for _, b := range []byte(tc.seq) {
+						reader.route([]byte{b})
+					}
+				} else {
+					reader.route([]byte(tc.seq))
+				}
+				if !cancelled {
+					t.Fatalf("%s did not cancel active task", tc.name)
+				}
+				select {
+				case leaked := <-reader.data:
+					t.Fatalf("%s leaked byte %q to editor", tc.name, leaked)
+				default:
+				}
+
+				// Idle: clears draft (Ctrl+U + CR) without exiting.
+				idle := newInterruptReader(nil)
+				if split {
+					for _, b := range []byte(tc.seq) {
+						idle.route([]byte{b})
+					}
+				} else {
+					idle.route([]byte(tc.seq))
+				}
+				got := make([]byte, 2)
+				if _, err := io.ReadFull(idle, got); err != nil {
+					t.Fatal(err)
+				}
+				if got[0] != ctrlU || got[1] != '\r' {
+					t.Fatalf("idle %s routed as %v, want [%d %d]", tc.name, got, ctrlU, '\r')
+				}
+			})
 		}
 	}
-	// Unrelated numeric CSIs (e.g. Delete) must not buffer indefinitely;
-	// the line editor reassembles those via its remainder buffer.
-	for _, prefix := range []string{"\x1b[3", "\x1b[3;", "\x1b[3;5", "\x1b[5;5", "\x1b[6"} {
-		if isModifiedEnterPrefix([]byte(prefix)) {
-			t.Fatalf("prefix %q must not be treated as modified-Enter", prefix)
-		}
+
+	// Key release must never trigger cancel or clear.
+	reader := newInterruptReader(nil)
+	cancelled := false
+	reader.setCancel(func() { cancelled = true })
+	reader.route([]byte("\x1b[99;5:3u"))
+	if cancelled {
+		t.Fatal("Ctrl+C key release cancelled active task")
+	}
+	select {
+	case leaked := <-reader.data:
+		t.Fatalf("release event leaked %q", leaked)
+	default:
+	}
+}
+
+func TestInterruptReaderHandlesEnhancedShortcutsAndEscape(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			reader := newInterruptReader(nil)
+			var queueCalls, todoCalls int
+			var tabDirs, pageDirs, scrollDirs []int
+			var boundaryArgs []bool
+			reader.setQueueHandler(func() { queueCalls++ })
+			reader.setTodoHandler(func() { todoCalls++ })
+			reader.setTabHandler(func(d int) { tabDirs = append(tabDirs, d) })
+			reader.setPageHandler(func(d int) { pageDirs = append(pageDirs, d) })
+			reader.setScrollHandler(func(d int) bool { scrollDirs = append(scrollDirs, d); return true })
+			reader.setHistoryBoundaryHandler(func(b bool) bool { boundaryArgs = append(boundaryArgs, b); return true })
+
+			stream := strings.Join([]string{
+				"\x1b[113;3u",     // Kitty Alt+q
+				"\x1b[113;4u",     // Kitty Alt+Shift+Q
+				"\x1b[27;3;113~",  // xterm Alt+q
+				"\x1b[116;3u",     // Kitty Alt+t
+				"\x1b[27;4;84~",   // xterm Alt+T
+				"\x1b[44;3u",      // Kitty Alt+,
+				"\x1b[46;3u",      // Kitty Alt+.
+				"\x1b[27;3;44~",   // xterm Alt+,
+				"\x1b[27;3;46~",   // xterm Alt+.
+				"\x1b[5;133~",     // Kitty Ctrl+PgUp with NumLock
+				"\x1b[6;133~",     // Kitty Ctrl+PgDn with NumLock
+				"\x1b[5;129~",     // Kitty PgUp with NumLock
+				"\x1b[6;129~",     // Kitty PgDn with NumLock
+				"\x1b[1;129A",     // Kitty Up with NumLock
+				"\x1b[1;129B",     // Kitty Down with NumLock
+				"\x1b[1;129H",     // Kitty Home with NumLock
+				"\x1b[1;129F",     // Kitty End with NumLock
+				"\x1b[27u",        // Kitty Esc -> 29 immediately
+				"\x1b[111;5u",     // Kitty Ctrl+O -> \x0f
+				"\x1b[27;5;111~",  // xterm Ctrl+O -> \x0f
+				"\x1b[13;2u",      // Kitty Shift+Enter -> \n
+				"\x1b[27;5;13~",   // xterm Ctrl+Enter -> \n
+				"\x1b[13;129u",    // Kitty plain Enter with NumLock -> \r
+			}, "")
+			if split {
+				for _, b := range []byte(stream) {
+					reader.route([]byte{b})
+				}
+			} else {
+				reader.route([]byte(stream))
+			}
+
+			if queueCalls != 3 {
+				t.Fatalf("queueCalls = %d, want 3", queueCalls)
+			}
+			if todoCalls != 2 {
+				t.Fatalf("todoCalls = %d, want 2", todoCalls)
+			}
+			if fmt.Sprint(tabDirs) != "[-1 1 -1 1 -1 1]" {
+				t.Fatalf("tabDirs = %v, want [-1 1 -1 1 -1 1]", tabDirs)
+			}
+			if fmt.Sprint(pageDirs) != "[1 -1]" {
+				t.Fatalf("pageDirs = %v, want [1 -1]", pageDirs)
+			}
+			if fmt.Sprint(scrollDirs) != "[1 -1]" {
+				t.Fatalf("scrollDirs = %v, want [1 -1]", scrollDirs)
+			}
+			if fmt.Sprint(boundaryArgs) != "[true false]" {
+				t.Fatalf("boundaryArgs = %v, want [true false]", boundaryArgs)
+			}
+			wantEditor := []byte{29, 0x0f, 0x0f, '\n', '\n', '\r'}
+			got := make([]byte, len(wantEditor))
+			if _, err := io.ReadFull(reader, got); err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != string(wantEditor) {
+				t.Fatalf("editor bytes = %q, want %q", got, wantEditor)
+			}
+		})
+	}
+}
+
+func TestInterruptReaderKeepsEnhancedSequencesLiteralInsidePaste(t *testing.T) {
+	reader := newInterruptReader(nil)
+	cancelled := false
+	reader.setCancel(func() { cancelled = true })
+	input := bracketedPasteStart + "\x1b[99;5u\x1b[27;5;99~" + bracketedPasteEnd
+	for _, b := range []byte(input) {
+		reader.route([]byte{b})
+	}
+	if cancelled {
+		t.Fatal("enhanced Ctrl+C inside bracketed paste triggered cancel")
+	}
+	got := make([]byte, len(input))
+	if _, err := io.ReadFull(reader, got); err != nil || string(got) != input {
+		t.Fatalf("paste = %q, err = %v; want %q", got, err, input)
+	}
+}
+
+func TestSelectorKeyDecodesEnhancedKeyboardSequences(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "kitty-ctrl-c", raw: "\x1b[99;5u", want: "\x03"},
+		{name: "kitty-ctrl-c-numlock", raw: "\x1b[99;133u", want: "\x03"},
+		{name: "xterm-ctrl-c", raw: "\x1b[27;5;99~", want: "\x03"},
+		{name: "kitty-escape", raw: "\x1b[27u", want: "\x1b"},
+		{name: "kitty-escape-numlock", raw: "\x1b[27;129u", want: "\x1b"},
+		{name: "xterm-escape", raw: "\x1b[27;1;27~", want: "\x1b"},
+		{name: "kitty-ctrl-u", raw: "\x1b[117;5u", want: "\x15"},
+		{name: "xterm-ctrl-u", raw: "\x1b[27;5;117~", want: "\x15"},
+		{name: "kitty-ctrl-d", raw: "\x1b[100;5u", want: "\x04"},
+		{name: "kitty-ctrl-x", raw: "\x1b[120;5u", want: "\x18"},
+		{name: "kitty-shift-space", raw: "\x1b[32;2u", want: " "},
+		{name: "xterm-shift-backspace", raw: "\x1b[27;2;127~", want: "\x7f"},
+		{name: "kitty-kp-enter", raw: "\x1b[57414u", want: "\r"},
+		{name: "kitty-arrow-numlock", raw: "\x1b[1;129B", want: "\x1b[B"},
+		{name: "kitty-pgdn-numlock", raw: "\x1b[6;129~", want: "\x1b[6~"},
+		{name: "skip-release-then-escape", raw: "\x1b[99;5:3u\x1b[27u", want: "\x1b"},
+	}
+
+	for _, tc := range cases {
+		t.Run("interruptReader/"+tc.name, func(t *testing.T) {
+			reader := newInterruptReader(nil)
+			reader.setRaw(true)
+			reader.route([]byte(tc.raw))
+			got, err := readSelectorKey(reader)
+			if err != nil || got != tc.want {
+				t.Fatalf("readSelectorKey(%q) = %q, %v; want %q", tc.raw, got, err, tc.want)
+			}
+		})
+		t.Run("plainReader/"+tc.name, func(t *testing.T) {
+			got, err := readSelectorKey(strings.NewReader(tc.raw))
+			if err != nil || got != tc.want {
+				t.Fatalf("readSelectorKey(%q) = %q, %v; want %q", tc.raw, got, err, tc.want)
+			}
+		})
 	}
 }

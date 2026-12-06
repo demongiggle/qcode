@@ -23,6 +23,7 @@ const (
 	altPreviousTab       = "\x1b,"
 	altNextTab           = "\x1b."
 	altQueuePanel        = "\x1bq"
+	altQueuePanelUpper   = "\x1bQ"
 	altTodoPanel         = "\x1bt"
 	altTodoPanelUpper    = "\x1bT"
 	bracketedPasteStart  = "\x1b[200~"
@@ -201,6 +202,12 @@ func (r *interruptReader) readSelectorEscapeTail() []byte {
 		return nil
 	}
 	tail := []byte{first}
+	if first == 'O' {
+		if next, ok := read(); ok {
+			tail = append(tail, next)
+		}
+		return tail
+	}
 	if first != '[' {
 		return tail
 	}
@@ -395,6 +402,23 @@ func (r *interruptReader) route(input []byte) {
 			input = input[1:]
 			continue
 		}
+		if decoded, ok := lineedit.ParseEnhancedKey(input); ok {
+			switch decoded.Kind {
+			case lineedit.EnhancedIgnore:
+				input = input[decoded.Consumed:]
+				continue
+			case lineedit.EnhancedEscape:
+				r.data <- 29
+				input = input[decoded.Consumed:]
+				continue
+			case lineedit.EnhancedBytes:
+				// Replace the enhanced sequence with its canonical legacy bytes
+				// so all downstream handlers (Ctrl+C, Alt+Q/T, tabs, paging,
+				// line editing) treat both encodings identically.
+				input = append(append([]byte(nil), decoded.Bytes...), input[decoded.Consumed:]...)
+				continue
+			}
+		}
 		if beginning, length, ok := matchHistoryBoundarySequence(input); ok && boundary != nil {
 			if !boundary(beginning) {
 				for _, key := range input[:length] {
@@ -404,7 +428,7 @@ func (r *interruptReader) route(input []byte) {
 			input = input[length:]
 			continue
 		}
-		if len(input) >= len(altQueuePanel) && string(input[:len(altQueuePanel)]) == altQueuePanel {
+		if len(input) >= len(altQueuePanel) && (string(input[:len(altQueuePanel)]) == altQueuePanel || string(input[:len(altQueuePanelUpper)]) == altQueuePanelUpper) {
 			if queue != nil {
 				queue()
 			}
@@ -483,6 +507,13 @@ func (r *interruptReader) route(input []byte) {
 			r.mu.Unlock()
 			return
 		}
+		if csiLen := lineedit.CompleteCSILength(input); csiLen > 0 {
+			for _, key := range input[:csiLen] {
+				r.data <- key
+			}
+			input = input[csiLen:]
+			continue
+		}
 		key := input[0]
 		input = input[1:]
 		if cancel != nil {
@@ -540,95 +571,11 @@ func isKnownSequencePrefix(input []byte) bool {
 			return true
 		}
 	}
-	// Buffer only strict prefixes of the supported Shift+Enter / Ctrl+Enter
-	// encodings (CSI 13;mod u/~ and CSI 27;mod;13~/u) so those bytes stay
-	// atomic until the terminator arrives. Other incomplete numeric CSIs
-	// (e.g. Delete) keep the legacy behavior of forwarding byte-by-byte;
-	// the line editor reassembles them via its remainder buffer.
-	if isModifiedEnterPrefix(input) {
+	// Buffer any incomplete CSI sequence (including Kitty CSI-u, xterm
+	// modifyOtherKeys CSI-27, and modified functional keys) so split reads
+	// stay atomic until the terminating final byte arrives.
+	if lineedit.IsIncompleteCSI(input) {
 		return true
 	}
 	return false
-}
-
-// isModifiedEnterPrefix reports whether input is a strict prefix of a
-// supported modified-Enter sequence. Modifiers are digits (2-8 in practice
-// for Shift/Ctrl/Alt combos, multi-digit when Meta/Super are involved), so
-// any digit run buffers here; the line editor reassembles the rest via its
-// remainder buffer.
-func isModifiedEnterPrefix(input []byte) bool {
-	s := string(input)
-	// Complete sequences handled by parseModifiedEnter in lineedit:
-	//   ESC[13u, ESC[13;{m}u, ESC[13;{m}~, ESC[27;{m};13~, ESC[27;{m};13u
-	// where {m} is one or more digits. Only strict prefixes buffer; lone
-	// ESC / ESC[ are already covered above by existing prefix checks.
-	if len(s) < 3 {
-		return false
-	}
-	// CSI 13 ... : ESC [ 1 3 [; digits]
-	if len(s) >= 3 && s[0] == 0x1b && s[1] == '[' && s[2] == '1' {
-		if s == "\x1b[1" {
-			return true
-		}
-		if len(s) >= 4 && s[3] == '3' {
-			if s == "\x1b[13" {
-				return true
-			}
-			if len(s) >= 5 && s[4] == ';' {
-				if s == "\x1b[13;" {
-					return true
-				}
-				// "\x1b[13;" + digits (strict prefix, terminator u/~ not yet seen)
-				digits := s[5:]
-				if len(digits) > 0 && allDigits(digits) {
-					return true
-				}
-			} else if len(s) == 4 {
-				// Already handled "\x1b[13" above; "\x1b[1X" with X != '3'
-				// is not a modified-Enter start.
-				return false
-			}
-		}
-	}
-	// CSI 27 ... : ESC [ 2 7 ; digits [; digits [; 1 3]]
-	if len(s) >= 4 && s[0] == 0x1b && s[1] == '[' && s[2] == '2' && s[3] == '7' {
-		if s == "\x1b[27" {
-			return true
-		}
-		if len(s) >= 5 && s[4] == ';' {
-			rest := s[5:]
-			if rest == "" {
-				return true
-			}
-			// Split modifier digits, then optional ";", ";1", ";13".
-			i := 0
-			for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
-				i++
-			}
-			if i == 0 {
-				return false
-			}
-			tail := rest[i:]
-			if tail == "" {
-				// "\x1b[27;{m}" — modifier complete, ";13~/u" still missing.
-				return true
-			}
-			if tail == ";" || tail == ";1" || tail == ";13" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func allDigits(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
