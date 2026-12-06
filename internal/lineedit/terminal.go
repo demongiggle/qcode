@@ -155,80 +155,6 @@ var (
 	pasteEnd   = []byte{keyEscape, '[', '2', '0', '1', '~'}
 )
 
-// parseModifiedEnter maps Shift+Enter and Ctrl+Enter terminal sequences to a
-// newline so they insert a line break instead of submitting the prompt.
-// It reports ok=false when b is not a complete modified-Enter sequence;
-// partial sequences return RuneError from the caller via the generic
-// incomplete-sequence path so the editor waits for the terminator.
-func parseModifiedEnter(b []byte) (key rune, rest []byte, ok bool) {
-	// Alt+Enter is ESC followed by CR or LF. Plain ESC alone is incomplete
-	// and falls through to the generic handler.
-	if len(b) >= 2 && b[0] == keyEscape && (b[1] == '\r' || b[1] == '\n') {
-		return '\n', b[2:], true
-	}
-	// Kitty/xterm CSI u: ESC [ 13 [; modifier] u (or ~). Plain ESC[13u
-	// submits like Enter; any modifier (Shift=2, Alt=3, Ctrl=5, etc.)
-	// inserts a newline.
-	if len(b) >= 5 && b[0] == keyEscape && b[1] == '[' && b[2] == '1' && b[3] == '3' {
-		if b[4] == 'u' || b[4] == '~' {
-			return keyEnter, b[5:], true
-		}
-		if len(b) >= 7 && b[4] == ';' {
-			for i := 5; i < len(b); i++ {
-				if b[i] == 'u' || b[i] == '~' {
-					mod := string(b[5:i])
-					if mod == "1" {
-						return keyEnter, b[i+1:], true
-					}
-					if isDigits(mod) {
-						return '\n', b[i+1:], true
-					}
-					return 0, nil, false
-				}
-				if b[i] < '0' || b[i] > '9' {
-					break
-				}
-			}
-		}
-	}
-	// xterm modifyOtherKeys: ESC [ 27 ; modifier ; 13 ~ (Enter with modifiers).
-	// Plain modifier 1 submits; Shift/Ctrl/Alt variants insert a newline.
-	if len(b) >= 6 && b[0] == keyEscape && b[1] == '[' && b[2] == '2' && b[3] == '7' && b[4] == ';' {
-		semi := -1
-		for i := 5; i < len(b); i++ {
-			if b[i] == ';' {
-				semi = i
-				break
-			}
-			if b[i] < '0' || b[i] > '9' {
-				break
-			}
-		}
-		if semi > 0 && semi+3 < len(b) && b[semi+1] == '1' && b[semi+2] == '3' && (b[semi+3] == '~' || b[semi+3] == 'u') {
-			mod := string(b[5:semi])
-			if mod == "1" {
-				return keyEnter, b[semi+4:], true
-			}
-			if isDigits(mod) {
-				return '\n', b[semi+4:], true
-			}
-		}
-	}
-	return 0, nil, false
-}
-
-func isDigits(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // bytesToKey tries to parse a key sequence from b. If successful, it returns
 // the key and the remainder of the input. Otherwise it returns utf8.RuneError.
 func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
@@ -280,12 +206,45 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 		return r, b[l:]
 	}
 
+	if !pasteActive && len(b) >= 6 && bytes.Equal(b[:6], pasteStart) {
+		return keyPasteStart, b[6:]
+	}
+
+	if !pasteActive {
+		if decoded, ok := ParseEnhancedKey(b); ok {
+			rest := b[decoded.Consumed:]
+			switch decoded.Kind {
+			case EnhancedIgnore:
+				return keyUnknown, rest
+			case EnhancedEscape:
+				return keyEscape, rest
+			case EnhancedBytes:
+				if len(decoded.Bytes) == 0 {
+					return keyUnknown, rest
+				}
+				key, _ := bytesToKey(decoded.Bytes, false)
+				if key == utf8.RuneError {
+					return keyUnknown, rest
+				}
+				return key, rest
+			}
+		}
+	}
+
 	if !pasteActive && len(b) >= 2 && b[0] == keyEscape && b[1] == 'O' {
-		// Application cursor mode uses SS3 for Home and End.
+		// Application cursor mode uses SS3 for arrows, Home, and End.
 		if len(b) < 3 {
 			return utf8.RuneError, b
 		}
 		switch b[2] {
+		case 'A':
+			return keyUp, b[3:]
+		case 'B':
+			return keyDown, b[3:]
+		case 'C':
+			return keyRight, b[3:]
+		case 'D':
+			return keyLeft, b[3:]
 		case 'H':
 			return keyHome, b[3:]
 		case 'F':
@@ -338,21 +297,26 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 	}
 
 	if !pasteActive && len(b) >= 6 && b[0] == keyEscape && b[1] == '[' && b[2] == '1' && b[3] == ';' {
-		// xterm-style modifiers: 3=Alt, 5=Ctrl, 7=Ctrl+Alt, and 9=Meta.
-		// All of these conventionally move by a word with the arrow keys.
-		if b[4] == '3' || b[4] == '5' || b[4] == '7' || b[4] == '9' {
-			switch b[5] {
-			case 'C':
-				return keyAltRight, b[6:]
-			case 'D':
-				return keyAltLeft, b[6:]
+		// xterm-style modifiers: Alt, Ctrl, Super, Meta move by word with Left/Right.
+		if csiLen := CompleteCSILength(b); csiLen >= 6 {
+			final := b[csiLen-1]
+			if final == 'C' || final == 'D' {
+				if modVal, ok := parseUint(b[4 : csiLen-1]); ok && modVal >= 1 {
+					mods := (modVal - 1) &^ modLockMask
+					if mods&(modAlt|modCtrl|modSuper|modMeta) != 0 {
+						if final == 'C' {
+							return keyAltRight, b[csiLen:]
+						}
+						return keyAltLeft, b[csiLen:]
+					}
+				}
 			}
 		}
 	}
 
 	if !pasteActive && len(b) >= 2 && b[0] == keyEscape {
 		// Terminals configured to send Meta as an escape prefix use these
-		// Emacs-compatible word movement bindings.
+		// Emacs-compatible word movement bindings, and Alt+Enter inserts a newline.
 		switch b[1] {
 		case 'b', 'B':
 			return keyAltLeft, b[2:]
@@ -360,22 +324,10 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 			return keyAltRight, b[2:]
 		case keyBackspace:
 			return keyDeleteWord, b[2:]
+		case '\r', '\n':
+			return '\n', b[2:]
 		}
 	}
-
-	if !pasteActive && len(b) >= 6 && bytes.Equal(b[:6], pasteStart) {
-		return keyPasteStart, b[6:]
-	}
-
-	if !pasteActive {
-		if key, rest, ok := parseModifiedEnter(b); ok {
-			return key, rest
-		}
-	}
-
-	// parseModifiedEnter reports Shift+Enter and Ctrl+Enter variants as a
-	// newline so they insert a line break instead of submitting the prompt.
-	// Plain Enter keeps submitting through keyEnter.
 
 	// If we get here then we have a key that we don't recognise, or a
 	// partial sequence. It's not clear how one should find the end of a
@@ -1195,10 +1147,11 @@ func (t *Terminal) SetBracketedPasteMode(on bool) {
 // SetEnhancedKeyboardMode opts into distinct Shift+Enter / Ctrl+Enter
 // encodings so they can insert a newline instead of submitting like plain
 // Enter. It enables Kitty keyboard disambiguation (CSI > 1 u) and xterm
-// modifyOtherKeys level 2 (CSI > 4 ; 2 m); plain Enter/Tab keep their legacy
-// bytes, only modified keys gain CSI-u / CSI-27 encodings which
-// parseModifiedEnter already decodes. Terminals without support ignore these
-// sequences. Call with false on exit to restore legacy reporting.
+// modifyOtherKeys level 2 (CSI > 4 ; 2 m). Because both modes also report
+// Escape and modified keys (Ctrl/Alt/Shift combinations) as CSI-u / CSI-27
+// sequences, ParseEnhancedKey decodes all of them back to canonical keys.
+// Terminals without support ignore these sequences. Call with false on exit
+// to restore legacy reporting.
 func (t *Terminal) SetEnhancedKeyboardMode(on bool) {
 	if on {
 		io.WriteString(t.c, "\x1b[>1u")
