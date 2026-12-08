@@ -386,22 +386,32 @@ func renderStatusBarWithPriority(provider, model, root string, width int, unicod
 		return renderFilteredStatusBar(provider, model, wsPath, unicodeEnabled, color, remote, modelColor, workspaceColor, labels, combined, map[string]bool{}, shortMode)
 	}
 
-	// Reserve the final two folders and home prefix whenever WS can show them on
-	// a row of its own. A candidate with less space must try another split.
-	minimumWS := visibleWidth(workspaceMinimumPath(root, unicodeEnabled))
+	// Reserve the final two folders and root/home prefix whenever WS can show
+	// them on a row of its own. Shorten to that tail once the row reaches 80%
+	// of width to preserve right-side margin; only clip further on overflow.
+	minRoot := workspaceMinimumPath(root, unicodeEnabled)
+	minimumWS := visibleWidth(minRoot)
 	workspaceRowBudget := width - visibleWidth(renderSet([]string{statusSegmentWS}, "", false, nil))
+	marginLimit := statusBarWorkspaceMarginLimit(width)
 	fitWS := func(set []string, shortMode bool, dropped map[string]bool) string {
 		if width <= 0 || !containsWS(set) {
 			return root
 		}
-		available := width - visibleWidth(renderSet(set, "", shortMode, dropped))
+		otherWidth := visibleWidth(renderSet(set, "", shortMode, dropped))
+		if otherWidth+visibleWidth(root) <= marginLimit {
+			return root
+		}
+		if otherWidth+minimumWS <= width {
+			return minRoot
+		}
+		available := width - otherWidth
 		if minimumWS <= workspaceRowBudget {
 			available = max(available, minimumWS)
 		}
 		if available > 0 {
-			return shortenWorkspacePath(root, available, unicodeEnabled)
+			return shortenWorkspacePath(minRoot, available, unicodeEnabled)
 		}
-		return root
+		return minRoot
 	}
 
 	fits := func(line string) bool {

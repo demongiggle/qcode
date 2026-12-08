@@ -116,7 +116,14 @@ func (p panelFields) statusRow(width int, unicode, color bool) string {
 		return joinFields(sep, icon+provider, ws, ctx, steps, tokens)
 	}
 	row := render()
-	if width <= 0 || visibleWidth(row) <= width {
+	if width <= 0 {
+		return row
+	}
+	if ws != "" && visibleWidth(row) > statusBarWorkspaceMarginLimit(width) {
+		ws = workspaceMinimumPath(ws, unicode)
+		row = render()
+	}
+	if visibleWidth(row) <= width {
 		return row
 	}
 	icon = ""
@@ -126,13 +133,6 @@ func (p panelFields) statusRow(width int, unicode, color bool) string {
 	sep = panelStyle(divider, gray, color)
 	if row = render(); visibleWidth(row) <= width {
 		return row
-	}
-	if ws != "" {
-		budget := width - visibleWidth(row) + visibleWidth(ws)
-		ws = shortenWorkspacePath(ws, max(budget, visibleWidth(workspaceMinimumPath(ws, unicode))), unicode)
-		if row = render(); visibleWidth(row) <= width {
-			return row
-		}
 	}
 	ctx = shortCtx
 	if row = render(); visibleWidth(row) <= width {
@@ -149,6 +149,17 @@ func (p panelFields) statusRow(width int, unicode, color bool) string {
 	}
 	if row = render(); visibleWidth(row) <= width {
 		return row
+	}
+	if ws != "" {
+		budget := width - visibleWidth(row) + visibleWidth(ws)
+		prefix, _ := workspacePathParts(ws)
+		minBudget := visibleWidth(prefix) + visibleWidth(workspacePathMarker(unicode)) + 3
+		if budget >= minBudget {
+			ws = shortenWorkspacePath(ws, budget, unicode)
+			if row = render(); visibleWidth(row) <= width {
+				return row
+			}
+		}
 	}
 	for _, field := range []*string{&ws, &tokens, &steps} {
 		*field = ""

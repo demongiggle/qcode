@@ -708,18 +708,52 @@ func TestShortenWorkspacePathKeepsTrailingComponents(t *testing.T) {
 		{path: "~/src/company/projects/qcode", width: 18, unicode: true, want: "~/…/projects/qcode"},
 		{path: "~/src/company/projects/qcode", width: 16, unicode: true, want: "~/…/projects/qc…"},
 		{path: "~/src/company/projects/qcode", width: 14, unicode: true, want: "~/…/qcode"},
-		{path: "/home/user/projects/qcode/", width: 16, unicode: true, want: "…/projects/qcode"},
-		{path: "/home/user/工作/專案", width: 11, unicode: true, want: "…/工作/專案"},
-		{path: "/home/user/projects/qcode", width: 18, unicode: false, want: ".../projects/qcode"},
+		{path: "/home/user/projects/qcode/", width: 17, unicode: true, want: "/…/projects/qcode"},
+		{path: "/home/user/projects/qcode/", width: 16, unicode: true, want: "/…/projects/qco…"},
+		{path: "/home/user/工作/專案", width: 12, unicode: true, want: "/…/工作/專案"},
+		{path: "/home/user/projects/qcode", width: 19, unicode: false, want: "/.../projects/qcode"},
+		{path: "a/b/projects/qcode", width: 16, unicode: true, want: "…/projects/qcode"},
 		{path: "/qcode", width: 20, unicode: true, want: "/qcode"},
 		{path: "/", width: 1, unicode: true, want: "/"},
-		{path: "/parent/an-extremely-long-folder-name", width: 8, unicode: true, want: "…/an-ex…"},
-		{path: "/home/user/src/company/projects/qcode", width: 13, unicode: true, want: "…/projects/q…"},
-		{path: "/home/user/src/company/projects/qcode", width: 16, unicode: false, want: ".../qcode"},
+		{path: "/parent/an-extremely-long-folder-name", width: 9, unicode: true, want: "/…/an-ex…"},
+		{path: "/home/user/src/company/projects/qcode", width: 14, unicode: true, want: "/…/projects/q…"},
+		{path: "/home/user/src/company/projects/qcode", width: 16, unicode: false, want: "/.../qcode"},
 	}
 	for _, test := range tests {
 		if got := shortenWorkspacePath(test.path, test.width, test.unicode); got != test.want {
 			t.Errorf("shortenWorkspacePath(%q, %d, %t) = %q, want %q", test.path, test.width, test.unicode, got, test.want)
+		}
+	}
+}
+
+func TestWorkspaceMinimumPath(t *testing.T) {
+	tests := []struct {
+		path    string
+		unicode bool
+		want    string
+	}{
+		{path: "~/workspace/company/projects/qcode", unicode: true, want: "~/…/projects/qcode"},
+		{path: "~/workspace/company/projects/qcode", unicode: false, want: "~/.../projects/qcode"},
+		{path: "/usr/local/xxx/yyy/zzz/uuu/vvv", unicode: true, want: "/…/uuu/vvv"},
+		{path: "/usr/local/xxx/yyy/zzz/uuu/vvv", unicode: false, want: "/.../uuu/vvv"},
+		{path: "/usr/local/xxx/yyy/", unicode: true, want: "/…/xxx/yyy"},
+		{path: "a/b/c/d", unicode: true, want: "…/c/d"},
+		{path: "a/b/c/d", unicode: false, want: ".../c/d"},
+		{path: "~/code", unicode: true, want: "~/code"},
+		{path: "~/workspace/qcode", unicode: true, want: "~/workspace/qcode"},
+		{path: "/tmp", unicode: true, want: "/tmp"},
+		{path: "/usr/local", unicode: true, want: "/usr/local"},
+		{path: "/", unicode: true, want: "/"},
+		{path: "~", unicode: true, want: "~"},
+		{path: "", unicode: true, want: ""},
+	}
+	for _, test := range tests {
+		got := workspaceMinimumPath(test.path, test.unicode)
+		if got != test.want {
+			t.Errorf("workspaceMinimumPath(%q, %t) = %q, want %q", test.path, test.unicode, got, test.want)
+		}
+		if again := workspaceMinimumPath(got, test.unicode); again != got {
+			t.Errorf("workspaceMinimumPath not idempotent for %q: %q -> %q", test.path, got, again)
 		}
 	}
 }

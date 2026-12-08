@@ -1723,9 +1723,19 @@ func buildStatusBar(provider, model, root string, unicodeEnabled, color, remote 
 	return strings.Join(segments, separator)
 }
 
+func statusBarWorkspaceMarginLimit(width int) int {
+	if width <= 0 {
+		return 0
+	}
+	return width * 4 / 5
+}
+
 // workspaceMinimumPath keeps the last two complete folders and explicitly
 // marks any omitted leading folders.
 func workspaceMinimumPath(path string, unicodeEnabled bool) string {
+	if path == "" {
+		return ""
+	}
 	prefix, parts := workspacePathParts(path)
 	if len(parts) <= 2 {
 		return filepath.Clean(path)
@@ -1735,12 +1745,28 @@ func workspaceMinimumPath(path string, unicodeEnabled bool) string {
 }
 
 func workspacePathParts(path string) (string, []string) {
+	if path == "" {
+		return "", nil
+	}
 	separator := string(filepath.Separator)
 	clean := filepath.Clean(path)
 	prefix := ""
-	if strings.HasPrefix(clean, "~"+separator) {
+	switch {
+	case strings.HasPrefix(clean, "~"+separator):
 		prefix = "~" + separator
 		clean = strings.TrimPrefix(clean, prefix)
+	case filepath.VolumeName(clean) != "":
+		vol := filepath.VolumeName(clean)
+		clean = strings.TrimPrefix(clean, vol)
+		if strings.HasPrefix(clean, separator) {
+			prefix = vol + separator
+			clean = strings.TrimPrefix(clean, separator)
+		} else {
+			prefix = vol
+		}
+	case strings.HasPrefix(clean, separator):
+		prefix = separator
+		clean = strings.TrimPrefix(clean, separator)
 	}
 	return prefix, strings.FieldsFunc(clean, func(r rune) bool { return r == filepath.Separator })
 }

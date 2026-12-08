@@ -332,3 +332,59 @@ func TestStatuslineTokenTotalFitsWrappedRow(t *testing.T) {
 		}
 	}
 }
+
+func TestStatuslineShortensWorkspaceAtEightyPercentWidth(t *testing.T) {
+	tests := []struct {
+		name      string
+		root      string
+		unicode   bool
+		underW    int
+		atW       int
+		wantShort string
+	}{
+		{
+			name:      "non-home unicode",
+			root:      "/usr/local/xxx/yyy/zzz/uuu/vvv",
+			unicode:   true,
+			underW:    112, // full width 89 <= 89 (80%)
+			atW:       111, // full width 89 > 88 (80%)
+			wantShort: "/…/uuu/vvv",
+		},
+		{
+			name:      "non-home ascii",
+			root:      "/usr/local/xxx/yyy/zzz/uuu/vvv",
+			unicode:   false,
+			underW:    112,
+			atW:       111,
+			wantShort: "/.../uuu/vvv",
+		},
+		{
+			name:      "home unicode",
+			root:      "~/workspace/company/projects/qcode",
+			unicode:   true,
+			underW:    117, // full width 93 <= 93 (80%)
+			atW:       116, // full width 93 > 92 (80%)
+			wantShort: "~/…/projects/qcode",
+		},
+		{
+			name:      "home ascii",
+			root:      "~/workspace/company/projects/qcode",
+			unicode:   false,
+			underW:    117,
+			atW:       116,
+			wantShort: "~/.../projects/qcode",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			under := statusBar("Ollama", "qwen", tc.root, tc.underW, tc.unicode, false, "73% left", "I:1.2K O:340")
+			if strings.Contains(under, "\n") || !strings.Contains(under, "[WS "+tc.root+"]") {
+				t.Fatalf("under 80%% should keep full path on one line: %q", under)
+			}
+			at := statusBar("Ollama", "qwen", tc.root, tc.atW, tc.unicode, false, "73% left", "I:1.2K O:340")
+			if strings.Contains(at, "\n") || !strings.Contains(at, "[WS "+tc.wantShort+"]") {
+				t.Fatalf("at 80%% should shorten path to %q on one line: %q", tc.wantShort, at)
+			}
+		})
+	}
+}

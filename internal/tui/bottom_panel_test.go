@@ -132,3 +132,83 @@ func TestPanelMetricsAtEveryWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelStatusRowShortensWorkspaceAtEightyPercentWidth(t *testing.T) {
+	base := panelFields{
+		provider: "Ollama",
+		context:  "~93% left",
+		steps:    "7/32",
+		tokens:   "I:1.5M O:11K Σ:1.5M",
+	}
+
+	t.Run("non-home path threshold", func(t *testing.T) {
+		p := base
+		p.workspace = "/usr/local/xxx/yyy/zzz/uuu/vvv"
+		full := p.statusRow(0, true, false)
+		if !strings.Contains(full, p.workspace) {
+			t.Fatalf("width=0 should keep full path: %q", full)
+		}
+		// Full row width is 94: within 80% at width=118 (limit 94), exceeds 80% at width=117 (limit 93).
+		under := p.statusRow(118, true, false)
+		if !strings.Contains(under, p.workspace) || !strings.Contains(under, "◆ Ollama │ ") {
+			t.Fatalf("within 80%% should keep full path and styling: %q", under)
+		}
+		at := p.statusRow(117, true, false)
+		if !strings.Contains(at, "/…/uuu/vvv") || strings.Contains(at, p.workspace) {
+			t.Fatalf("over 80%% should shorten to last two folders: %q", at)
+		}
+		if !strings.Contains(at, "◆ Ollama │ ") || !strings.Contains(at, "▰▰▰▰▰▰▰▰▰▱") || !strings.Contains(at, "↑1.5M ↓11K Σ1.5M") {
+			t.Fatalf("shortening ws at 80%% should preserve icon, spacing, ctx bar, and tokens: %q", at)
+		}
+		ascii := p
+		ascii.tokens = "I:1.5M O:11K T:1.5M"
+		asciiAt := ascii.statusRow(110, false, false)
+		if !strings.Contains(asciiAt, "/.../uuu/vvv") || !strings.Contains(asciiAt, " | ") {
+			t.Fatalf("ascii over 80%% should use /.../ and keep spacing: %q", asciiAt)
+		}
+	})
+
+	t.Run("home path threshold", func(t *testing.T) {
+		p := base
+		p.workspace = "~/workspace/company/projects/qcode"
+		// Full row width is 98: within 80% at width=123 (limit 98), exceeds 80% at width=122 (limit 97).
+		under := p.statusRow(123, true, false)
+		if !strings.Contains(under, p.workspace) {
+			t.Fatalf("within 80%% should keep full home path: %q", under)
+		}
+		at := p.statusRow(122, true, false)
+		if !strings.Contains(at, "~/…/projects/qcode") || !strings.Contains(at, "◆ Ollama │ ") {
+			t.Fatalf("at 80%% should shorten home path before stripping styling: %q", at)
+		}
+		ascii := p
+		ascii.tokens = "I:1.5M O:11K T:1.5M"
+		asciiAt := ascii.statusRow(120, false, false)
+		if !strings.Contains(asciiAt, "~/.../projects/qcode") {
+			t.Fatalf("ascii home path at 80%% = %q", asciiAt)
+		}
+	})
+
+	t.Run("shallow path stays intact between 80 and 100 percent", func(t *testing.T) {
+		p := base
+		p.workspace = "~/workspace/qcode"
+		// Full row width is 81: at width=90 (limit 72, <= 90), nothing to elide.
+		got := p.statusRow(90, true, false)
+		if !strings.Contains(got, "~/workspace/qcode") || !strings.Contains(got, "◆ Ollama │ ") {
+			t.Fatalf("shallow path should stay intact: %q", got)
+		}
+	})
+
+	t.Run("narrow overflow clips long tail before dropping workspace", func(t *testing.T) {
+		p := base
+		p.workspace = "/usr/local/very-long-parent-folder/very-long-project-name"
+		// Compact fields without ws: Ollama(6)│CTX ~93%(8)│STEP 7/32(9)│Σ1.5M(5) + 4 sep(4) = 32.
+		// At width=50, ws has 18 cols of budget -> should clip instead of dropping ws.
+		got := p.statusRow(50, true, false)
+		if visibleWidth(got) > 50 {
+			t.Fatalf("row exceeded width 50: %q", got)
+		}
+		if !strings.Contains(got, "/…/") {
+			t.Fatalf("expected clipped workspace instead of dropping ws: %q", got)
+		}
+	})
+}
