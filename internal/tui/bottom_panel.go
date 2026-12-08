@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mattn/go-runewidth"
+
 	"qcode/internal/redaction"
 	"qcode/internal/session"
 )
@@ -84,7 +86,12 @@ func contextMeter(label string, unicode, color bool) (full, short string) {
 			style = yellow
 		}
 		n := (min(100, max(0, pct)) + 5) / 10
-		bar = strings.Repeat(interfaceGlyph(unicode, "▰", "#"), n) + strings.Repeat(interfaceGlyph(unicode, "▱", "-"), 10-n) + " "
+		filled, empty := "#", "-"
+		// Some CJK terminals allocate two cells to shaded blocks.
+		if unicode && runewidth.RuneWidth('▓') == 1 && runewidth.RuneWidth('░') == 1 {
+			filled, empty = "▓", "░"
+		}
+		bar = strings.Repeat(filled, n) + strings.Repeat(empty, 10-n) + " "
 	}
 	label = panelStyle("CTX ", gray, color)
 	return label + panelStyle(bar+value, style, color), label + panelStyle(value, style, color)
