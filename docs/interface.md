@@ -46,7 +46,7 @@ Six more everyday commands also live here: `/bash` runs a shell command, `/compa
 
 Use `/help` to list commands, or `/help <command>` to see a command's arguments and a short description. The leading `/` is optional in the command name.
 
-Interactive command selectors use the same navigation rule: `Esc` goes back to the previous level, or leaves the command from its top level. `Ctrl+C` cancels the whole command without applying pending changes.
+Interactive command selectors use the same navigation rule: `Esc` clears the active filter first, then goes back to the previous level, or leaves the command from its top level. `Ctrl+C` cancels the whole command without applying pending changes.
 
 Special command views, including `/history`, plan and skill draft viewers, and
 selectors, hide the pinned prompt, composer, and execution row. Their footer
@@ -57,7 +57,7 @@ position. Ctrl+C in the normal composer cancels the active agent task.
 - `/provider [name]` switches only the active idle tab's provider or named instance. Without a name it opens the registry picker with the current provider highlighted. Unconfigured providers show ` (Need Setup First)` and cannot be selected. It restores the provider's last-used model when available, otherwise keeps a supported model or asks for one; cancellation leaves the old selection unchanged. Main-tab changes save the default; workers stay local. History is kept with a `/new` warning. See [Providers](providers.md#switching-providers-without-restarting) and [named instances](configuration.md#named-provider-instances). This command is terminal-only.
 - `/model` fetches the provider's models. Search a large catalog by typing, move through matches with Up/Down, and select with Enter.
 - `/new` clears the active tab's conversation, latest prompt, token totals, plans, and added directory grants, and restores tool defaults: both web tools enabled outside the sandbox, both disabled inside it with networking blocked. It keeps the provider, model, workspace, selected skills, and interactive-question preference. Other tabs and recorded agent work remain available.
-- `/resume` opens this workspace's saved sessions with filtering and saved-session previews (latest message). Up/Down and Page Up/Down navigate; Enter restores; Tab opens Rename, Pin/Unpin, and Delete; Ctrl+D opens Delete all; Esc or Ctrl+C returns to the composer. Selecting the current session keeps it open. Finish or cancel running agents before switching or deleting the current session. See [Saved sessions](#saved-sessions).
+- `/resume` opens this workspace's saved sessions with filtering and saved-session previews (latest message). Up/Down and Page Up/Down navigate; Enter restores; Tab opens Rename, Pin/Unpin, and Delete; Ctrl+D opens Delete all; Esc clears the filter first and then returns to the composer; Ctrl+C returns to the composer immediately. Selecting the current session keeps it open. Finish or cancel running agents before switching or deleting the current session. See [Saved sessions](#saved-sessions).
 - `/clear` redraws the interactive banner, which lists enabled and disabled tools for the active agent.
 - `/verbose` records additional timestamped diagnostics, including tool arguments. Press Ctrl+O to view them.
 - `/maxsteps` shows the current per-request model-turn limit; `/maxsteps N` updates it for the active agent.

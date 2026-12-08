@@ -120,9 +120,18 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 			return nil, err
 		}
 		switch key {
-		case string([]byte{ctrlC}), "\x1b":
+		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, nil
+		case "\x1b":
+			if query != "" {
+				query = ""
+				matches = matchingToolIndices(statuses, query)
+				current, start = 0, 0
+			} else {
+				clearSelector(out, rows)
+				return nil, nil
+			}
 		case "\r", "\n":
 			clearSelector(out, rows)
 			return statuses, nil

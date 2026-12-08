@@ -46,7 +46,7 @@ var tipTexts = []string{
 	"Long drafts wrap upward at word boundaries with indented continuation rows.",
 	"Press Shift+Enter or Ctrl+Enter for a newline (Ctrl+J works everywhere); Enter sends the prompt.",
 	"Press Up/Down at the prompt to recall earlier input and return to your unfinished draft.",
-	"In pickers type to filter, move with Up/Down or PgUp/PgDn, Enter to apply, Esc to go back, Ctrl+C to cancel all.",
+	"In pickers type to filter, move with Up/Down or PgUp/PgDn, Enter to apply, Esc clears the filter first then goes back, Ctrl+C cancels all.",
 	"Run `/compact` to summarize old context; watch STEP, CTX % left, and MODE PLAN in the status bar.",
 	"Run `/theme` to preview terminal color palettes; Enter applies and saves your choice for future sessions.",
 	"The theme picker has Default (Auto) plus 29 dark and light palettes; use Up/Down to preview and Enter to save from any tab.",

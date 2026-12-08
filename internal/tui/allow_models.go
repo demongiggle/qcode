@@ -149,9 +149,18 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			return nil, false, err
 		}
 		switch key {
-		case string([]byte{ctrlC}), "\x1b":
+		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, false, nil
+		case "\x1b":
+			if query != "" {
+				query = ""
+			matches = matchingAllowModelIndices(models, query)
+				current, start = 0, 0
+			} else {
+				clearSelector(out, rows)
+				return nil, false, nil
+			}
 		case "\r", "\n":
 			clearSelector(out, rows)
 			return selected, true, nil

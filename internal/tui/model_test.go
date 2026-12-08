@@ -85,14 +85,26 @@ func TestSelectThinkingEscapeReturnsToParent(t *testing.T) {
 func TestSelectModelBackPreservesQueryAndSelection(t *testing.T) {
 	models := []string{"alpha-code", "beta-code", "gamma-chat"}
 	var output bytes.Buffer
-	selected, result, query, err := selectModelWithQuery(strings.NewReader("code"+arrowDownSequence+"\x1b"), &output, models, "alpha-code", "", 3, 80, false)
-	if err != nil || result != selectorBack || selected != "beta-code" || query != "code" {
+	// First Esc clears the filter; second Esc goes back with the cleared query.
+	selected, result, query, err := selectModelWithQuery(&sessionPickerKeys{keys: []string{"c", "o", "d", "e", arrowDownSequence, "\x1b", "\x1b"}}, &output, models, "alpha-code", "", 3, 80, false)
+	if err != nil || result != selectorBack || selected != "alpha-code" || query != "" {
 		t.Fatalf("back result = %q, %v, query %q, err %v", selected, result, query, err)
 	}
 
 	selected, result, query, err = selectModelWithQuery(strings.NewReader("\r"), &output, models, selected, query, 3, 80, false)
-	if err != nil || result != selectorAccepted || selected != "beta-code" || query != "code" {
+	if err != nil || result != selectorAccepted || selected != "alpha-code" || query != "" {
 		t.Fatalf("restored result = %q, %v, query %q, err %v", selected, result, query, err)
+	}
+}
+
+func TestSelectModelEscapeClearsFilterFirst(t *testing.T) {
+	models := []string{"alpha-code", "beta-code", "gamma-chat"}
+	var output bytes.Buffer
+	// Typing filters to two matches; Esc clears the filter and Enter then
+	// accepts the first unfiltered model instead of leaving the selector.
+	selected, result, query, err := selectModelWithQuery(&sessionPickerKeys{keys: []string{"c", "o", "d", "e", "\x1b", "\r"}}, &output, models, "alpha-code", "", 3, 80, false)
+	if err != nil || result != selectorAccepted || selected != "alpha-code" || query != "" {
+		t.Fatalf("escape-clear result = %q, %v, query %q, err %v", selected, result, query, err)
 	}
 }
 

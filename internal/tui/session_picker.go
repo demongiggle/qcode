@@ -142,6 +142,11 @@ func runSessionPicker(in io.Reader, out io.Writer, entries []session.Entry, opti
 		}
 		if key == "\x1b" {
 			if p.mode == sessionPickerList {
+				if p.query != "" {
+					p.query, p.selected, p.message = "", 0, ""
+					p.matches = options.matchingIndices(p.entries, p.query)
+					continue
+				}
 				return "", false, nil
 			}
 			if p.mode == sessionPickerDelete {

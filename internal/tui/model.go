@@ -97,12 +97,18 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 			clearModelSelector(out, rows)
 			return "", selectorCancelled, query, nil
 		case "\x1b":
-			clearModelSelector(out, rows)
-			selectedModel := ""
-			if len(matches) > 0 {
-				selectedModel = models[matches[selected]]
+			if searchable && query != "" {
+				query = ""
+				matches = matchingModelIndices(models, query)
+				selected = firstEnabledMatch(matches, models, disabled)
+			} else {
+				clearModelSelector(out, rows)
+				selectedModel := ""
+				if len(matches) > 0 {
+					selectedModel = models[matches[selected]]
+				}
+				return selectedModel, selectorBack, query, nil
 			}
-			return selectedModel, selectorBack, query, nil
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
 			if len(matches) == 0 {
 				continue

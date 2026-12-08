@@ -98,7 +98,15 @@ func showHistoryBrowser(in io.Reader, out io.Writer, records []session.WorkRecor
 		}
 		visible := max(1, height-1)
 		switch key {
-		case string([]byte{ctrlC}), "\x1b":
+		case string([]byte{ctrlC}):
+			return nil
+		case "\x1b":
+			if browser.query != "" || len(browser.pending) > 0 {
+				browser.query = ""
+				browser.pending = nil
+				browser.filter()
+				continue
+			}
 			return nil
 		case "\r", "\n":
 			record, ok := browser.current()
