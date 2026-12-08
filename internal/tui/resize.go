@@ -59,14 +59,15 @@ func (v *TerminalView) Resize() {
 		return
 	}
 	v.statusActive = true
-	bottom := v.height - 1 - v.StatusLinesLocked()
-	if bottom < 2 {
-		bottom = 2
-	}
+	bottom := v.StatusScrollBottomLocked()
 	start := v.LatestPromptStartLocked()
 	fmt.Fprintf(v.out, "\x1b[%d;%dr\x1b[%d;1H", start, bottom, start)
 	v.DrawTabBarLocked()
-	v.DrawStatusBarLocked()
+	if v.commandViewActive {
+		v.DrawCommandViewHintLocked()
+	} else {
+		v.DrawStatusBarLocked()
+	}
 	v.mu.Unlock()
 	v.RepaintActive()
 }

@@ -215,7 +215,7 @@ func (s *SetupUI) SelectThemeNav(current string) (string, SetupNavResult, error)
 	var selected string
 	var accepted bool
 	err := s.withRawMode(func() error {
-		budget := s.height - 4
+		budget := s.height - 5 // Reserve the inline navigation footer.
 		if budget < themePickerHeaderRows+4 {
 			budget = themePickerHeaderRows + 4
 		}

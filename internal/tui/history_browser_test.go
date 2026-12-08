@@ -47,7 +47,7 @@ func TestHistoryBrowserSearchesAndOpensResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := output.String()
-	if !strings.Contains(got, "Search: second") || !strings.Contains(got, "Prompt") || !strings.Contains(got, "Second answer") {
+	if !strings.Contains(got, "Filter: second") || !strings.Contains(got, "Prompt") || !strings.Contains(got, "Second answer") {
 		t.Fatalf("browser output = %q", got)
 	}
 }
@@ -76,7 +76,7 @@ func TestHistoryDetailReturnsToPreservedSearch(t *testing.T) {
 	if err := showHistoryBrowser(input, &output, records, "main", 60, 6, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(output.String(), "Search: needle") < 2 {
+	if strings.Count(output.String(), "Filter: needle") < 2 {
 		t.Fatalf("list state was not restored: %q", output.String())
 	}
 }

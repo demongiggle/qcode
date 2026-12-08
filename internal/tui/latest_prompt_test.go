@@ -174,7 +174,7 @@ func TestPinnedPromptHidesInCommandViewsAndReturnsAfterwards(t *testing.T) {
 	before := fileSize(t, u.view.out)
 	u.termView().BeginRawSelector()
 	data, _ := os.ReadFile(u.view.out.Name())
-	if !strings.Contains(string(data[before:]), "\x1b[2;22r\x1b[2;1H") || !strings.Contains(string(data[before:]), "\x1b[2;1H\x1b[2K") {
+	if !strings.Contains(string(data[before:]), "\x1b[2;23r\x1b[2;1H") || !strings.Contains(string(data[before:]), "\x1b[2;1H\x1b[2K") {
 		t.Fatal("command view did not hide the pinned prompt")
 	}
 	for _, writer := range []io.Writer{planViewWriter{ui: u, start: u.termView().LatestPromptStartLocked()}, historyViewWriter{ui: u, start: u.termView().LatestPromptStartLocked()}} {

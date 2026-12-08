@@ -54,7 +54,7 @@ func (u *UI) chooseSkills() {
 	var summaries []prompt.SkillSummary
 	var accepted bool
 	var err error
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows+skillFooterLines)
 	src := skillContextSourceFromRunner(runner, u.skills.items)
 	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
 		names, alwaysNames, summaries, accepted, err = selectSkills(in, u.termView().ThemedSelectorWriter(), redaction.Copy(u.view.redaction, redaction.Terminal, u.skills.items), initial, visible, u.view.width, ColorEnabled(u.view.out), u.view.unicode, src)
@@ -368,7 +368,7 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 		case "\x1b":
 			if query != "" {
 				query = ""
-			matches = matchingSkillIndices(skills, query)
+				matches = matchingSkillIndices(skills, query)
 				current, start = 0, 0
 			} else {
 				clearSelector(out, rows)
@@ -392,10 +392,10 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 			default:
 				delete(selected, index)
 			}
-			replaceSelectorRow(out, rows, 0, renderSkillHeader(skills, matches, selected, query, width, color, unicode))
+			replaceSelectorRow(out, rows, 0, renderSkillHeader(len(skills), len(matches), selected, width))
 			line := renderSkillLine(skills[index], selected[index], true, width, color, unicode)
 			line = renderSkillLineWithScrollbar(line, current-start, start, visible, len(matches), width, unicode)
-			replaceSelectorRow(out, rows, 1+current-start, line)
+			replaceSelectorRow(out, rows, filterHeaderRows+current-start, line)
 			updateSkillFooter(out, rows, visible, skills, selected, src, width, color, unicode)
 			continue
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
@@ -424,8 +424,8 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 				oldLine = renderSkillLineWithScrollbar(oldLine, oldCurrent-start, start, visible, len(matches), width, unicode)
 				newLine := renderSkillLine(skills[index], selected[index], true, width, color, unicode)
 				newLine = renderSkillLineWithScrollbar(newLine, current-start, start, visible, len(matches), width, unicode)
-				replaceSelectorRow(out, rows, 1+oldCurrent-start, oldLine)
-				replaceSelectorRow(out, rows, 1+current-start, newLine)
+				replaceSelectorRow(out, rows, filterHeaderRows+oldCurrent-start, oldLine)
+				replaceSelectorRow(out, rows, filterHeaderRows+current-start, newLine)
 			}
 			continue
 		case string([]byte{8}), string([]byte{127}):
@@ -486,7 +486,9 @@ func matchingSkillIndices(skills []prompt.SkillSummary, query string) []int {
 }
 
 func renderSkillSelector(out io.Writer, skills []prompt.SkillSummary, matches []int, selected map[int]int, current, start, visible, width int, query string, color, unicode bool, src skillContextSource) {
-	printSelectorRow(out, renderSkillHeader(skills, matches, selected, query, width, color, unicode))
+	setListFooter(out, "Space change mode | Enter apply | Up/Down move", filterLeaveHint(query))
+	printSelectorRow(out, renderSkillHeader(len(skills), len(matches), selected, width))
+	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		var line string
@@ -510,7 +512,7 @@ func renderSkillSelector(out io.Writer, skills []prompt.SkillSummary, matches []
 }
 
 // skillSelectorRows counts header + list + dedicated footer region.
-func skillSelectorRows(visible int) int { return visible + 1 + skillFooterLines }
+func skillSelectorRows(visible int) int { return visible + filterHeaderRows + skillFooterLines }
 
 func renderSkillFooterForMap(skills []prompt.SkillSummary, selected map[int]int, src skillContextSource, width int, color, unicode bool) (sep, bar, legend string) {
 	return renderSkillFooter(selectedSummariesForBreakdown(skills, selected), src, width, color, unicode)
@@ -518,30 +520,21 @@ func renderSkillFooterForMap(skills []prompt.SkillSummary, selected map[int]int,
 
 func updateSkillFooter(out io.Writer, rows, visible int, skills []prompt.SkillSummary, selected map[int]int, src skillContextSource, width int, color, unicode bool) {
 	sep, bar, legend := renderSkillFooterForMap(skills, selected, src, width, color, unicode)
-	replaceSelectorRow(out, rows, 1+visible, sep)
-	replaceSelectorRow(out, rows, 1+visible+1, bar)
-	replaceSelectorRow(out, rows, 1+visible+2, legend)
+	replaceSelectorRow(out, rows, filterHeaderRows+visible, sep)
+	replaceSelectorRow(out, rows, filterHeaderRows+visible+1, bar)
+	replaceSelectorRow(out, rows, filterHeaderRows+visible+2, legend)
 }
 
-func renderSkillHeader(skills []prompt.SkillSummary, matches []int, selected map[int]int, query string, width int, color, unicode bool) string {
-	enabled := skillSelectionValue(selectedSkillNames(skills, selected))
-	lazyCount := 0
-	alwaysCount := 0
+func renderSkillHeader(total, matched int, selected map[int]int, width int) string {
+	lazy, always := 0, 0
 	for _, mode := range selected {
 		if mode == skillLazy {
-			lazyCount++
+			lazy++
 		} else if mode == skillAlways {
-			alwaysCount++
+			always++
 		}
 	}
-	// Header stays compact: the stacked total-context bar lives in its own
-	// footer region below the list so it never truncates the filter.
-	header := fmt.Sprintf("Select skills (%d/%d) | Enabled: %s | Filter: %s | L%d A%d", len(matches), len(skills), enabled, sanitizeDiffLine(query, "<ESC>"), lazyCount, alwaysCount)
-	if color {
-		prefix := fmt.Sprintf("Select skills (%d/%d) | Enabled: ", len(matches), len(skills))
-		header = dim + prefix + reset + cyan + enabled + reset + dim + " | Filter: " + reset + sanitizeDiffLine(query, "<ESC>") + reset + dim + fmt.Sprintf(" | L%d A%d", lazyCount, alwaysCount) + reset
-	}
-	return selectorHeader(header, width)
+	return truncateDiffLine(fmt.Sprintf("%s | Lazy: %d | Always: %d", matchSummary("Skills", matched, total), lazy, always), width, false)
 }
 
 // skillContextSource carries the total-context inputs that stay fixed while

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 
 	"qcode/internal/lineedit"
@@ -11,7 +12,7 @@ import (
 const (
 	selectorPageUp    = "\x1b[5~"
 	selectorPageDown  = "\x1b[6~"
-	selectorLeaveHint = "Esc back | Ctrl+C cancel"
+	selectorLeaveHint = "Esc back | Ctrl+C close"
 )
 
 type selectorResult int
@@ -113,19 +114,69 @@ func selectorPage(selected, _ int, total, visible, direction int) (int, int) {
 	return selected, selectorStart(selected, total, visible, 0)
 }
 
-// selectorHeader keeps the common navigation hint visible when a selector's
-// body grows beyond the terminal width (for example after typing a long
-// search query).
-func selectorHeader(body string, width int) string {
-	suffix := " " + selectorLeaveHint
-	if width <= 0 {
-		return body + suffix
+const filterHeaderRows = 2
+
+// Leave the tabs, the fixed footer and one cursor row outside a streaming list.
+func listWindow(height, headerRows int) int {
+	return min(12, max(1, height-3-headerRows))
+}
+
+func matchSummary(title string, matched, total int) string {
+	return fmt.Sprintf("%s | Matches: %d/%d", title, matched, total)
+}
+
+func filterLine(query string, width int) string {
+	if query == "" {
+		query = "type to filter"
 	}
-	bodyWidth := width - visibleWidth(suffix)
-	if bodyWidth <= 0 {
-		return truncateDiffLine(selectorLeaveHint, width, false)
+	return truncateDiffLine("Filter: "+sanitizeDiffLine(query, "<ESC>"), width, false)
+}
+
+type commandViewOutput interface {
+	commandView() *TerminalView
+}
+
+type selectorWriter struct {
+	themeWriter
+	view *TerminalView
+}
+
+func (w selectorWriter) commandView() *TerminalView { return w.view }
+
+// The command view owns the bottom row, independently of the list's cursor.
+func setListFooter(out io.Writer, actions, leave string) {
+	if w, ok := out.(commandViewOutput); ok {
+		v := w.commandView()
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.commandViewActive && (v.listActions != actions || v.listLeaveHint != leave) {
+			v.listActions, v.listLeaveHint = actions, leave
+			v.DrawCommandViewHintLocked()
+		}
 	}
-	return truncateDiffLine(body, bodyWidth, false) + suffix
+}
+
+func filterLeaveHint(query string) string {
+	if query != "" {
+		return "Esc clear filter | Ctrl+C close"
+	}
+	return selectorLeaveHint
+}
+
+// Drop whole lower-priority actions before shortening the exit instructions.
+func listFooter(actions, leave string, width int) string {
+	for actions != "" {
+		line := actions + " | " + leave
+		if visibleWidth(line) <= width {
+			return line
+		}
+		end := strings.LastIndex(actions, " | ")
+		if end < 0 {
+			break
+		}
+		actions = actions[:end]
+	}
+	return truncateDiffLine(leave, width, false)
 }
 
 // paintSelectorRow lets every selector share the active palette while keeping

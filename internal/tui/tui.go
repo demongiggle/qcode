@@ -897,13 +897,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 		u.view.PrintSystemMessage(dim + "The provider returned no models." + reset)
 		return
 	}
-	visible := u.view.height - 6
-	if visible > 12 {
-		visible = 12
-	}
-	if visible < 3 {
-		visible = 3
-	}
+	visible := listWindow(u.view.height, filterHeaderRows)
 	var selected, level, modelQuery string
 	for {
 		var result selectorResult

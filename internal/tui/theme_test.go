@@ -66,7 +66,7 @@ func TestThemePickerFitsShortViewport(t *testing.T) {
 		if len(lines) != rows {
 			t.Fatalf("viewport %d: rendered %d rows, want %d", viewport, len(lines), rows)
 		}
-		if !strings.Contains(lines[0], "Terminal theme  1/") {
+		if !strings.Contains(lines[0], "Terminal theme | Position: 1/") {
 			t.Fatalf("viewport %d: header scrolled out of view: %q", viewport, lines[0])
 		}
 		if !strings.Contains(lines[1], "Default (Auto)") {

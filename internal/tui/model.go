@@ -68,7 +68,14 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 		}
 	}
 	visible = selectorVisible(len(models), visible)
-	rows := visible + 1
+	headers := 1
+	if searchable {
+		headers = filterHeaderRows
+	}
+	rows := visible + headers
+	if _, fixed := out.(commandViewOutput); !fixed {
+		rows++
+	}
 	query := initialQuery
 	if !searchable {
 		query = ""
@@ -134,8 +141,8 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 				clearModelSelector(out, rows)
 				renderModelSelectorWithDisabled(out, models, matches, disabled, selected, start, visible, width, query, color, noun, searchable)
 			} else if selected != oldSelected {
-				replaceSelectorRow(out, rows, 1+oldSelected-start, renderModelLineWithDisabled(models, matches, disabled, oldSelected, false, width, color))
-				replaceSelectorRow(out, rows, 1+selected-start, renderModelLineWithDisabled(models, matches, disabled, selected, true, width, color))
+				replaceSelectorRow(out, rows, headers+oldSelected-start, renderModelLineWithDisabled(models, matches, disabled, oldSelected, false, width, color))
+				replaceSelectorRow(out, rows, headers+selected-start, renderModelLineWithDisabled(models, matches, disabled, selected, true, width, color))
 			}
 			continue
 		case string([]byte{8}), string([]byte{127}):
@@ -275,12 +282,16 @@ func renderModelSelector(out io.Writer, models []string, matches []int, selected
 }
 
 func renderModelSelectorWithDisabled(out io.Writer, models []string, matches []int, disabled map[string]bool, selected, start, visible, width int, query string, color bool, noun string, searchable bool) {
-	header := fmt.Sprintf("Select %s (%d/%d) | Up/Down, PgUp/PgDn", noun, len(matches), len(models))
+	const actions = "Enter select | Up/Down move | PgUp/PgDn page"
+	leave := filterLeaveHint(query)
+	setListFooter(out, actions, leave)
+	title := "Select " + noun
 	if searchable {
-		header += " | Search: " + query
+		printSelectorRow(out, truncateDiffLine(matchSummary(title, len(matches), len(models)), width, false))
+		printSelectorRow(out, filterLine(query, width))
+	} else {
+		printSelectorRow(out, truncateDiffLine(fmt.Sprintf("%s | Options: %d", title, len(models)), width, false))
 	}
-	header = selectorHeader(header, width)
-	printSelectorRow(out, header)
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		if matchIndex >= len(matches) {
@@ -292,6 +303,9 @@ func renderModelSelectorWithDisabled(out io.Writer, models []string, matches []i
 			continue
 		}
 		printSelectorRow(out, renderModelLineWithDisabled(models, matches, disabled, matchIndex, matchIndex == selected, width, color))
+	}
+	if _, fixed := out.(commandViewOutput); !fixed {
+		printSelectorRow(out, listFooter(actions, leave, width))
 	}
 }
 

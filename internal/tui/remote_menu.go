@@ -71,7 +71,8 @@ func (u *UI) selectRemoteMode(current RemoteMode) (RemoteMode, bool, error) {
 }
 
 func renderRemoteModeMenu(out interface{ Write([]byte) (int, error) }, modes []RemoteMode, selected, width int, color bool) int {
-	rows := []string{selectorHeader("Remote control | Choose how to connect | Up/Down, Enter", width)}
+	setListFooter(out, "Enter select | Up/Down move", selectorLeaveHint)
+	rows := []string{"Remote control | Connection method"}
 	for index, mode := range modes {
 		name, detail := "Pure Web", "Trusted LAN HTTP; scan a one-time QR link"
 		if mode == RemoteModePureWebOpen {
@@ -133,7 +134,8 @@ func (u *UI) selectRemoteNetwork(networks []RemoteNetwork) (bool, RemoteNetwork,
 }
 
 func renderRemoteNetworkMenu(out interface{ Write([]byte) (int, error) }, networks []RemoteNetwork, selected, width int, color bool) int {
-	rows := []string{selectorHeader("Pure Web | Choose LAN interface | Up/Down, Enter", width)}
+	setListFooter(out, "Enter select | Up/Down move", selectorLeaveHint)
+	rows := []string{"Pure Web | LAN interface"}
 	for index, network := range networks {
 		prefix := "  "
 		if index == selected {
@@ -274,6 +276,7 @@ func (u *UI) dismissRemoteMenuForInput() {
 }
 
 func renderRemoteActiveMenu(out interface{ Write([]byte) (int, error) }, status RemoteStatus, selected remoteMenuChoice, loginRows []string, loginURL, notice string, width int, color bool) int {
+	setListFooter(out, "Enter select | Up/Down move", selectorLeaveHint)
 	separator := interfaceGlyph(UnicodeEnabled(), " · ", " | ")
 	mode := "Pure Web" + separator + "trusted LAN HTTP"
 	if status.Mode == RemoteModePureWebOpen {

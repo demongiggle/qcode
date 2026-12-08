@@ -162,6 +162,8 @@ type memoViewWriter struct {
 	start int
 }
 
+func (w memoViewWriter) commandView() *TerminalView { return w.ui.termView() }
+
 func (w memoViewWriter) firstOutputRow() int { return max(2, w.start) }
 
 func (w memoViewWriter) Write(data []byte) (int, error) {

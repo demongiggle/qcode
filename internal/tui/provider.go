@@ -121,7 +121,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			var accepted bool
 			var err error
 			_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-				selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), min(12, max(3, u.view.height-6)), u.view.width, ColorEnabled(u.view.out), "provider", false)
+				selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), listWindow(u.view.height, 1), u.view.width, ColorEnabled(u.view.out), "provider", false)
 				return nil
 			})
 			if err != nil {
@@ -338,7 +338,7 @@ func (r *providerModelRunner) ThinkingCapability() llm.ThinkingCapability {
 func (*providerModelRunner) ThinkingLevel() string { return "" }
 
 func (u *UI) selectProviderModel(ctx context.Context, runner *providerModelRunner) (string, string, bool, bool, error) {
-	visible, query := min(12, max(3, u.view.height-6)), ""
+	visible, query := listWindow(u.view.height, filterHeaderRows), ""
 	for {
 		var model, nextQuery string
 		var result selectorResult

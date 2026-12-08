@@ -29,7 +29,7 @@ func (u *UI) chooseTools() {
 		u.view.PrintSystemMessage(dim + "No tools are available." + reset)
 		return
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	var selection []toolStatus
 	var err error
 	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
@@ -111,7 +111,7 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 	}
 	query := ""
 	matches := matchingToolIndices(statuses, query)
-	rows := visible + 1
+	rows := visible + filterHeaderRows
 	renderToolSelector(out, statuses, matches, current, start, visible, width, query, color)
 	for {
 		key, err := readSelectorKey(in)
@@ -141,7 +141,7 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 			}
 			index := matches[current]
 			statuses[index].enabled = !statuses[index].enabled
-			replaceSelectorRow(out, rows, 1+current-start, renderToolLine(statuses[index], true, width, color))
+			replaceSelectorRow(out, rows, filterHeaderRows+current-start, renderToolLine(statuses[index], true, width, color))
 			continue
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
 			if len(matches) == 0 {
@@ -165,8 +165,8 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 				renderToolSelector(out, statuses, matches, current, start, visible, width, query, color)
 			} else if current != oldCurrent {
 				oldIndex, index := matches[oldCurrent], matches[current]
-				replaceSelectorRow(out, rows, 1+oldCurrent-start, renderToolLine(statuses[oldIndex], false, width, color))
-				replaceSelectorRow(out, rows, 1+current-start, renderToolLine(statuses[index], true, width, color))
+				replaceSelectorRow(out, rows, filterHeaderRows+oldCurrent-start, renderToolLine(statuses[oldIndex], false, width, color))
+				replaceSelectorRow(out, rows, filterHeaderRows+current-start, renderToolLine(statuses[index], true, width, color))
 			}
 			continue
 		case string([]byte{8}), string([]byte{127}):
@@ -205,8 +205,9 @@ func matchingToolIndices(statuses []toolStatus, query string) []int {
 }
 
 func renderToolSelector(out io.Writer, statuses []toolStatus, matches []int, current, start, visible, width int, query string, color bool) {
-	header := selectorHeader(fmt.Sprintf("Select tools (%d/%d) | Filter: %s", len(matches), len(statuses), query), width)
-	printSelectorRow(out, header)
+	setListFooter(out, "Space toggle | Enter apply | Up/Down move", filterLeaveHint(query))
+	printSelectorRow(out, truncateDiffLine(matchSummary("Tools", len(matches), len(statuses)), width, false))
+	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		if matchIndex >= len(matches) {

@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-const planViewHint = "Plan view | PgUp/PgDn or Up/Down to scroll | q/Esc/Ctrl+C to close"
-const skillPlanViewHint = "Skill draft | /skillplan create to approve | Up/Down PgUp/PgDn scroll | q close"
-const todoViewHint = "Todo | PgUp/PgDn or Up/Down to scroll | q/Esc/Ctrl+C to close"
+const planViewHint = "Plan view"
+const skillPlanViewHint = "Skill draft | /skillplan create to approve"
+const todoViewHint = "Todo"
 
 type planPager struct {
 	lines   []string
@@ -133,6 +133,7 @@ func renderPlanPager(out io.Writer, pager planPager, width, height int, color bo
 	if width < 1 {
 		width = 1
 	}
+	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
 	header := pager.hint
 	if pager.maxTop(height-1) > 0 {
 		first := pager.top + 1
@@ -177,6 +178,8 @@ type planViewWriter struct {
 	ui    *UI
 	start int
 }
+
+func (w planViewWriter) commandView() *TerminalView { return w.ui.termView() }
 
 func (w planViewWriter) firstOutputRow() int { return max(2, w.start) }
 

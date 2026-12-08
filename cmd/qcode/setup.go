@@ -124,7 +124,6 @@ func runSetupWithDeps(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 	ui := deps.newUI(stdin, stdout)
 	fmt.Fprintln(stdout, "qcode setup (menuconfig)")
 	fmt.Fprintf(stdout, "User config: %s\n", userPath)
-	fmt.Fprintln(stdout, "Navigate with Up/Down, Enter to open/select, Esc to go back.")
 	fmt.Fprintln(stdout, "")
 
 	state := newSetupState(cfg, userPath)

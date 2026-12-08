@@ -255,37 +255,30 @@ func putMemoMessage(remove bool) string {
 }
 
 func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, unicodeEnabled bool) {
-	header := fmt.Sprintf("Memos %d/%d newest-first | Up/Down PgUp/PgDn Enter view | a add e edit d del p put | Esc close", min(b.selected+1, len(b.memos)), len(b.memos))
-	if len(b.memos) == 0 {
-		header = "Memos 0/0 | a add memo | Esc close"
-	}
 	lines := make([]string, height)
-	lines[0] = header
-	visible := max(1, height-1)
-	bodyRows := visible
-	footer := ""
-	switch b.mode {
-	case memoModeDeleteConfirm:
-		footer = "Delete selected memo? Up/Down Enter | Cancel default | Esc back"
-	case memoModeReplaceConfirm:
-		footer = "Composer has a draft. Replace with memo? Up/Down Enter | Cancel default | Esc back"
-	case memoModePutChoice:
-		footer = "Put memo: Up/Down Enter | Put+remove default | Esc back"
-	default:
+	lines[0] = fmt.Sprintf("Memos | Position: %d/%d | Newest first", min(b.selected+1, len(b.memos)), len(b.memos))
+	listRows := height - 1
+	if b.mode == memoModeList {
 		if len(b.memos) == 0 {
-			footer = "No memos yet. Press a to add, Esc to close. Usage: /memo {text}"
+			lines[0] = "Memos"
+			setListFooter(out, "a add", selectorLeaveHint)
 		} else {
-			footer = "Enter view | a add e edit d del p put | Esc close"
+			setListFooter(out, "Enter view | a add | e edit | d delete | p put", selectorLeaveHint)
 		}
-	}
-	// Reserve last row for footer when possible.
-	listRows := bodyRows
-	if height > 2 {
-		listRows = bodyRows - 1
-		lines[height-1] = footer
+	} else {
+		setListFooter(out, "Enter choose | Up/Down move", "Esc/Ctrl+C back")
+		switch b.mode {
+		case memoModeDeleteConfirm:
+			lines[0] = "Delete selected memo?"
+		case memoModeReplaceConfirm:
+			lines[0] = "Replace the current draft with this memo?"
+		case memoModePutChoice:
+			lines[0] = "Put memo in prompt"
+		}
+		listRows--
 	}
 	if len(b.memos) == 0 {
-		if listRows > 1 {
+		if listRows > 0 {
 			lines[1] = "  No memos yet. Use /memo {text} to save an idea."
 		}
 	} else {
@@ -308,7 +301,7 @@ func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, 
 		}
 	}
 	// Choice rows overlay the footer area for confirm/put modes.
-	if b.mode != memoModeList && height > 3 {
+	if b.mode != memoModeList {
 		var options []string
 		switch b.mode {
 		case memoModeDeleteConfirm:
@@ -333,7 +326,7 @@ func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, 
 			}
 			optLine += marker + label
 		}
-		lines[height-2] = optLine
+		lines[height-1] = optLine
 	}
 	renderMemoRows(out, lines, width, unicodeEnabled)
 }
@@ -384,7 +377,8 @@ func showMemoDetail(in io.Reader, out io.Writer, m memo.Memo, position, total, w
 }
 
 func renderMemoDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	header := fmt.Sprintf("Memo %d/%d | Up/Down PgUp/PgDn Home/End | Esc back | q close", position, total)
+	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	header := fmt.Sprintf("Memo %d/%d", position, total)
 	visible := max(1, height-2)
 	if pager.maxTop(visible) > 0 {
 		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))

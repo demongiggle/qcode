@@ -46,12 +46,12 @@ func TestSessionManagerFolderWidthIsFixed(t *testing.T) {
 	entries := managerLayoutEntries()
 	p := sessionPicker{entries: entries, matches: options.matchingIndices(entries, ""), marked: map[string]bool{}}
 	lines, _ := p.render(options, 120, 20)
-	sep := strings.Index(lines[1], "|")
+	sep := strings.Index(lines[filterHeaderRows], "|")
 	if sep < 0 {
-		t.Fatalf("manager row lacks a folder separator: %q", lines[1])
+		t.Fatalf("manager row lacks a folder separator: %q", lines[filterHeaderRows])
 	}
-	if other := strings.Index(lines[2], "|"); other != sep {
-		t.Fatalf("folder separators do not align: %d vs %d: %q vs %q", sep, other, lines[1], lines[2])
+	if other := strings.Index(lines[filterHeaderRows+1], "|"); other != sep {
+		t.Fatalf("folder separators do not align: %d vs %d: %q vs %q", sep, other, lines[filterHeaderRows], lines[filterHeaderRows+1])
 	}
 }
 

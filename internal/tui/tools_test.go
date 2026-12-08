@@ -58,7 +58,7 @@ func TestToolSelectionPagesThroughBoundedViewport(t *testing.T) {
 	if err != nil || !accepted || !runner["tool-05"] {
 		t.Fatalf("accepted = %v, enabled = %v, err = %v", accepted, runner["tool-05"], err)
 	}
-	if lines := strings.Count(output.String(), "\n"); lines != 12 {
+	if lines := strings.Count(output.String(), "\n"); lines != 14 {
 		t.Fatalf("rendered lines = %d, want two bounded five-row pages with headers", lines)
 	}
 }
@@ -71,7 +71,7 @@ func TestToolSelectionFiltersByName(t *testing.T) {
 	if err != nil || !accepted || !runner["web_search"] || runner["web_fetch"] {
 		t.Fatalf("accepted = %v, runner = %v, err = %v", accepted, runner, err)
 	}
-	if !strings.Contains(output.String(), selectorLeaveHint) || !strings.Contains(output.String(), "Select tools (1/3) | Filter: search") {
+	if !strings.Contains(output.String(), "Tools | Matches: 1/3\nFilter: search") {
 		t.Fatalf("filtered selector = %q", output.String())
 	}
 }

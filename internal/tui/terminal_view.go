@@ -72,12 +72,12 @@ type TerminalView struct {
 	todo           todoPanel
 	todoArchiving  bool
 
-	statusActive          bool
-	statusBarText         string
-	statuslineHidden      []string
-	taskIndicatorText     string
-	commandViewActive     bool // Guarded by mu; modal command owns the transcript area.
-	commandViewStatusRows int  // Keep the modal footer stable while agent status changes.
+	statusActive               bool
+	statusBarText              string
+	statuslineHidden           []string
+	taskIndicatorText          string
+	listActions, listLeaveHint string
+	commandViewActive          bool // Guarded by mu; modal command owns the transcript area.
 
 	themeMu      sync.RWMutex
 	themePalette qtheme.Palette
@@ -236,7 +236,7 @@ func (v *TerminalView) ThemedSelectorWriter() io.Writer {
 	if ctrl := v.inputCtrl(); ctrl != nil {
 		out = ctrl.Terminal()
 	}
-	return themeWriter{out: out, palette: v.CurrentTheme(), color: v.ColorEnabled(), width: v.width}
+	return selectorWriter{themeWriter{out: out, palette: v.CurrentTheme(), color: v.ColorEnabled(), width: v.width}, v}
 }
 
 func (v *TerminalView) SetRedaction(p *redaction.Policy) {
@@ -411,10 +411,10 @@ func (v *TerminalView) RefreshStatusBar() {
 }
 
 func (v *TerminalView) RenderStatusBarLocked(force bool) {
-	if !v.statusActive && !v.commandViewActive && !v.fixedInput {
+	if v.commandViewActive || (!v.statusActive && !v.fixedInput) {
 		return
 	}
-	if v.fixedInput && !v.commandViewActive {
+	if v.fixedInput {
 		if ctrl := v.inputCtrl(); ctrl != nil && ctrl.IsRaw() {
 			return
 		}
@@ -441,15 +441,6 @@ func (v *TerminalView) RenderStatusBarLocked(force bool) {
 	bar := v.StatusBar()
 	if v.height < 5 {
 		bar = strings.Split(bar, "\n")[0]
-	}
-	if v.commandViewActive {
-		lines := strings.Split(bar, "\n")
-		count := v.StatusLinesLocked()
-		lines = lines[:min(count, len(lines))]
-		for len(lines) < count {
-			lines = append(lines, "")
-		}
-		bar = strings.Join(lines, "\n")
 	}
 	if !force && bar == v.statusBarText {
 		return
@@ -480,17 +471,14 @@ func (v *TerminalView) RenderStatusBarLocked(force bool) {
 		}
 	}
 	fmt.Fprint(v.out, "\x1b[?7h\x1b[u")
-	if v.commandViewActive {
-		v.DrawCommandViewHintLocked()
-	}
 }
 
 func (v *TerminalView) StatusLinesLocked() int {
+	if v.commandViewActive {
+		return 0
+	}
 	if v.height < 5 {
 		return 1
-	}
-	if v.commandViewActive {
-		return max(1, v.commandViewStatusRows)
 	}
 	if v.fixedInput {
 		if v.panelFields().hasMetrics() {
@@ -520,7 +508,10 @@ func (v *TerminalView) StatusScrollBottom() int {
 }
 
 func (v *TerminalView) StatusBar() string {
-	if v.fixedInput && !v.commandViewActive {
+	if v.commandViewActive {
+		return ""
+	}
+	if v.fixedInput {
 		return v.panelFields().statusRow(v.width, v.unicode, v.ColorEnabled())
 	}
 	var p panelFields

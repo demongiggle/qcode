@@ -215,7 +215,7 @@ func TestSessionPickerDeleteAllFailureRefreshesListInline(t *testing.T) {
 	_, accepted, err := runSessionPicker(&sessionPickerKeys{keys: []string{"\x04", arrowDownSequence, "\r", "\x03"}}, &output, entries, options)
 	frames := strings.Split(output.String(), "\x1b[2;1H")
 	failed := frames[len(frames)-2]
-	if err != nil || accepted || !strings.Contains(failed, "Resume (2/2)") || !strings.Contains(failed, "Cannot delete all: later removal failed") || strings.Contains(failed, entries[0].Preview) {
+	if err != nil || accepted || !strings.Contains(failed, "Resume | Matches: 2/2") || !strings.Contains(failed, "Cannot delete all: later removal failed") || strings.Contains(failed, entries[0].Preview) {
 		t.Fatal("bulk failure not refreshed inline", accepted, err, failed)
 	}
 }
@@ -240,7 +240,7 @@ func TestSessionPickerDeleteAllHotkeyHintAndScope(t *testing.T) {
 	p := sessionPicker{entries: entries, matches: options.matchingIndices(entries, "")}
 	for _, width := range []int{80, 120} {
 		lines, _ := p.render(options, width, 18)
-		for _, hint := range []string{"Ctrl+D delete all", "Tab actions", "Esc back", "Ctrl+C cancel"} {
+		for _, hint := range []string{"Ctrl+D delete all", "Tab actions", "Esc back", "Ctrl+C close"} {
 			if !strings.Contains(lines[len(lines)-1], hint) || visibleWidth(lines[len(lines)-1]) > width {
 				t.Fatal("footer hotkey hint does not fit", width, lines[len(lines)-1])
 			}

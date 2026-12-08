@@ -180,7 +180,7 @@ func (u *UI) selectAgentModel(ctx context.Context, runner modelRunner) (string, 
 	if len(models) == 0 {
 		return "", "", false, fmt.Errorf("provider returned no models")
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	modelQuery := ""
 	for {
 		var selected, nextQuery string

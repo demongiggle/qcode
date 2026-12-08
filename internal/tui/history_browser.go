@@ -96,7 +96,7 @@ func showHistoryBrowser(in io.Reader, out io.Writer, records []session.WorkRecor
 		if err != nil {
 			return err
 		}
-		visible := max(1, height-1)
+		visible := max(1, height-filterHeaderRows)
 		switch key {
 		case string([]byte{ctrlC}):
 			return nil
@@ -168,13 +168,16 @@ func (b *historyBrowser) addSearchKey(key string) {
 }
 
 func renderHistoryList(out io.Writer, browser *historyBrowser, agentName string, width, height int, color, unicodeEnabled bool) {
-	header := fmt.Sprintf("History: %s | %d/%d | Search: %s | Up/Down PgUp/PgDn Enter Esc",
-		sanitizeDiffLine(agentName, "<ESC>"), len(browser.matches), len(browser.records), sanitizeDiffLine(browser.query, "<ESC>"))
+	setListFooter(out, "Enter view | Up/Down move | PgUp/PgDn page", filterLeaveHint(browser.query))
 	lines := make([]string, height)
-	lines[0] = header
-	visible := max(1, height-1)
+	lines[0] = matchSummary("History: "+sanitizeDiffLine(agentName, "<ESC>"), len(browser.matches), len(browser.records))
+	headers := min(filterHeaderRows, height-1)
+	if headers == filterHeaderRows {
+		lines[1] = filterLine(browser.query, width)
+	}
+	visible := height - headers
 	if len(browser.matches) == 0 {
-		lines[1] = "  No matching prompts"
+		lines[headers] = "  No matching prompts"
 	} else {
 		if browser.start > max(0, len(browser.matches)-visible) {
 			browser.start = max(0, len(browser.matches)-visible)
@@ -191,7 +194,7 @@ func renderHistoryList(out io.Writer, browser *historyBrowser, agentName string,
 			if color && match == browser.selected {
 				line = cyan + bold + line + reset
 			}
-			lines[row+1] = line
+			lines[row+headers] = line
 		}
 	}
 	renderHistoryRows(out, lines, width, unicodeEnabled)
@@ -274,7 +277,8 @@ func historyDetailLines(record session.WorkRecord, width int, color, unicodeEnab
 }
 
 func renderHistoryDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	header := fmt.Sprintf("History item %d/%d | Up/Down PgUp/PgDn Home/End | Esc: list | q: close", position, total)
+	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	header := fmt.Sprintf("History item %d/%d", position, total)
 	visible := historyDetailVisible(height)
 	if pager.maxTop(visible) > 0 {
 		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))
@@ -308,6 +312,8 @@ type historyViewWriter struct {
 	ui    *UI
 	start int
 }
+
+func (w historyViewWriter) commandView() *TerminalView { return w.ui.termView() }
 
 func (w historyViewWriter) firstOutputRow() int { return max(2, w.start) }
 

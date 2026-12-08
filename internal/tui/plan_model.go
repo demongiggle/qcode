@@ -65,7 +65,7 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 	names := u.availableProviderNames()
 	isAvailable := func(name string) bool { return u.isProviderSelectable(name, oldProvider) }
 	labels, disabled := u.providerLabelsWithAvailability(names, isAvailable)
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, 1)
 	for {
 		var selectedDisplay string
 		var accepted bool
@@ -256,7 +256,7 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 		u.view.PrintSystemMessage(dim + "The provider returned no models; staying in Plan mode." + reset)
 		return false
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	modelQuery := ""
 	var selected, level string
 	for {

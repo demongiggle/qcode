@@ -46,11 +46,15 @@ Six more everyday commands also live here: `/bash` runs a shell command, `/compa
 
 Use `/help` to list commands, or `/help <command>` to see a command's arguments and a short description. The leading `/` is optional in the command name.
 
-Interactive command selectors use the same navigation rule: `Esc` clears the active filter first, then goes back to the previous level, or leaves the command from its top level. `Ctrl+C` cancels the whole command without applying pending changes.
+The first row names the list and labels its counts. In a searchable list,
+`Matches: 2/8` means two of the eight entries match the filter shown on the
+second row. In the agent list, the second row labels the columns instead.
+Keyboard actions appear in the footer. For example, `/tool` shows `Space toggle`
+and `Enter apply`. Typing a filter changes `Esc back` to `Esc clear filter`.
 
 Special command views, including `/history`, plan and skill draft viewers, and
-selectors, hide the pinned prompt, composer, and execution row. Their footer
-states that Ctrl+C closes the view; a running agent continues in the background.
+selectors, hide the pinned prompt, composer, execution row, and metrics bar.
+A running agent continues in the background while you browse.
 Closing the view restores the pinned prompt, draft, and conversation reading
 position. Ctrl+C in the normal composer cancels the active agent task.
 

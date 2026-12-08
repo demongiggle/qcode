@@ -385,17 +385,17 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 	entries[0].Attachment = testPresentationAttachment(t, presentation)
 	p := sessionPicker{entries: entries, matches: options.matchingIndices(entries, "")}
 	options.color = true
-	for _, test := range []struct{ height, wantLines int }{{20, 6}, {32, 18}, {60, 46}} {
+	for _, test := range []struct{ height, wantLines int }{{20, 5}, {32, 17}, {60, 45}} {
 		lines, visible := p.render(options, 80, test.height)
-		if visible != 8 || lines[1+visible] != "" {
+		if visible != 8 || lines[2+visible] != "" {
 			t.Fatal("preview lacks space after the session list", lines)
 		}
-		divider := lines[2+visible]
+		divider := lines[3+visible]
 		if !strings.Contains(divider, "── Preview ─") || visibleWidth(divider) != 80 {
 			t.Fatal("preview divider is not a full-width labeled rule", divider)
 		}
 		count := 0
-		for _, line := range lines[3+visible : len(lines)-3] {
+		for _, line := range lines[4+visible : len(lines)-3] {
 			if strings.Contains(line, "line ") {
 				count++
 				if !strings.Contains(line, green) {
@@ -407,10 +407,10 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 			t.Fatalf("height %d shows %d preview lines, want %d", test.height, count, test.wantLines)
 		}
 		first := fmt.Sprintf("line %02d", 81-test.wantLines)
-		if stripSessionEscapes(lines[3+visible]) != first || stripSessionEscapes(lines[len(lines)-4]) != "line 80" {
+		if stripSessionEscapes(lines[4+visible]) != first || stripSessionEscapes(lines[len(lines)-4]) != "line 80" {
 			t.Fatal("preview did not fit the transcript tail above its bottom border", lines)
 		}
-		if stripSessionEscapes(lines[len(lines)-3]) != strings.Repeat("─", 80) || lines[len(lines)-2] != "" || !strings.Contains(lines[len(lines)-1], "Ctrl+C cancel") {
+		if stripSessionEscapes(lines[len(lines)-3]) != strings.Repeat("─", 80) || lines[len(lines)-2] != "" || !strings.Contains(lines[len(lines)-1], "Ctrl+C close") {
 			t.Fatal("preview lacks a bottom border and blank line before keyboard hints", lines)
 		}
 	}
@@ -419,7 +419,7 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 	p.matches = p.matches[:1]
 	p.message = "failed edit"
 	lines, visible := p.render(options, 80, 32)
-	if visible != 1 || stripSessionEscapes(lines[4]) != "line 57" || stripSessionEscapes(lines[27]) != "line 80" || stripSessionEscapes(lines[28]) != strings.Repeat("─", 80) || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(lines[31], "Ctrl+C cancel") {
+	if visible != 1 || stripSessionEscapes(lines[5]) != "line 58" || stripSessionEscapes(lines[27]) != "line 80" || stripSessionEscapes(lines[28]) != strings.Repeat("─", 80) || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(lines[31], "Ctrl+C close") {
 		t.Fatal("filtered preview did not use the space remaining above the error and footer", lines)
 	}
 	if got := sessionPreviewRule("Preview", 25, false, false); !strings.HasPrefix(got, "-- Preview --") || visibleWidth(got) != 25 {
@@ -462,7 +462,7 @@ func TestSessionPickerFitsShortAndNarrowViewports(t *testing.T) {
 		t.Fatal("preview did not shrink first")
 	}
 	_, visible := p.render(options, 120, 4)
-	if visible != 2 {
+	if visible != 1 {
 		t.Fatal("list rows did not shrink after preview", visible)
 	}
 }
@@ -558,7 +558,7 @@ func TestSessionPickerDeleteRetainsFilterAndSelectsAdjacentMatch(t *testing.T) {
 			keys = append(keys, "\t", arrowUpSequence, "\r", arrowDownSequence, "\r", "\r")
 			var output strings.Builder
 			got, accepted, err := runSessionPicker(&sessionPickerKeys{keys: keys}, &output, entries, options)
-			if err != nil || !accepted || got != want || !strings.Contains(output.String(), "Resume (2/3)") || !strings.Contains(output.String(), "Filter: match") {
+			if err != nil || !accepted || got != want || !strings.Contains(output.String(), "Resume | Matches: 2/3") || !strings.Contains(output.String(), "Filter: match") {
 				t.Fatal("selection or filter changed", got, want, accepted, err)
 			}
 			if _, err := s.Load(id); !errors.Is(err, os.ErrNotExist) {

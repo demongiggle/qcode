@@ -797,7 +797,7 @@ func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, cur
 	var accepted bool
 	var err error
 	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-		selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, currentLabel, min(12, max(3, u.view.height-6)), u.view.width, u.view.ColorEnabled(), "reviewer provider", false)
+		selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, currentLabel, listWindow(u.view.height, 1), u.view.width, u.view.ColorEnabled(), "reviewer provider", false)
 		return nil
 	})
 	if err != nil {
@@ -849,7 +849,7 @@ func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, cur
 		u.view.PrintSystemMessage(yellow + "The provider returned no models; reviewer unchanged." + reset)
 		return "", "", false
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	var selectedModel string
 	var result selectorResult
 	var selectErr error

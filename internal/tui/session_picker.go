@@ -78,6 +78,8 @@ func sessionEntryKey(entry session.Entry) string {
 // No newline is emitted at the bottom of the scroll region.
 type sessionPickerWriter struct{ ui *UI }
 
+func (w sessionPickerWriter) commandView() *TerminalView { return w.ui.termView() }
+
 func (w sessionPickerWriter) firstOutputRow() int { return 2 }
 func (w sessionPickerWriter) Write(data []byte) (int, error) {
 	w.ui.view.mu.Lock()
@@ -131,7 +133,16 @@ func runSessionPicker(in io.Reader, out io.Writer, entries []session.Entry, opti
 			width, height = options.size()
 		}
 		height = max(1, height)
-		lines, visible := p.render(options, width, height)
+		frameHeight := height
+		if _, embedded := out.(commandViewOutput); embedded {
+			frameHeight++ // The shared terminal footer owns the final row.
+		}
+		lines, visible := p.render(options, width, frameHeight)
+		if frameHeight > height {
+			actions, leave := p.controls()
+			setListFooter(out, actions, leave)
+			lines = lines[:height]
+		}
 		paintSessionRows(out, lines, width, options.unicode)
 		key, err := readSelectorKey(in)
 		if err != nil {
@@ -418,12 +429,12 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	lines := make([]string, height)
 	global := options.global()
 	legend := interfaceGlyph(options.unicode, "● current | ◆ pinned", "* current | ^ pinned")
-	lines[0] = fmt.Sprintf("Resume (%d/%d) | %s | Filter: %s", len(p.matches), len(p.entries), legend, options.policy.Text(redaction.Terminal, p.query))
-	footer := sessionPickerListHint(width)
+	lines[0] = matchSummary("Resume", len(p.matches), len(p.entries)) + " | " + legend
 	if global {
-		lines[0] = fmt.Sprintf("Sessions (%d/%d) | %d marked | Filter: %s", len(p.matches), len(p.entries), len(p.marked), options.policy.Text(redaction.Terminal, p.query))
-		footer = "Tab actions | Ctrl+X mark | Del delete marked | Ctrl+D delete all"
+		lines[0] = fmt.Sprintf("%s | Marked: %d", matchSummary("Sessions", len(p.matches), len(p.entries)), len(p.marked))
 	}
+	actions, leave := p.controls()
+	footer := listFooter(actions, leave, width)
 	message := p.message
 	var entry session.Entry
 	if len(p.matches) > 0 {
@@ -466,7 +477,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	showManagerNavigation := global && p.mode == sessionPickerList && height >= 5
 	if showManagerNavigation {
 		footerRows++
-		lines[height-2] = "Type to filter | Enter resume | Esc quit"
+		lines[height-2] = "Ctrl+X mark | Del delete marked"
 	}
 	if errorLine != "" && height >= 3 {
 		errorRows = 1
@@ -475,7 +486,12 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		}
 		lines[height-1-footerRows] = errorLine
 	}
-	available := height - 1 - footerRows - errorRows
+	headers := 1
+	if p.mode == sessionPickerList && height-footerRows-errorRows >= filterHeaderRows+1 {
+		headers = filterHeaderRows
+		lines[1] = filterLine(options.policy.Text(redaction.Terminal, p.query), width)
+	}
+	available := height - headers - footerRows - errorRows
 	visible := min(max(1, options.visible), maxSessionListRows, max(1, len(p.matches)), available)
 	if p.mode == sessionPickerList {
 		showWorkspace := global && len(p.matches) > 0 && available > 1
@@ -502,9 +518,9 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 					folder = truncateDiffLine(folder, folderWidth, options.unicode)
 					prefix = mark + folder + strings.Repeat(" ", folderWidth-visibleWidth(folder)) + " | "
 				}
-				lines[1+row] = prefix + options.renderEntry(listed, index == p.selected, max(1, width-visibleWidth(prefix)))
+				lines[headers+row] = prefix + options.renderEntry(listed, index == p.selected, max(1, width-visibleWidth(prefix)))
 			} else if row == 0 {
-				lines[1] = "  No matching sessions"
+				lines[headers] = "  No matching sessions"
 			}
 		}
 		// Reserve the heading and its gap, then a bottom rule and a blank row
@@ -512,21 +528,20 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		bodyRows := visible
 		if showWorkspace {
 			bodyRows++
-			lines[bodyRows] = "Workspace: " + sessionWorkspaceLabel(options.policy, entry)
+			lines[headers+bodyRows-1] = "Workspace: " + sessionWorkspaceLabel(options.policy, entry)
 		}
 		previewRows := max(0, available-bodyRows-4)
 		if previewRows > 0 && len(p.matches) > 0 {
-			lines[2+bodyRows] = sessionPreviewRule("Preview", width, options.color, options.unicode)
+			lines[headers+1+bodyRows] = sessionPreviewRule("Preview", width, options.color, options.unicode)
 			preview := sessionPreview(entry.Snapshot, options.policy, width, options.unicode, options.color)
 			preview = preview[max(0, len(preview)-previewRows):]
-			previewEnd := 3 + bodyRows + previewRows
-			copy(lines[3+bodyRows:previewEnd], preview)
+			previewEnd := headers + 2 + bodyRows + previewRows
+			copy(lines[headers+2+bodyRows:previewEnd], preview)
 			lines[previewEnd] = sessionPreviewRule("", width, options.color, options.unicode)
 		}
 	} else if p.mode == sessionPickerActions {
 		lines[0] = "Session actions | " + sessionName(entry)
 		renderSessionChoices(lines, 1, available, sessionActions(entry), p.action, options.color)
-		footer = "Up/Down | Enter apply | " + selectorLeaveHint
 	} else if p.mode == sessionPickerDelete || p.mode == sessionPickerDeleteAll || p.mode == sessionPickerDeleteSelected {
 		lines[0] = "Delete session | " + sessionConfirmationName(entry)
 		warnings := []string{"Delete this saved snapshot, custom name, and pin?"}
@@ -564,10 +579,6 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 			}
 		}
 		renderSessionChoices(lines, choiceRow, available-choiceRow+1, choices, p.confirmation, options.color)
-		footer = "Up/Down | Enter apply | Esc actions | Ctrl+C cancel"
-		if p.mode != sessionPickerDelete {
-			footer = "Up/Down | Enter apply | " + selectorLeaveHint
-		}
 	} else {
 		lines[0] = "Rename session | Empty name restores automatic label"
 		// Keep the insertion point visible even when editing a long UTF-8 name.
@@ -580,7 +591,6 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 			before = before[size:]
 		}
 		lines[1] = "Name: " + before + "|" + after
-		footer = "Left/Right Home/End | Enter save | " + selectorLeaveHint
 	}
 	if footerRows > 0 {
 		lines[height-1] = footer
@@ -598,15 +608,17 @@ func sessionWorkspaceLabel(policy *redaction.Policy, entry session.Entry) string
 	return singleSessionLine(policy.Text(redaction.Terminal, displayRoot(entry.Workspace)))
 }
 
-func sessionPickerListHint(width int) string {
-	hint := "Up/Down PgUp/PgDn | Enter resume | Tab actions | Ctrl+D delete all | " + selectorLeaveHint
-	if visibleWidth(hint) > width {
-		hint = "Up/Down | Enter | Tab actions | Ctrl+D delete all | " + selectorLeaveHint
+func (p *sessionPicker) controls() (actions, leave string) {
+	switch p.mode {
+	case sessionPickerList:
+		return "Enter resume | Tab actions | Ctrl+D delete all | Up/Down move", filterLeaveHint(p.query)
+	case sessionPickerRename:
+		return "Enter save | Left/Right move | Home/End", selectorLeaveHint
+	case sessionPickerDelete:
+		return "Enter apply | Up/Down move", "Esc actions | Ctrl+C close"
+	default:
+		return "Enter apply | Up/Down move", selectorLeaveHint
 	}
-	if visibleWidth(hint) > width {
-		hint = "Ctrl+D delete all | Tab actions | " + selectorLeaveHint
-	}
-	return hint
 }
 
 func sessionActions(entry session.Entry) []string {

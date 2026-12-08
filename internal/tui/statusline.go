@@ -700,7 +700,7 @@ func (u *UI) chooseStatusline() {
 		u.view.PrintSystemMessage(dim + "Statusline selection is unavailable." + reset)
 		return
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	var enabled []bool
 	var accepted bool
 	var err error
@@ -744,7 +744,7 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 	start := 0
 	query := ""
 	matches := matchingStatuslineIndices(statuses, query)
-	rows := visible + 1
+	rows := visible + filterHeaderRows
 	renderStatuslineSelector(out, statuses, matches, current, start, visible, width, query, color)
 	for {
 		key, err := readSelectorKey(in)
@@ -759,7 +759,7 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 		case "\x1b":
 			if query != "" {
 				query = ""
-			matches = matchingStatuslineIndices(statuses, query)
+				matches = matchingStatuslineIndices(statuses, query)
 				current, start = 0, 0
 			} else {
 				clearSelector(out, rows)
@@ -778,7 +778,7 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 			}
 			index := matches[current]
 			statuses[index].enabled = !statuses[index].enabled
-			replaceSelectorRow(out, rows, 1+current-start, renderStatuslineLine(statuses[index], true, width, color))
+			replaceSelectorRow(out, rows, filterHeaderRows+current-start, renderStatuslineLine(statuses[index], true, width, color))
 			continue
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
 			if len(matches) == 0 {
@@ -802,8 +802,8 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 				renderStatuslineSelector(out, statuses, matches, current, start, visible, width, query, color)
 			} else if current != oldCurrent {
 				oldIndex, index := matches[oldCurrent], matches[current]
-				replaceSelectorRow(out, rows, 1+oldCurrent-start, renderStatuslineLine(statuses[oldIndex], false, width, color))
-				replaceSelectorRow(out, rows, 1+current-start, renderStatuslineLine(statuses[index], true, width, color))
+				replaceSelectorRow(out, rows, filterHeaderRows+oldCurrent-start, renderStatuslineLine(statuses[oldIndex], false, width, color))
+				replaceSelectorRow(out, rows, filterHeaderRows+current-start, renderStatuslineLine(statuses[index], true, width, color))
 			}
 			continue
 		case string([]byte{8}), string([]byte{127}):
@@ -842,8 +842,9 @@ func matchingStatuslineIndices(statuses []statuslineStatus, query string) []int 
 }
 
 func renderStatuslineSelector(out io.Writer, statuses []statuslineStatus, matches []int, current, start, visible, width int, query string, color bool) {
-	header := selectorHeader(fmt.Sprintf("Select statusline segments (%d/%d) | Filter: %s", len(matches), len(statuses), query), width)
-	printSelectorRow(out, header)
+	setListFooter(out, "Space toggle | Enter apply | Up/Down move", filterLeaveHint(query))
+	printSelectorRow(out, truncateDiffLine(matchSummary("Statusline segments", len(matches), len(statuses)), width, false))
+	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		if matchIndex >= len(matches) {

@@ -19,8 +19,8 @@ func TestSkillSelectorRefreshReplacesExistingRows(t *testing.T) {
 	matches := matchingSkillIndices(skills, "")
 	src := skillContextSource{sys: skillSysTokens()}
 	renderSkillSelector(&output, skills, matches, map[int]int{}, 0, 0, 2, 80, "", false, false, src)
-	replaceSelectorRow(&output, skillSelectorRows(2), 1, renderSkillLine(skills[0], skillOff, false, 80, false, false))
-	replaceSelectorRow(&output, skillSelectorRows(2), 2, renderSkillLine(skills[1], skillLazy, true, 80, false, false))
+	replaceSelectorRow(&output, skillSelectorRows(2), filterHeaderRows, renderSkillLine(skills[0], skillOff, false, 80, false, false))
+	replaceSelectorRow(&output, skillSelectorRows(2), filterHeaderRows+1, renderSkillLine(skills[1], skillLazy, true, 80, false, false))
 
 	got := output.String()
 	if clears := strings.Count(got, "\x1b[2K"); clears != 2 {
@@ -73,14 +73,10 @@ func TestFormatSkillSelection(t *testing.T) {
 	}
 }
 
-func TestRenderSkillHeaderShowsEnabledNames(t *testing.T) {
-	skills := []prompt.SkillSummary{{Name: "review"}, {Name: "deploy"}}
-	header := renderSkillHeader(skills, []int{0, 1}, map[int]int{1: skillLazy}, "", 120, false, false)
-	if !strings.Contains(header, "Enabled: deploy") || !strings.Contains(header, "Filter:") {
+func TestRenderSkillHeaderLabelsSelectionModes(t *testing.T) {
+	header := renderSkillHeader(2, 1, map[int]int{1: skillLazy}, 80)
+	if header != "Skills | Matches: 1/2 | Lazy: 1 | Always: 0" {
 		t.Fatalf("skill header = %q", header)
-	}
-	if !strings.Contains(header, "L1") || !strings.Contains(header, "A0") {
-		t.Fatalf("skill header missing lazy/always counts: %q", header)
 	}
 }
 
@@ -332,7 +328,7 @@ func TestSelectSkillsFiltersByNameAndDescription(t *testing.T) {
 		t.Fatalf("names = %v, accepted = %v, err = %v", names, accepted, err)
 	}
 	got := output.String()
-	if !strings.Contains(got, selectorLeaveHint) || !strings.Contains(got, "Select skills (1/3)") || !strings.Contains(got, "Enabled: none") || !strings.Contains(got, "Filter: publish") {
+	if !strings.Contains(got, "Skills | Matches: 1/3") || !strings.Contains(got, "Lazy: 0 | Always: 0") || !strings.Contains(got, "Filter: publish") {
 		t.Fatalf("filtered selector = %q", got)
 	}
 }

@@ -58,23 +58,11 @@ func matchingAllowModelIndices(models []string, query string) []int {
 	return matches
 }
 
-func allowModelsSelectorRows(visible int) int { return visible + 1 }
+func allowModelsSelectorRows(visible int) int { return visible + filterHeaderRows }
 
-func renderAllowModelsHeader(total, matched, allowed int, query string, width int, color bool, provider string) string {
-	header := fmt.Sprintf("%s · %d selected | Space: role | Enter: save | Esc: back", provider, allowed)
-	if width >= 110 {
-		header += fmt.Sprintf(" | %d/%d | off/smart/balanced/cheap", matched, total)
-	}
-	if query != "" {
-		header += " | " + query
-	} else if width >= 90 {
-		header += " | Type to filter"
-	}
-	header = selectorHeader(header, width)
-	if color {
-		return dim + header + reset
-	}
-	return header
+func renderAllowModelsHeader(total, matched, allowed, width int, provider string) string {
+	title := "Allowed models | " + sanitizeDiffLine(provider, "<ESC>")
+	return truncateDiffLine(fmt.Sprintf("%s | Selected: %d", matchSummary(title, matched, total), allowed), width, false)
 }
 
 func renderAllowModelLine(model string, mode int, current bool, width int, color bool) string {
@@ -107,7 +95,9 @@ func renderAllowModelsSelector(out io.Writer, models []string, matches []int, se
 			allowed++
 		}
 	}
-	printSelectorRow(out, renderAllowModelsHeader(len(models), len(matches), allowed, query, width, color, provider))
+	setListFooter(out, "Space change role | Enter save | Up/Down move", filterLeaveHint(query))
+	printSelectorRow(out, renderAllowModelsHeader(len(models), len(matches), allowed, width, provider))
+	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		var line string
@@ -155,7 +145,7 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 		case "\x1b":
 			if query != "" {
 				query = ""
-			matches = matchingAllowModelIndices(models, query)
+				matches = matchingAllowModelIndices(models, query)
 				current, start = 0, 0
 			} else {
 				clearSelector(out, rows)
@@ -179,9 +169,9 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			default:
 				delete(selected, index)
 			}
-			replaceSelectorRow(out, rows, 0, renderAllowModelsHeader(len(models), len(matches), countAllowSelected(selected), query, width, color, provider))
+			replaceSelectorRow(out, rows, 0, renderAllowModelsHeader(len(models), len(matches), countAllowSelected(selected), width, provider))
 			line := renderAllowModelLine(models[index], selected[index], true, width, color)
-			replaceSelectorRow(out, rows, 1+current-start, line)
+			replaceSelectorRow(out, rows, filterHeaderRows+current-start, line)
 			continue
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
 			if len(matches) == 0 {
@@ -207,8 +197,8 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 				oldIndex, index := matches[oldCurrent], matches[current]
 				oldLine := renderAllowModelLine(models[oldIndex], selected[oldIndex], false, width, color)
 				newLine := renderAllowModelLine(models[index], selected[index], true, width, color)
-				replaceSelectorRow(out, rows, 1+oldCurrent-start, oldLine)
-				replaceSelectorRow(out, rows, 1+current-start, newLine)
+				replaceSelectorRow(out, rows, filterHeaderRows+oldCurrent-start, oldLine)
+				replaceSelectorRow(out, rows, filterHeaderRows+current-start, newLine)
 			}
 			continue
 		case string([]byte{8}), string([]byte{127}):
@@ -308,7 +298,7 @@ func (u *UI) chooseAllowProvider(ctx context.Context) {
 		var accepted bool
 		var err error
 		_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-			label, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, "", min(12, max(3, u.view.height-6)), u.view.width, ColorEnabled(u.view.out), "Allowed sub-agent models | Enter: edit | Esc: close", false)
+			label, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, "", listWindow(u.view.height, 1), u.view.width, ColorEnabled(u.view.out), "provider for sub-agent models", false)
 			return nil
 		})
 		if err != nil || !accepted {
@@ -491,7 +481,7 @@ func (u *UI) chooseAllowModels(ctx context.Context, provider string) {
 			}
 		}
 	}
-	visible := min(12, max(3, u.view.height-6))
+	visible := listWindow(u.view.height, filterHeaderRows)
 	displayModels := append([]string(nil), sorted...)
 	for i, name := range sorted {
 		if missing[name] {

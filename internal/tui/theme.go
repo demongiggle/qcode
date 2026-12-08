@@ -93,7 +93,17 @@ func selectTheme(in io.Reader, out io.Writer, options []qtheme.Palette, current 
 	}
 	visible = selectorVisible(len(options), visible)
 	start := selectorInitialStart(selected, len(options), visible)
-	rows := renderThemePicker(out, options, selected, start, visible, width, budget, color)
+	const actions = "Enter apply | Up/Down preview | PgUp/PgDn page"
+	setListFooter(out, actions, selectorLeaveHint)
+	render := func() int {
+		rows := renderThemePicker(out, options, selected, start, visible, width, budget, color)
+		if _, fixed := out.(commandViewOutput); !fixed {
+			printSelectorRow(out, listFooter(actions, "Esc/Ctrl+C back", width))
+			rows++
+		}
+		return rows
+	}
+	rows := render()
 	for {
 		key, err := readSelectorKey(in)
 		if err != nil {
@@ -124,7 +134,7 @@ func selectTheme(in io.Reader, out io.Writer, options []qtheme.Palette, current 
 			}
 			start = selectorStart(selected, len(options), visible, start)
 			clearSelector(out, rows)
-			rows = renderThemePicker(out, options, selected, start, visible, width, budget, color)
+			rows = render()
 		}
 	}
 }
@@ -133,14 +143,7 @@ func renderThemePicker(out io.Writer, options []qtheme.Palette, selected, start,
 	if width < 1 {
 		width = 80
 	}
-	heading := fmt.Sprintf("Terminal theme  %d/%d | live preview", selected+1, len(options))
-	if width < 42 {
-		heading = fmt.Sprintf("Theme %d/%d | Enter apply; Esc/Ctrl+C cancel", selected+1, len(options))
-	}
-	header := selectorHeader(heading, width)
-	if width < 42 {
-		header = truncateDiffLine(heading, width, false)
-	}
+	header := truncateDiffLine(fmt.Sprintf("Terminal theme | Position: %d/%d", selected+1, len(options)), width, false)
 	end := min(len(options), start+visible)
 	// budget is the max rows the picker may emit (viewport height minus one
 	// cursor row; see chooseTheme). Never emit more rows than fit, otherwise

@@ -19,7 +19,7 @@ func TestSelectModelFiltersThenSelects(t *testing.T) {
 	if !accepted || selected != "gamma-code" {
 		t.Fatalf("selection = %q, %v", selected, accepted)
 	}
-	if !strings.Contains(output.String(), selectorLeaveHint) || !strings.Contains(output.String(), "Select model (2/3) | Up/Down, PgUp/PgDn | Search: code") {
+	if !strings.Contains(output.String(), "Select model | Matches: 2/3\nFilter: code") {
 		t.Fatalf("selector did not show filtered count: %q", output.String())
 	}
 }
@@ -37,7 +37,7 @@ func TestSelectModelSearchHandlesLargeCatalog(t *testing.T) {
 	if !accepted || selected != "model-499" {
 		t.Fatalf("selection = %q, %v", selected, accepted)
 	}
-	if lines := strings.Count(output.String(), "\n"); lines > 110 {
+	if lines := strings.Count(output.String(), "\n"); lines > 130 {
 		t.Fatalf("selector rendered %d lines for a 10-row viewport", lines)
 	}
 }
@@ -59,8 +59,8 @@ func TestSelectModelSupportsPageNavigation(t *testing.T) {
 	if err != nil || !accepted || selected != "model-05" {
 		t.Fatalf("selection = %q, accepted = %v, err = %v", selected, accepted, err)
 	}
-	if lines := strings.Count(output.String(), "\n"); lines != 12 {
-		t.Fatalf("rendered lines = %d, want two bounded six-row renders", lines)
+	if lines := strings.Count(output.String(), "\n"); lines != 16 {
+		t.Fatalf("rendered lines = %d, want two bounded eight-row renders", lines)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestSelectThinkingShowsOnlyThinkingLevels(t *testing.T) {
 	if err != nil || !accepted || selected != "high" {
 		t.Fatalf("selection = %q, accepted = %v, err = %v", selected, accepted, err)
 	}
-	if got := output.String(); !strings.Contains(got, "Select thinking level (2/2)") || strings.Contains(got, "Search:") {
+	if got := output.String(); !strings.Contains(got, "Select thinking level | Options: 2") || strings.Contains(got, "Filter:") {
 		t.Fatalf("thinking selector output = %q", got)
 	}
 }
@@ -108,10 +108,25 @@ func TestSelectModelEscapeClearsFilterFirst(t *testing.T) {
 	}
 }
 
-func TestSelectorHeaderKeepsLeaveHintVisible(t *testing.T) {
-	header := selectorHeader("Select model (2/3) | Up/Down, PgUp/PgDn | Search: a very long query", 40)
-	if visibleWidth(header) > 40 || !strings.HasSuffix(header, selectorLeaveHint) {
-		t.Fatalf("header = %q, width = %d", header, visibleWidth(header))
+func TestFilteredListKeepsNavigationInFooter(t *testing.T) {
+	u, _ := layoutFixture(t)
+	v := u.termView()
+	v.width = 48
+	v.BeginRawSelector()
+	var body bytes.Buffer
+	writer := selectorWriter{themeWriter: themeWriter{out: &body}, view: v}
+	query := strings.Repeat("ab", 80)
+	renderModelSelector(writer, []string{"model"}, nil, 0, 0, 1, v.width, query, false, "model", true)
+	lines := strings.Split(body.String(), "\n")
+	if len(lines) != 4 || lines[0] != "Select model | Matches: 0/1" || !strings.HasPrefix(lines[1], "Filter: ab") || visibleWidth(lines[1]) > v.width || strings.Contains(body.String(), "Esc") {
+		t.Fatalf("filter layout = %q", body.String())
+	}
+	if got := listFooter(v.listActions, v.listLeaveHint, v.width); got != "Enter select | Esc clear filter | Ctrl+C close" {
+		t.Fatalf("filtered footer = %q", got)
+	}
+	renderModelSelector(writer, []string{"model"}, []int{0}, 0, 0, 1, v.width, "", false, "model", true)
+	if v.listLeaveHint != selectorLeaveHint {
+		t.Fatalf("cleared filter footer = %q", v.listLeaveHint)
 	}
 }
 

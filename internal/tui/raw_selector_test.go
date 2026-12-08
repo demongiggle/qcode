@@ -20,7 +20,7 @@ func TestRawSelectorUsesOnlyOutputViewport(t *testing.T) {
 	}
 	defer out.Close()
 	u := &UI{view: TerminalView{fixedInput: true, out: out, width: 80, height: 24}}
-	bottom := u.view.height - 1 - u.termView().StatusLinesLocked()
+	bottom := u.view.height - 1
 	u.termView().BeginRawSelector()
 	data, err := os.ReadFile(out.Name())
 	if err != nil {
@@ -30,7 +30,7 @@ func TestRawSelectorUsesOnlyOutputViewport(t *testing.T) {
 	if !strings.Contains(got, fmt.Sprintf("\x1b[2;%dr\x1b[2;1H", bottom)) {
 		t.Fatalf("selector region = %q", got)
 	}
-	if !strings.Contains(got, "Ctrl+C closes view") {
+	if !strings.Contains(got, fmt.Sprintf("\x1b[%d;1H\x1b[2K", u.view.height)+"Esc back | Ctrl+C close") {
 		t.Fatalf("selector did not show its own close instruction: %q", got)
 	}
 }
@@ -56,20 +56,12 @@ func TestCommandViewFooterStaysStableDuringStatusUpdates(t *testing.T) {
 				u.SetStatuslineHidden([]string{"ctx", "tok"})
 			}
 			u.termView().DrawStatusBar()
-			data, err := os.ReadFile(u.view.out.Name())
-			if err != nil {
-				t.Fatal(err)
+			u.termView().RefreshStatusBar()
+			if fileSize(t, u.view.out) != before {
+				t.Fatal("status update wrote to the command view")
 			}
-			update := string(data[before:])
-			if strings.Contains(update, "\x1b[2;") || u.termView().CommandViewHeightLocked() != visible {
-				t.Fatal("status update moved the command view's cursor or scroll boundary")
-			}
-			modalRows := 2
-			if hideMetrics {
-				modalRows = 1
-			}
-			if statusBarLineCount(u.view.statusBarText) != modalRows || !strings.Contains(update, "Ctrl+C closes view") {
-				t.Fatal("status update displaced the command view's footer")
+			if visible != u.view.height-2 || u.termView().CommandViewHeightLocked() != visible || u.termView().StatusLinesLocked() != 0 {
+				t.Fatal("command view reserved space for the conversation status bar")
 			}
 			u.termView().EndRawSelector()
 			if got := u.termView().StatusLinesLocked(); got != 1 {
@@ -156,7 +148,7 @@ func TestCommandViewsHideConversationControlsAndKeepAgentRunning(t *testing.T) {
 					t.Fatalf("command view did not clear conversation row %d", row)
 				}
 			}
-			if !strings.Contains(modal, "Ctrl+C closes view") {
+			if !strings.Contains(modal, "Esc back | Ctrl+C close") {
 				t.Fatal("command view did not explain Ctrl+C")
 			}
 			if view.name == "history" {
