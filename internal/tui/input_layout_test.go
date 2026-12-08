@@ -69,7 +69,7 @@ func TestFixedInputSurvivesStreamingAndFiltersCandidates(t *testing.T) {
 		_, _ = u.view.display.Write([]byte("streamed output\n"))
 	}
 	got := frame()
-	for _, want := range []string{"(Steer)> /", "  /agent", "  /exit", "  /history", "(type to", "streamed output"} {
+	for _, want := range []string{"| > /", "  /agent", "  /exit", "  /history", "(type to", "streamed output"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in frame %q", want, got)
 		}
@@ -90,18 +90,18 @@ func TestFixedInputSurvivesStreamingAndFiltersCandidates(t *testing.T) {
 func TestFixedPromptUsesActiveAgentState(t *testing.T) {
 	u, frame := layoutFixture(t)
 	u.termView().RenderInput(inputPrompt, "draft", 3)
-	if !strings.Contains(frame(), "(Steer)> draft") {
+	if !strings.Contains(frame(), "+- STEER") || !strings.Contains(frame(), "| > draft") {
 		t.Fatal("running prompt missing")
 	}
 	u.activeAgent = "agent-1"
 	u.termView().RenderInput(inputPrompt, "other draft", 2)
-	if strings.Contains(frame(), "(Steer)>") || !strings.Contains(frame(), "> other draft") {
+	if strings.Contains(frame(), "+- STEER") || !strings.Contains(frame(), "> other draft") {
 		t.Fatal("idle tab inherited queue state")
 	}
 	u.activeAgent = "main"
 	u.manager.(*layoutManager).states["main"] = session.StatusCompleted
 	u.termView().RenderInput(inputPrompt, "draft", 3)
-	if strings.Contains(frame(), "(Steer)>") {
+	if strings.Contains(frame(), "+- STEER") {
 		t.Fatal("completed task retained queue prompt")
 	}
 }
@@ -381,7 +381,7 @@ func TestFixedHistoryStaysPausedWhileInputChanges(t *testing.T) {
 	if !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != anchor {
 		t.Fatal("stream or suggestions moved the reading position")
 	}
-	if !strings.Contains(frame(), "(Steer)> /h") {
+	if !strings.Contains(frame(), "| > /h") {
 		t.Fatal("paging moved the prompt")
 	}
 }
@@ -427,7 +427,7 @@ func TestQueuedPanelStaysVisibleAndPagesIndependently(t *testing.T) {
 	}}
 	u.view.width, u.view.height = 32, 17
 	u.termView().RenderInput(inputPrompt, "draft", 5)
-	if got := frame(); !strings.Contains(got, "Queued | Alt+Q expand") || !strings.Contains(got, "1. first queued") || !strings.Contains(got, "2. second queued") || !strings.Contains(got, "(Steer)> draft") {
+	if got := frame(); !strings.Contains(got, "Queued | Alt+Q expand") || !strings.Contains(got, "1. first queued") || !strings.Contains(got, "2. second queued") || !strings.Contains(got, "| > draft") {
 		t.Fatalf("reserved queue area = %q", got)
 	}
 	for i := 0; i < 30; i++ {
@@ -442,8 +442,10 @@ func TestQueuedPanelStaysVisibleAndPagesIndependently(t *testing.T) {
 	if got := frame(); !strings.Contains(got, "Alt+Q close") || !strings.Contains(got, "1. first queued") {
 		t.Fatalf("expanded panel = %q", got)
 	}
+	queueBefore := *u.termView().ActiveQueueLocked()
 	u.termView().ShowPage(-1)
-	if !u.termView().ActiveQueueLocked().expanded || u.termView().ActiveQueueLocked().anchorID == "request-2" || !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != historyAnchor {
+	queueAfter := u.termView().ActiveQueueLocked()
+	if !queueAfter.expanded || (queueBefore.anchorID == queueAfter.anchorID && queueBefore.anchorRow == queueAfter.anchorRow) || !u.termView().ActiveViewportLocked().browsing || u.termView().ActiveViewportLocked().anchor != historyAnchor {
 		t.Fatalf("queue paging changed history: queue=%+v history=%+v", u.termView().ActiveQueueLocked(), u.termView().ActiveViewportLocked())
 	}
 	u.termView().ToggleQueuePanel()

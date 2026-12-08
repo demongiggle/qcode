@@ -151,7 +151,7 @@ func TestTranscriptLayoutsUseTwoRowPageOverlap(t *testing.T) {
 			if fixed {
 				// The fixture has a single input row, a blank separator, and
 				// no queue or candidates.
-				size = u.view.inputCursorRow - 3
+				size = u.termView().ActiveViewportLocked().visibleRows
 			}
 			if size <= 2 {
 				t.Fatalf("fixture has insufficient transcript rows: %d", size)

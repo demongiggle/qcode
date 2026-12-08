@@ -32,13 +32,6 @@ func (v *TerminalView) RenderInput(prompt, line string, pos int) {
 	v.PaintFixedLocked(0)
 }
 
-func queuePrompt(status session.Status) string {
-	if status == session.StatusRunning || status == session.StatusWaitingForApproval {
-		return "(Steer)> "
-	}
-	return "> "
-}
-
 // inputUnit is one display unit of the composer draft: the cells it paints
 // plus the rune range it covers in the source text. raw may differ from the
 // source when a cluster is wider than the row it lands on.
@@ -230,13 +223,28 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	if manager != nil {
 		summary, _ = manager.Summary(activeAgent)
 	}
-	if v.inputLabel == inputPrompt || v.inputLabel == planInputPrompt || v.inputLabel == skillPlanInputPrompt {
-		label = queuePrompt(summary.Status)
-		if v.inputLabel != inputPrompt && summary.Status != session.StatusRunning && summary.Status != session.StatusWaitingForApproval {
-			label = plainHistoryText(v.inputLabel)
+	v.panel = v.panelFields()
+	color := v.ColorEnabled()
+	frame := composerMode(v.inputLabel, v.inputText, summary, v.unicode)
+	standard := v.inputLabel == inputPrompt || v.inputLabel == planInputPrompt || v.inputLabel == skillPlanInputPrompt
+	boxed := v.height >= 10 && v.width >= 10
+	inputWidth := v.width
+	top, below := 0, 0
+	if boxed {
+		frame.layout(v.panel, v.width, v.unicode, color, !v.ActiveQueueLocked().expanded && !v.ActiveTodoLocked().expanded)
+		top, below = len(frame.header), 1
+		if frame.hints != "" && v.height >= 13 {
+			below++
+		}
+		inputWidth -= 4
+	}
+	if standard {
+		label = interfaceGlyph(v.unicode, "❯ ", "> ")
+		if !boxed && v.width >= 12 {
+			label = frame.title + " " + label
 		}
 	}
-	rows, cy, cx := inputRows(label+v.inputDisplay, utf8.RuneCountInString(label)+v.inputDisplayPosition, v.width, termtext.Width(label))
+	rows, cy, cx := inputRows(label+v.inputDisplay, utf8.RuneCountInString(label)+v.inputDisplayPosition, inputWidth, termtext.Width(label))
 	queued := v.QueuedPromptsLocked()
 	questionnaireActive := ctrl != nil && ctrl.QuestionnaireActive()
 	if questionnaireActive {
@@ -270,30 +278,30 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		todoRows = todoDisplayRows(todoItems, v.width, v.unicode)
 		todoPreview = todoDisplayRows(todoPreviewItems(todoItems, todoPreviewRows), v.width, v.unicode)
 	}
-	bar := v.StatusBar()
-	statusN := statusBarLineCount(bar)
-	if v.height < 5 {
+	bar := v.panel.statusRow(v.width, v.unicode, color)
+	statusN := 0
+	if bar != "" {
 		statusN = 1
 	}
 	footer := min(1+statusN, max(0, v.height-2))
 	var sticky []string
 	if ctrl != nil {
-		sticky = ctrl.QuestionPanelRows(v.width, min(3, max(0, v.height-footer-8)), v.unicode, v.ColorEnabled())
+		sticky = ctrl.QuestionPanelRows(v.width, min(3, max(0, v.height-footer-top-below-8)), v.unicode, v.ColorEnabled())
 	}
-	available := max(0, v.height-footer-5-len(sticky))
+	available := max(0, v.height-footer-top-below-5-len(sticky))
 	latest := v.LatestPromptRowsLocked(min(3, available))
 	latest = append(latest, sticky...)
-	inputLimit := v.height - 5 - statusN - len(latest)
+	inputLimit := v.height - top - below - 5 - statusN - len(latest)
 	if len(queued) > 0 {
 		reserve := min(previewLimit, len(queueRows), max(1, v.height-footer-5-len(latest)))
-		inputLimit = min(inputLimit, v.height-footer-4-len(latest)-reserve)
+		inputLimit = min(inputLimit, v.height-footer-top-below-4-len(latest)-reserve)
 	}
 	inputHeight := min(len(rows), max(1, inputLimit))
 	start := max(0, cy-inputHeight+1)
 	rows = rows[start:min(len(rows), start+inputHeight)]
 	cy -= start
-	promptRow := v.height - footer - len(rows) + 1
-	panelEnd := max(1, promptRow-1)
+	promptRow := v.height - footer - below - len(rows) + 1
+	panelEnd := max(1, promptRow-top-1)
 	if len(queued) == 0 && !questionnaireActive {
 		queue.expanded, queue.anchorID, queue.anchorRow = false, "", 0
 	}
@@ -488,7 +496,6 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	}
 	v.ActiveViewportLocked().visibleRows = outputHeight
 	screenRows := make([]string, v.height+1)
-	color := v.ColorEnabled()
 	if manager != nil && v.height > 3 {
 		screenRows[1] = tabBar(manager.List(), activeAgent, v.views(), v.width, v.unicode, color)
 	}
@@ -619,9 +626,28 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	if ctrl != nil {
 		promptStyle = ctrl.QuestionPromptStyle(color)
 	}
+	if boxed {
+		copy(screenRows[promptRow-top:promptRow], frame.header)
+		screenRows[promptRow+len(rows)+below-1] = frame.bottom
+		if below == 2 {
+			hint := frame.hintLine(inputWidth, v.unicode)
+			content := strings.Repeat(" ", inputWidth-visibleWidth(hint)) + panelStyle(hint, gray, color)
+			screenRows[promptRow+len(rows)] = frame.body(content, v.width)
+		}
+		if standard && color {
+			promptStyle = cyan + bold
+		}
+		cx += 2
+	}
 	for i, row := range rows {
 		if i == 0 && start == 0 && promptStyle != "" && strings.HasPrefix(row, label) {
 			row = promptStyle + label + reset + row[len(label):]
+		}
+		if boxed {
+			if standard && v.inputDisplay == "" && i == 0 && inputWidth > visibleWidth(row) {
+				row += panelStyle(truncateDiffLine(frame.placeholder, inputWidth-visibleWidth(row), v.unicode), gray, color)
+			}
+			row = frame.body(row, v.width)
 		}
 		screenRows[promptRow+i] = row
 	}
@@ -631,17 +657,10 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		v.inputTaskRow = taskRow
 		screenRows[taskRow] = v.FixedTaskIndicatorMessageLocked(summary, time.Now())
 	}
-	if footer > 0 {
-		lines := strings.Split(bar, "\n")
-		if v.height < 5 && len(lines) > 1 {
-			lines = lines[:1]
-		}
-		start := v.height - len(lines) + 1
-		for i, line := range lines {
-			screenRows[start+i] = line
-		}
-		v.statusBarText = strings.Join(lines, "\n")
+	if footer > 0 && statusN > 0 {
+		screenRows[v.height] = bar
 	}
+	v.statusBarText = bar
 	v.WriteFixedScreenLocked(screenRows, promptRow+cy, cx+1)
 }
 
@@ -672,9 +691,13 @@ func (v *TerminalView) WriteFixedScreenLocked(screenRows []string, cursorRow, cu
 			previous = v.inputScreenRows[row]
 		}
 		if v.ColorEnabled() {
-			painted = qtheme.PaintRow(painted, v.width, v.CurrentTheme())
+			palette := v.CurrentTheme()
+			if row == v.height && v.height >= 3 && v.panel.hasMetrics() && palette.Background != "" {
+				palette.Background = qtheme.PinnedPromptBackground(palette)
+			}
+			painted = qtheme.PaintRow(painted, v.width, palette)
 			if !full {
-				previous = qtheme.PaintRow(previous, v.width, v.CurrentTheme())
+				previous = qtheme.PaintRow(previous, v.width, palette)
 			}
 		}
 		if column, text := fixedRowDiff(previous, painted, v.width, full); text != "" {

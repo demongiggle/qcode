@@ -12,8 +12,8 @@ func (v *TerminalView) BeginRawSelector() {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.commandViewStatusRows = v.StatusLinesLocked()
 	v.commandViewActive = true
+	v.commandViewStatusRows = statusBarLineCount(v.StatusBar())
 	lastOutputRow := v.StatusScrollBottomLocked()
 	firstOutputRow := 2
 	fmt.Fprintf(v.out, "\x1b[%d;%dr\x1b[%d;1H\x1b[?7l", firstOutputRow, lastOutputRow, firstOutputRow)

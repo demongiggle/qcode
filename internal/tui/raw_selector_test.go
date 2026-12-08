@@ -36,21 +36,21 @@ func TestRawSelectorUsesOnlyOutputViewport(t *testing.T) {
 }
 
 func TestCommandViewFooterStaysStableDuringStatusUpdates(t *testing.T) {
-	for _, initialRows := range []int{1, 2} {
-		t.Run(fmt.Sprintf("%d status rows", initialRows), func(t *testing.T) {
+	for _, hideMetrics := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hide metrics=%t", hideMetrics), func(t *testing.T) {
 			u, _ := layoutFixture(t)
 			u.view.statusActive = true
 			u.provider, u.model, u.root, u.view.width, u.view.unicode = "ollama", "qwen", "/w", 40, true
-			if initialRows == 1 {
+			if hideMetrics {
 				u.SetStatuslineHidden([]string{"ctx", "tok"})
 			}
-			if got := u.termView().StatusLinesLocked(); got != initialRows {
-				t.Fatalf("initial status rows = %d, want %d", got, initialRows)
+			if got := u.termView().StatusLinesLocked(); got != 1 {
+				t.Fatalf("initial status rows = %d, want %d", got, 1)
 			}
 			u.termView().BeginRawSelector()
 			visible := u.termView().CommandViewHeightLocked()
 			before := fileSize(t, u.view.out)
-			if initialRows == 1 {
+			if hideMetrics {
 				u.SetStatuslineHidden(nil)
 			} else {
 				u.SetStatuslineHidden([]string{"ctx", "tok"})
@@ -64,12 +64,16 @@ func TestCommandViewFooterStaysStableDuringStatusUpdates(t *testing.T) {
 			if strings.Contains(update, "\x1b[2;") || u.termView().CommandViewHeightLocked() != visible {
 				t.Fatal("status update moved the command view's cursor or scroll boundary")
 			}
-			if statusBarLineCount(u.view.statusBarText) != initialRows || !strings.Contains(update, "Ctrl+C closes view") {
+			modalRows := 2
+			if hideMetrics {
+				modalRows = 1
+			}
+			if statusBarLineCount(u.view.statusBarText) != modalRows || !strings.Contains(update, "Ctrl+C closes view") {
 				t.Fatal("status update displaced the command view's footer")
 			}
 			u.termView().EndRawSelector()
-			if got := u.termView().StatusLinesLocked(); got != 3-initialRows {
-				t.Fatalf("restored status rows = %d, want %d", got, 3-initialRows)
+			if got := u.termView().StatusLinesLocked(); got != 1 {
+				t.Fatalf("restored status rows = %d, want %d", got, 1)
 			}
 		})
 	}
@@ -142,7 +146,7 @@ func TestCommandViewsHideConversationControlsAndKeepAgentRunning(t *testing.T) {
 				t.Fatal(err)
 			}
 			modal := string(data[before:])
-			for _, text := range []string{"current task", "(Steer)>", "Waiting (", "History paused"} {
+			for _, text := range []string{"current task", "+- STEER", "Enter steer", "History paused"} {
 				if strings.Contains(modal, text) {
 					t.Fatalf("conversation control %q appeared inside command view:\n%s", text, modal)
 				}
@@ -174,7 +178,7 @@ func TestCommandViewsHideConversationControlsAndKeepAgentRunning(t *testing.T) {
 			if u.view.inputText != "unfinished draft" || u.view.inputPosition != 4 || u.termView().ActiveViewportLocked().anchor != beforeViewport.anchor || !u.termView().ActiveViewportLocked().browsing {
 				t.Fatal("closing the command view lost the draft or history position")
 			}
-			if !strings.Contains(questionnaireFrame(u), "current task") || !strings.Contains(questionnaireFrame(u), "(Steer)> unfinished draft") {
+			if !strings.Contains(questionnaireFrame(u), "current task") || !strings.Contains(questionnaireFrame(u), "| > unfinished draft") {
 				t.Fatal("closing the command view did not restore conversation controls")
 			}
 		})

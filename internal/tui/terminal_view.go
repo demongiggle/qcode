@@ -22,9 +22,7 @@ type terminalViewHost interface {
 	ActiveView() *agentView
 	Views() map[string]*agentView
 	DisplaySummaries() []session.Summary
-	StatusLabels() (provider, model, root, context, usage, steps, mode, thinking string)
-	RemoteRunning() bool
-	AutoreviewStatusPrefix(bar string, unicode, color bool) string
+	StatusLabels() panelFields
 	InputController() *InputController
 	RemoteLoginRows(width, height int) []string
 	HasRemoteLogin() bool
@@ -62,6 +60,7 @@ type TerminalView struct {
 	inputCursorRow       int
 	inputCursorColumn    int
 	inputTaskRow         int
+	panel                panelFields
 	inputActivityRow     int
 
 	display        historyDisplay
@@ -415,6 +414,30 @@ func (v *TerminalView) RenderStatusBarLocked(force bool) {
 	if !v.statusActive && !v.commandViewActive && !v.fixedInput {
 		return
 	}
+	if v.fixedInput && !v.commandViewActive {
+		if ctrl := v.inputCtrl(); ctrl != nil && ctrl.IsRaw() {
+			return
+		}
+		fields := v.panelFields()
+		badgesChanged := fields.remote != v.panel.remote || fields.mode != v.panel.mode || fields.autoreview != v.panel.autoreview
+		modelChanged := fields.model != v.panel.model || fields.thinking != v.panel.thinking
+		if v.inputFrame == "" || len(v.inputScreenRows) != v.height+1 || badgesChanged || modelChanged || fields.hasMetrics() != v.panel.hasMetrics() {
+			v.PaintFixedLocked(0)
+			return
+		}
+		if fields == v.panel && !force {
+			return
+		}
+		v.panel = fields
+		if v.height >= 3 && fields.hasMetrics() {
+			bar := fields.statusRow(v.width, v.unicode, v.ColorEnabled())
+			rows := append([]string(nil), v.inputScreenRows...)
+			rows[v.height] = bar
+			v.WriteFixedScreenLocked(rows, v.inputCursorRow, v.inputCursorColumn)
+			v.statusBarText = bar
+		}
+		return
+	}
 	bar := v.StatusBar()
 	if v.height < 5 {
 		bar = strings.Split(bar, "\n")[0]
@@ -433,22 +456,6 @@ func (v *TerminalView) RenderStatusBarLocked(force bool) {
 	}
 	oldCount := statusBarLineCount(v.statusBarText)
 	newCount := statusBarLineCount(bar)
-	if v.fixedInput && !v.commandViewActive {
-		if ctrl := v.inputCtrl(); ctrl != nil && ctrl.IsRaw() {
-			return
-		}
-		if v.inputFrame == "" || len(v.inputScreenRows) != v.height+1 || newCount != oldCount || v.height < 3 {
-			v.PaintFixedLocked(0)
-			return
-		}
-		rows := append([]string(nil), v.inputScreenRows...)
-		for i, line := range strings.Split(bar, "\n") {
-			rows[v.height-newCount+1+i] = line
-		}
-		v.WriteFixedScreenLocked(rows, v.inputCursorRow, v.inputCursorColumn)
-		v.statusBarText = bar
-		return
-	}
 	if v.statusBarText != "" && newCount != oldCount {
 		bottom := v.height - 1 - newCount
 		if bottom < 2 {
@@ -485,6 +492,12 @@ func (v *TerminalView) StatusLinesLocked() int {
 	if v.commandViewActive {
 		return max(1, v.commandViewStatusRows)
 	}
+	if v.fixedInput {
+		if v.panelFields().hasMetrics() {
+			return 1
+		}
+		return 0
+	}
 	return statusBarLineCount(v.StatusBar())
 }
 
@@ -507,23 +520,16 @@ func (v *TerminalView) StatusScrollBottom() int {
 }
 
 func (v *TerminalView) StatusBar() string {
-	host := v.currentHost()
-	var provider, model, root, ctxLabel, usageLabel, stepsLabel, modeLabel, thinkingLabel string
-	remote := false
-	if host != nil {
-		provider, model, root, ctxLabel, usageLabel, stepsLabel, modeLabel, thinkingLabel = host.StatusLabels()
-		remote = host.RemoteRunning()
+	if v.fixedInput && !v.commandViewActive {
+		return v.panelFields().statusRow(v.width, v.unicode, v.ColorEnabled())
 	}
-	bar := statusBarWithStatuslineHidden(
-		provider, model,
-		v.redaction.Text(redaction.Terminal, displayRoot(root)),
-		v.width, v.unicode, v.ColorEnabled(), remote, v.statuslineHidden,
-		magenta, blue, ctxLabel, usageLabel, stepsLabel, modeLabel, thinkingLabel,
-	)
-	if host != nil {
-		return host.AutoreviewStatusPrefix(bar, v.unicode, v.ColorEnabled())
+	var p panelFields
+	if host := v.currentHost(); host != nil {
+		p = host.StatusLabels()
 	}
-	return bar
+	bar := statusBarWithStatuslineHidden(p.provider, p.model, v.redaction.Text(redaction.Terminal, displayRoot(p.workspace)),
+		v.width, v.unicode, v.ColorEnabled(), p.remote, v.statuslineHidden, magenta, blue, p.context, p.tokens, p.steps, p.mode, p.thinking)
+	return autoreviewPrefixFor(bar, p.autoreview, v.unicode, v.ColorEnabled())
 }
 
 func (v *TerminalView) ResetPage() {
@@ -754,17 +760,11 @@ func (h uiTerminalViewHost) DisplaySummaries() []session.Summary {
 	return h.ui.displaySummaries()
 }
 
-func (h uiTerminalViewHost) StatusLabels() (provider, model, root, ctxLabel, usageLabel, stepsLabel, modeLabel, thinkingLabel string) {
+func (h uiTerminalViewHost) StatusLabels() panelFields {
 	u := h.ui
-	return u.provider, u.model, u.workingDirectory(), u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel()
-}
-
-func (h uiTerminalViewHost) RemoteRunning() bool {
-	return h.ui.remote.service != nil && h.ui.remote.service.Status().Running
-}
-
-func (h uiTerminalViewHost) AutoreviewStatusPrefix(bar string, unicode, color bool) string {
-	return h.ui.autoreview.StatusPrefix(bar, unicode, color)
+	return panelFields{provider: u.provider, model: u.model, workspace: u.workingDirectory(),
+		context: u.contextLabel(), tokens: u.usageLabel(), steps: u.stepsLabel(), mode: u.modeLabel(), thinking: u.thinkingLabel(),
+		remote: u.remote.service != nil && u.remote.service.Status().Running, autoreview: u.autoreview.Enabled()}
 }
 
 func (h uiTerminalViewHost) InputController() *InputController {

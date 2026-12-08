@@ -69,13 +69,13 @@ type statuslineOption struct {
 func statuslineOptions() []statuslineOption {
 	return []statuslineOption{
 		{id: statusSegmentRemote, label: "remote", description: "REMOTE badge while browser control is running"},
-		{id: statusSegmentMode, label: "mode", description: "MODE PLAN / INTERACTIVE when active"},
-		{id: statusSegmentModel, label: "model", description: "Provider prefix with [MODEL name] as one unit"},
-		{id: statusSegmentThink, label: "think", description: "THINK level when the model reports one"},
+		{id: statusSegmentMode, label: "mode", description: "Operating mode in the prompt border"},
+		{id: statusSegmentModel, label: "model", description: "Provider in the status bar and model in the execution row"},
+		{id: statusSegmentThink, label: "think", description: "Thinking level in the execution row"},
 		{id: statusSegmentWS, label: "ws", description: "Workspace path, shortened before segments drop"},
 		{id: statusSegmentCtx, label: "ctx", description: "Remaining context, e.g. CTX 73% left"},
 		{id: statusSegmentStep, label: "step", description: "Model-turn progress, e.g. STEP 2/32"},
-		{id: statusSegmentTok, label: "tok", description: "Session token totals, e.g. TOK I:1.2K O:340"},
+		{id: statusSegmentTok, label: "tok", description: "Session input, output and total tokens"},
 	}
 }
 
@@ -647,11 +647,17 @@ func (u *UI) printStatuslineSummary() {
 	color := u.view.out != nil && ColorEnabled(u.view.out)
 	hiddenText := statuslineSelectionText(hidden)
 	visibleText := statuslineSelectionText(visible)
-	if !color {
-		u.view.PrintSystemMessage(fmt.Sprintf("Statusline hidden: %s; visible: %s", hiddenText, visibleText))
-		return
+	summary := fmt.Sprintf("Statusline hidden: %s; visible: %s", hiddenText, visibleText)
+	if color {
+		summary = fmt.Sprintf("%sStatusline hidden:%s %s%s%s; %svisible:%s %s%s%s", bold+cyan, reset, dim, hiddenText, reset, bold+cyan, reset, green, visibleText, reset)
 	}
-	u.view.PrintSystemMessage(fmt.Sprintf("%sStatusline hidden:%s %s%s%s; %svisible:%s %s%s%s", bold+cyan, reset, dim, hiddenText, reset, bold+cyan, reset, green, visibleText, reset))
+	v := u.termView()
+	v.mu.Lock()
+	p := v.panelFields()
+	unicode := v.unicode
+	v.mu.Unlock()
+	details := joinFields("\n", strings.Join(p.badges(0, color), " "), p.modelInfo(unicode, color), p.statusRow(0, unicode, color))
+	v.PrintSystemMessage(joinFields("\n", summary, details))
 }
 
 func (u *UI) applyStatuslineHidden(hidden []string) {

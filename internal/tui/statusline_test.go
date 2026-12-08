@@ -178,7 +178,7 @@ func TestStatuslinePreferenceMainTabOnly(t *testing.T) {
 	}
 }
 
-func TestFixedLayoutReservesTwoRowsForWrappedStatus(t *testing.T) {
+func TestFixedLayoutSeparatesModelAndMetricsAtNarrowWidths(t *testing.T) {
 	u, _ := layoutFixture(t)
 	u.provider, u.model, u.root = "Ollama", "qwen", "/w"
 	u.view.width, u.view.height = 40, 24
@@ -195,7 +195,7 @@ func TestFixedLayoutReservesTwoRowsForWrappedStatus(t *testing.T) {
 			t.Fatalf("status row not left-aligned: %q", line)
 		}
 	}
-	if !strings.Contains(first, "Ollama") || !strings.Contains(second, "[TOK ") {
+	if !strings.HasSuffix(first, "qwen") || !strings.Contains(second, "Ollama") || !strings.Contains(second, "TOK unknown") {
 		t.Fatalf("priority split wrong: %q | %q", first, second)
 	}
 	// Single-line widths keep a single status row.

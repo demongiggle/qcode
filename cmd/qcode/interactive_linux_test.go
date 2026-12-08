@@ -161,7 +161,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("provider = \"ollama\"\nautoreview_runs = 4\ntheme = \"dracula\"\n[providers.ollama]\nmodel = \"first\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := startTerminal(t, home, root, "> ")
+	first := startTerminal(t, home, root, "Ask anything...")
 	first.send("check activity view\r")
 	first.expect("Completed in")
 	first.send("pending draft\x0f")
@@ -244,7 +244,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if err := os.WriteFile(paths[0], data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	resumed := startTerminal(t, home, root, "> ")
+	resumed := startTerminal(t, home, root, "Ask anything...")
 	resumed.send("/resume " + entries[0].ID + "\r")
 	resumed.expect(`accepted "/quit extra"`)
 	resumed.checkPreferences(7)
