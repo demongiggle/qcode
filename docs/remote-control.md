@@ -112,10 +112,10 @@ prompt text literally, follows theme changes, and clears the region when
 authorization is lost. The text follows the same redaction policies as other
 terminal, remote, and saved-session content.
 
-The browser mirrors the terminal task indicator: while the active tab's agent is
-running, a dim line such as `Waiting (⠋) · 12s · Waiting for model response · N queued`
+The browser mirrors the terminal execution row: while the active tab's agent is
+running, a dim line such as `◌ Waiting for model · 12s · N queued`
 shows the current model operation, its elapsed time, and
-the same animated spinner frames above the status bar. The spinner and model
+the same animated spinner frames above the metrics bar. The spinner and model
 details clear during tool execution; the Cancel button and queued prompt count
 remain available while tool activity appears in the transcript. Like the terminal's Ctrl+O,
 the browser can click the details button in the live-action row to expand retained thinking, actions, output previews, and diffs.

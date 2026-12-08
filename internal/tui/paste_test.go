@@ -54,7 +54,7 @@ func TestComposerPasteKeepsFullDraftAndCompactDisplay(t *testing.T) {
 			}
 			select {
 			case state := <-rendered:
-				if !strings.Contains(state, "(Steer)> "+prefix) || !strings.Contains(state, "(hide ") || !strings.Contains(state, "first line") || strings.Contains(state, "second line") {
+				if !strings.Contains(state, "| > "+prefix) || !strings.Contains(state, "(hide ") || !strings.Contains(state, "first line") || strings.Contains(state, "second line") {
 					t.Fatalf("paste frame=%q", state)
 				}
 			case got := <-result:
@@ -114,7 +114,7 @@ func TestComposerShortPasteStaysInline(t *testing.T) {
 	}
 	select {
 	case state := <-rendered:
-		if !strings.Contains(state, "(Steer)> alpha") || !strings.Contains(state, "beta") || strings.Contains(state, "[paste") || strings.Contains(state, "(hide ") {
+		if !strings.Contains(state, "| > alpha") || !strings.Contains(state, "beta") || strings.Contains(state, "[paste") || strings.Contains(state, "(hide ") {
 			t.Fatalf("short paste should stay literal, frame=%q", state)
 		}
 	case got := <-result:

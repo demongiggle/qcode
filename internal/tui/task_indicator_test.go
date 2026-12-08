@@ -214,12 +214,12 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 	started := now.Add(-3 * time.Second)
 
 	for _, tc := range []struct {
-		phase string
-		live  bool
+		phase, compactLabel string
+		live                bool
 	}{
-		{phase: "Waiting for model response"},
-		{phase: "Receiving model thinking", live: true},
-		{phase: "Receiving model response"},
+		{phase: "Waiting for model response", compactLabel: "Waiting for model"},
+		{phase: "Receiving model thinking", compactLabel: "Thinking", live: true},
+		{phase: "Receiving model response", compactLabel: "Generating response"},
 	} {
 		t.Run(tc.phase, func(t *testing.T) {
 			d.details = false
@@ -233,7 +233,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 				Progress: &session.Progress{Summary: tc.phase, StartedAt: started},
 			}
 			compact := plainHistoryText(u.termView().FixedTaskIndicatorMessageLocked(summary, now))
-			if !strings.Contains(compact, "Waiting (") {
+			if !strings.Contains(compact, tc.compactLabel) {
 				t.Fatalf("compact indicator missing Waiting: %q", compact)
 			}
 			if strings.Contains(compact, tc.phase) || strings.Contains(compact, "3s") {
@@ -241,7 +241,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 			}
 			d.details = true
 			expanded := plainHistoryText(u.termView().FixedTaskIndicatorMessageLocked(summary, now))
-			if !strings.Contains(expanded, "Waiting (") || !strings.Contains(expanded, "3s") || !strings.Contains(expanded, tc.phase) {
+			if !strings.Contains(expanded, "3s") || !strings.Contains(expanded, tc.phase) {
 				t.Fatalf("expanded indicator missing Waiting or detail: %q", expanded)
 			}
 		})
@@ -253,7 +253,7 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 		Status:   session.StatusRunning,
 		Progress: &session.Progress{Summary: "Compacting conversation...", StartedAt: started},
 	}, now))
-	if !strings.Contains(compacting, "Waiting (") || !strings.Contains(compacting, "Compacting conversation...") {
+	if !strings.Contains(compacting, "Compacting conversation...") {
 		t.Fatalf("compaction progress hidden in compact view: %q", compacting)
 	}
 }

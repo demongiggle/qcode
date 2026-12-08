@@ -150,7 +150,7 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 			if strings.Contains(l, "queued one") {
 				idxQueueItem = i
 			}
-			if strings.HasPrefix(strings.TrimSpace(stripSeparatorANSI(l)), "(Steer)>") {
+			if strings.HasPrefix(strings.TrimSpace(stripSeparatorANSI(l)), "╭─ STEER") {
 				idxComposer = i
 			}
 		}

@@ -38,12 +38,8 @@ func (h *fakeTerminalViewHost) DisplaySummaries() []session.Summary {
 	}
 	return h.manager.List()
 }
-func (h *fakeTerminalViewHost) StatusLabels() (string, string, string, string, string, string, string, string) {
-	return h.provider, h.model, h.root, "90% left", "100", "", "", ""
-}
-func (h *fakeTerminalViewHost) RemoteRunning() bool { return h.remoteRunning }
-func (h *fakeTerminalViewHost) AutoreviewStatusPrefix(bar string, unicode, color bool) string {
-	return autoreviewPrefixFor(bar, h.autoreviewOn, unicode, color)
+func (h *fakeTerminalViewHost) StatusLabels() panelFields {
+	return panelFields{provider: h.provider, model: h.model, workspace: h.root, context: "90% left", tokens: "100", remote: h.remoteRunning, autoreview: h.autoreviewOn}
 }
 func (h *fakeTerminalViewHost) InputController() *InputController { return h.inputCtrl }
 func (h *fakeTerminalViewHost) RemoteLoginRows(int, int) []string { return nil }
@@ -82,14 +78,14 @@ func TestTerminalViewStandaloneRenderThemeAndPaging(t *testing.T) {
 
 	// Status bar reflects host labels and autoreview prefix without UI.
 	bar := tv.StatusBar()
-	if !strings.Contains(bar, "[AR]") || !strings.Contains(bar, "gpt-5") {
+	if strings.Contains(bar, "[AR]") || strings.Contains(bar, "gpt-5") || !strings.Contains(bar, "/tmp/project") {
 		t.Fatalf("status bar = %q", bar)
 	}
 
 	// Fixed-screen rendering paints transcript, composer, and footer rows.
 	tv.RenderInput(inputPrompt, "hello", 5)
 	screen := strings.Join(tv.inputScreenRows, "\n")
-	if !strings.Contains(screen, "history line 25") || !strings.Contains(screen, "> hello") {
+	if !strings.Contains(screen, "history line 25") || !strings.Contains(screen, "> hello") || !strings.Contains(screen, "[AR]") || !strings.Contains(screen, "gpt-5") {
 		t.Fatalf("fixed screen missing transcript or prompt:\n%s", screen)
 	}
 	if got := inputCtrl.Draft("main"); got != "hello" {

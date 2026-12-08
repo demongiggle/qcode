@@ -15,7 +15,7 @@ also enable questions for new terminal sessions directly in `config.toml`:
 interactive = true
 ```
 
-The active tab shows `[MODE INTERACTIVE]` in the status bar, or `[MODE INT]`
+The active tab shows `[INTERACTIVE]` in the composer border, or `[INT]`
 when space is tight. Plan and Skill Plan modes show their own mode labels and
 retain their existing question behavior. Newly inherited agents copy their
 parent's setting; `/new` keeps the toggle, and saved sessions restore it.

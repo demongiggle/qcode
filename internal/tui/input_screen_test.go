@@ -124,10 +124,10 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 		{name: "suggestions", output: "last output\n", draft: "/"},
 		{name: "queue and suggestions", output: "last output\n", queued: true, draft: "/"},
 		{name: "wrapped draft", output: "last output", draft: strings.Repeat("draft ", 30)},
-		{name: "idle", output: "last output", label: inputPrompt, prompt: "> ", status: session.StatusIdle},
-		{name: "plan", output: "last output\n", label: planInputPrompt, prompt: "(Plan)> ", status: session.StatusCompleted},
-		{name: "skill plan", output: "last output\n\n", label: skillPlanInputPrompt, prompt: "(Skill plan)> ", status: session.StatusCompleted},
-		{name: "approval", output: "last output", prompt: "(Steer)> ", status: session.StatusWaitingForApproval},
+		{name: "idle", output: "last output", label: inputPrompt, prompt: "╭─ PROMPT ", status: session.StatusIdle},
+		{name: "plan", output: "last output\n", label: planInputPrompt, prompt: "╭─ PLAN ", status: session.StatusCompleted},
+		{name: "skill plan", output: "last output\n\n", label: skillPlanInputPrompt, prompt: "╭─ SKILL PLAN ", status: session.StatusCompleted},
+		{name: "approval", output: "last output", prompt: "╭─ STEER ", status: session.StatusWaitingForApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u, _ := layoutFixture(t)
@@ -137,7 +137,7 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 				label = inputPrompt
 			}
 			if prompt == "" {
-				prompt = "(Steer)> "
+				prompt = "╭─ STEER "
 			}
 			if tc.status != "" {
 				u.manager.(*layoutManager).states["main"] = tc.status
@@ -220,13 +220,13 @@ func TestFixedStreamingTabsDoNotOverwriteComposer(t *testing.T) {
 	}
 	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
-	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
+	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "| > draft") {
 		t.Fatalf("streaming output overwrote the composer without a keypress: %q", got)
 	}
-	if got := string(screen.rows[u.view.inputCursorRow-2]); strings.TrimSpace(got) != "" {
+	if got := string(screen.rows[u.view.inputCursorRow-3]); strings.TrimSpace(got) != "" {
 		t.Fatalf("streaming output overwrote the composer separator: %q", got)
 	}
-	if got := string(screen.rows[u.view.inputCursorRow-3]); !strings.HasPrefix(got, "   "+strings.Repeat("x", 70)) {
+	if got := string(screen.rows[u.view.inputCursorRow-4]); !strings.HasPrefix(got, "   "+strings.Repeat("x", 70)) {
 		t.Fatalf("tabbed output was clipped instead of fitting its measured row: %q", got)
 	}
 	if !screen.wrap {
@@ -248,7 +248,7 @@ func TestFixedRowsDoNotWrapOverUnchangedComposer(t *testing.T) {
 	}
 	screen := newFixedScreen(u.view.width, u.view.height)
 	screen.feed(string(data))
-	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "(Steer)> draft") {
+	if got := string(screen.rows[u.view.inputCursorRow-1]); !strings.HasPrefix(got, "| > draft") {
 		t.Fatalf("wide output overwrote the cached composer: %q", got)
 	}
 	if !screen.wrap {

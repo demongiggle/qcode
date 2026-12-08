@@ -79,10 +79,11 @@ make demo-gif
 ```
 
 The recording uses the current binary in `--demo` mode with a temporary home
-and workspace. It shows the pinned latest prompt, the live Todo checklist, Enter steering, Tab queueing,
+and workspace. It shows the pinned latest prompt, the bordered composer with
+mode and hints, the execution row and single-line metrics bar, the live Todo checklist, Enter steering, Tab queueing,
 the pending panel, mocked diffs, theme previews, transcript navigation, and model
 search without calling a model or running real tools. Check representative GIF
-frames against the recording after each refresh.
+frames against the recording after each refresh. If `agg` is missing, install it with `cargo install --git https://github.com/asciinema/agg` (or your package manager) before `make demo-gif`.
 
 ## Scope rule
 

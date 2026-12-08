@@ -106,19 +106,78 @@ func (v *TerminalView) DrawTaskIndicator() {
 }
 
 func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
-	if d, ok := v.display.(*agentDisplay); ok && !d.details && summary.Progress != nil {
-		progress := *summary.Progress
-		switch progress.Summary {
-		case "Waiting for model response", "Receiving model thinking", "Receiving model response":
-			progress.Summary = ""
-			summary.Progress = &progress
+	if v.ActiveViewportLocked().browsing {
+		return truncateDiffLine("History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes", v.width, v.unicode)
+	}
+	d, ok := v.display.(*agentDisplay)
+	details := !ok || d.details
+	activeLabel := "Working"
+	if ok && d.live != nil {
+		activeLabel = "Executing tool"
+		if d.live.operation == "thinking" {
+			activeLabel = "Thinking"
 		}
 	}
-	message := taskIndicatorMessage(summary, v.unicode, now)
-	if v.ActiveViewportLocked().browsing {
-		message = "History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes"
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
+		summary.Status = session.StatusWaitingForApproval
 	}
-	return truncateDiffLine(message, v.width, v.unicode)
+	message := executionMessage(summary, now, v.unicode, v.ColorEnabled(), details, activeLabel)
+	return v.panel.executionRow(message, v.width, v.unicode, v.ColorEnabled())
+}
+
+func executionMessage(summary session.Summary, now time.Time, unicode, color, details bool, activeLabel string) string {
+	marker := interfaceGlyph(unicode, "●", "*")
+	state, style := "Ready", green
+	switch summary.Status {
+	case session.StatusRunning:
+		marker = activityFrame(unicode, now)
+		state, style = activeLabel, yellow
+		if progress := summary.Progress; progress != nil && progress.Summary != "" {
+			state = sanitizeDiffLine(progress.Summary, "<ESC>")
+			elapsed := details
+			switch progress.Summary {
+			case "Waiting for model response":
+				if !details {
+					state = "Waiting for model"
+				}
+			case "Receiving model thinking":
+				style = magenta
+				if !details {
+					state = "Thinking"
+				}
+			case "Receiving model response":
+				if !details {
+					state = "Generating response"
+				}
+			default:
+				elapsed = true
+			}
+			if elapsed {
+				marker += " " + progress.Elapsed(now).String()
+			}
+		}
+	case session.StatusWaitingForApproval:
+		state, style = "Waiting for user input", yellow
+	case session.StatusCompleted:
+		state = "Completed"
+	case session.StatusCancelled:
+		state, style = "Cancelled", yellow
+	case session.StatusFailed:
+		state, style = "Error", red
+	case session.StatusClosing:
+		state, style = "Closing agent | Cancellation pending", yellow
+	case session.StatusClosed:
+		state, style = "Closed", dim
+	}
+	if summary.QueueDepth > 0 {
+		count := fmt.Sprintf("%d queued", summary.QueueDepth)
+		if summary.Status == session.StatusRunning || summary.Status == session.StatusWaitingForApproval {
+			state += statusSeparator(unicode) + count
+		} else {
+			state, style = count, magenta
+		}
+	}
+	return panelStyle(marker+" "+state, style, color)
 }
 
 // Timer ticks update only the indicator row. Rebuilding the transcript here
