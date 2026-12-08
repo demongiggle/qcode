@@ -65,9 +65,11 @@ PY
 ```
 
 Check command table wrapping and repeated headings, figure order, and page
-footers. Command-view examples hide the pinned prompt, composer, and running
-indicator, and show `Ctrl+C closes view | Esc back` instead. Ctrl+C there
-leaves agents working; Ctrl+C in the composer cancels active work.
+footers. Command-view examples hide the pinned prompt, composer, execution row,
+and metrics bar, with keyboard actions in a footer owned by the command view
+(`Enter … | … | Esc back | Ctrl+C close`, or `Esc clear filter` while a filter
+is typed). Ctrl+C there leaves agents working; Ctrl+C in the composer cancels
+active work. Esc clears the active filter first and then goes back or leaves.
 
 ## Refresh the README demo
 

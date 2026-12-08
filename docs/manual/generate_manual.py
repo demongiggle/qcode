@@ -218,7 +218,7 @@ def make_screenshots() -> dict[str, Path]:
             ("/diff [N]    View more lines of a recent file change", FG, None, False),
             ("", FG, None, False),
             ("/model  Choose a model and optional thinking level", CYAN, SELECT_BG, True),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Esc back | Ctrl+C close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
@@ -229,14 +229,14 @@ def make_screenshots() -> dict[str, Path]:
         "qcode — /model picker",
         [
             ("[main ○]    Ctrl+PgUp/PgDn · Alt+,/.", CYAN, None, True),
-            ("Select model (4/4) | Up/Down, PgUp/PgDn | Search: ", CYAN, None, True),
-            ("", FG, None, False),
+            ("Select model | Matches: 4/4", CYAN, None, True),
+            ("Filter: type to filter", DIM, None, False),
             ("> qwen2.5-coder:7b", WHITE, SELECT_BG, True),
             ("  qwen3:8b", FG, None, False),
             ("  gemma3", FG, None, False),
             ("  gpt-oss:20b", FG, None, False),
             ("", FG, None, False),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Enter select | Up/Down move | PgUp/PgDn page | Esc back | Ctrl+C close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
@@ -247,14 +247,14 @@ def make_screenshots() -> dict[str, Path]:
         "qcode — /agent list",
         [
             ("[main ○]  [implementation ●]  [review ● +1]", CYAN, None, True),
-            ("Select agent (1/3) | Up/Down, PgUp/PgDn, Enter to switch", CYAN, None, True),
-            ("", FG, None, False),
+            ("Agents | Position: 1/3", CYAN, None, True),
+            ("  ID        Name               Provider/model       Status", DIM, None, False),
             ("> main      main               qwen2.5-coder:7b     idle", WHITE, SELECT_BG, True),
             ("    Login handler and test locations identified.", DIM, None, False),
             ("  agent-1   implementation     qwen3:8b             running", FG, None, False),
             ("  agent-2   review             qwen2.5-coder:7b     running (1 queued)", YELLOW, None, False),
             ("", FG, None, False),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Enter switch | Up/Down move | PgUp/PgDn page | Esc back | Ctrl+C close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
@@ -305,7 +305,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  Save QR as PNG", FG, None, False),
             ("  Close Connection", FG, None, False),
             ("QR PNG: /tmp/qcode-remote-XXXX.png (file is kept on disk)", GREEN, None, False),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Enter select | Up/Down move | Esc back | Ctrl+C close", DIM, None, False),
         ],
     )
     # Overlay illustrative QR in the blank area.
@@ -380,7 +380,7 @@ def make_screenshots() -> dict[str, Path]:
         "qcode — /theme live preview",
         [
             ("[main ○]    Ctrl+PgUp/PgDn · Alt+,/.", CYAN, None, True),
-            ("Terminal theme 2/30 | live preview", CYAN, None, True),
+            ("Terminal theme | Position: 2/30", CYAN, None, True),
             ("  Default (Auto)", FG, None, False),
             ("> Catppuccin Mocha · Dark", WHITE, SELECT_BG, True),
             ("  Dracula · Dark", FG, None, False),
@@ -394,7 +394,7 @@ def make_screenshots() -> dict[str, Path]:
             ("~ modified line", (249, 226, 175), (30, 30, 46), False),
             ("+ added line", (166, 227, 161), (30, 30, 46), False),
             ("╭─ PROMPT ── [INTERACTIVE] ─╮  ◆ ollama │ CTX ~73%", (203, 166, 247), (30, 30, 46), False),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Enter apply | Up/Down preview | PgUp/PgDn page | Esc back | Ctrl+C close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
@@ -405,7 +405,8 @@ def make_screenshots() -> dict[str, Path]:
         "qcode — /resume saved sessions",
         [
             ("[main ○]    Ctrl+PgUp/PgDn · Alt+,/.", CYAN, None, True),
-            ("Resume (3/3) | ● current | ◆ pinned | Filter: ", CYAN, None, True),
+            ("Resume | Matches: 3/3 | ● current | ◆ pinned", CYAN, None, True),
+            ("Filter: type to filter", DIM, None, False),
             (">   ◆ Oct 09 10:15 | 2 agents | Login timeout fix", WHITE, SELECT_BG, True),
             ("  ●   Oct 09 10:20 | 1 agent | Explain this repository", FG, None, False),
             ("      Oct 08 16:30 | 1 agent | Migration review", FG, None, False),
@@ -416,8 +417,7 @@ def make_screenshots() -> dict[str, Path]:
             ("Completed in 00:18 (10/09 10:15) · 2.1K tokens/s", GREEN, None, False),
             ("─────────────────────────────────────────────────────────", DIM, None, False),
             ("", FG, None, False),
-            ("Up/Down | Enter | Tab actions | Ctrl+D delete all | Esc/Ctrl+C", DIM, None, False),
-            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("Enter resume | Tab actions | Ctrl+D delete all | Esc back | Ctrl+C close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
@@ -707,7 +707,7 @@ def build_pdf(images: dict[str, Path]):
             "Words in `code style` are things you type, for example `/model` or `qcode --demo`.",
             "Figures are illustrative example screens. Your colors and sizes may differ slightly.",
             "The composer is a bordered box with the mode in the top border (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN), the input prompt, and right-aligned hints (send, steer, queue, cancel, Esc review).",
-            "Esc goes back one level. Ctrl+C closes a command view; agents continue working. In the composer, Ctrl+C cancels active work.",
+            "Pickers show a Matches/Filter header or a Position/Options header with keyboard actions in the footer. Esc clears the active filter first and then goes back a level or leaves; Ctrl+C closes a command view immediately while agents keep working. In the composer, Ctrl+C cancels active work.",
         ],
     )
     tip(pdf, "Run qcode --demo for the interactive tour with automatic queued prompts. Use qcode --demo prompt with a quoted message for a one-shot text demo. Both use mocked tools and leave your workspace untouched.")
@@ -771,7 +771,7 @@ def build_pdf(images: dict[str, Path]):
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
             "Composer: rounded border with the mode (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN) top-left, capability tags top-right ([AR], [REMOTE]/[RMT], [INTERACTIVE]/[INT]), prompt symbol, and right-aligned hints. Placeholders read Ask anything..., Guide the current task..., or Add another task.... You can keep typing while work runs.",
-            "Metrics bar: single line with provider, workspace, CTX meter and percent, STEP n/max, and input/output/total token counts. Thinking shows the effective level, including the provider default when you omit it; capabilities ([AR], [REMOTE], [INTERACTIVE]) live in the composer border, not the metrics bar. Narrow terminals shorten the workspace path, reduce CTX to a percentage, and collapse tokens to their total before hiding fields. Hide parts with /statusline.",
+            "Metrics bar: single line with provider, workspace, CTX meter and percent, STEP n/max, and input/output/total token counts. Thinking shows the effective level, including the provider default when you omit it; capabilities ([AR], [REMOTE], [INTERACTIVE]) live in the composer border, not the metrics bar. Once the full row would exceed 80% of the width, the workspace shortens to its last two folders with the root/home prefix preserved (for example ~/.../projects/qcode); further narrowing reduces CTX to a percentage and collapses tokens to their total before hiding fields. Hide parts with /statusline.",
             "Pastes: long pastes into a non-empty draft stay together as one `[head ... (hide N characters) ... tail]` block (100+ characters or more than 3 lines; one trailing newline does not count as a line). A paste into an empty prompt stays inline. Short pastes stay inline and editable. Pasting never submits: press Enter to submit the full draft. Type before or after a collapsed block; Left/Right moves across it as a whole, Backspace/Delete removes the whole block.",
         ],
     )
@@ -782,6 +782,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             "Type `/` to see up to five matching commands. Type more to filter, Tab to complete the first match, Esc to close. When the filter narrows to one command, its first-argument subcommands appear indented below it; Tab completes the highlighted subcommand.",
+            "Pickers show Matches/Filter or Position/Options headers with actions in the footer. Type to filter, move with Up/Down and PgUp/PgDn, and confirm with Enter. Esc clears the active filter first and then goes back or leaves; Ctrl+C cancels immediately.",
             "Long drafts wrap upward inside the composer at word boundaries, with each continuation row indented under the prompt label; only words longer than the remaining width split across rows.",
             "Left/Right edits input. At the bottom of output, Home/End move to input ends. Ctrl+Left/Right (or Alt+Left/Right, Alt+B/F) jumps by word; Ctrl+W deletes a word; Ctrl+A/E moves to input ends.",
             "PageUp/PageDown scrolls history with two overlapping rows of context, even while the agent works. Scrolling pauses the live view; PageDown to the bottom resumes it. While paused, Up/Down moves one row for fine reading; it edits the draft again once the live view resumes.",
@@ -973,8 +974,8 @@ def build_pdf(images: dict[str, Path]):
 
     # 5 Models
     h1(pdf, "5. Choosing models and providers")
-    body(pdf, "Use `/model` to switch the assistant for the current tab. The list shows model names from your current provider only, with no provider suffix. Type to search, move with Up/Down and PgUp/PgDn, Enter to pick. You can also run `/model <id> [thinking]` directly. Some models ask a second question for thinking level; Esc returns to the model list and Ctrl+C cancels.")
-    figure(pdf, images["model"], "Figure 5: /model picker. Model names only; the list comes from the current provider. An optional thinking level follows when the model offers one (for example off/low/medium/high/max; other models offer on, none, minimal, or xhigh). Choices depend on the model.")
+    body(pdf, "Use `/model` to switch the assistant for the current tab. The list shows model names from your current provider only, with no provider suffix. The header shows Matches with a Filter row; type to filter, move with Up/Down and PgUp/PgDn, Enter to pick. Esc clears the filter first and then leaves; Ctrl+C cancels immediately. You can also run `/model <id> [thinking]` directly. Some models ask a second question for thinking level with a Position/Options header; Esc returns to the model list and Ctrl+C cancels.")
+    figure(pdf, images["model"], "Figure 5: /model picker with Matches/Filter headers. Model names only; the list comes from the current provider. An optional thinking level follows when the model offers one (for example off/low/medium/high/max; other models offer on, none, minimal, or xhigh). Choices depend on the model.")
     h2(pdf, "Providers you can use")
     bullets(
         pdf,
@@ -1009,7 +1010,7 @@ def build_pdf(images: dict[str, Path]):
     # 6 Agents
     h1(pdf, "6. Working with multiple agents")
     body(pdf, "Use extra agents to do independent jobs at the same time, for example one writing code while another reads tests. Each tab keeps its own history, draft, queue, model, and tool choices.")
-    figure(pdf, images["agents"], "Figure 6: /agent list. Enter switches to the highlighted agent.")
+    figure(pdf, images["agents"], "Figure 6: /agent list with a Position header. Enter switches to the highlighted agent; Esc leaves and Ctrl+C cancels.")
     cmd_table(
         pdf,
         [
@@ -1082,7 +1083,7 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "Type `/skill` to see names plus one-line summaries, sizes, and autoload badges. Type to filter, Up/Down or PgUp/PgDn to move, Space to cycle off -> lazy ([x]) -> always ([*]), Enter to apply, Esc to leave, Ctrl+C to cancel. The header shows lazy/always counts plus a stacked context bar (always vs catalog over base + always + catalog).",
+            "Type `/skill` to see names plus one-line summaries, sizes, and autoload badges. The header shows Matches with a Filter row plus lazy/always counts and a stacked context bar (always vs catalog over base + always + catalog). Type to filter, Up/Down or PgUp/PgDn to move, Space to cycle off -> lazy ([x]) -> always ([*]), Enter to apply. Esc clears the filter first and then leaves; Ctrl+C cancels immediately.",
             "Your account, workspace, and configured folders can each provide skills.",
             "New files appear in `/skill` without restarting.",
             "The source repository's docs/skills collection is optional. Add its absolute directory to [skills] paths in config.toml, or copy a chosen folder into a built-in root; release binaries do not bundle these files.",
@@ -1130,7 +1131,7 @@ def build_pdf(images: dict[str, Path]):
     # 10 Web
     h1(pdf, "10. Tools, working directories, approvals, and web")
     h2(pdf, "Choosing tools")
-    body(pdf, "Use /tool to filter and toggle the active tab's tools: read, write, edit, list, search, shell, change_directory, view_image, skill, web_fetch, and web_search, plus request_directory_access where offered. Space toggles; Enter applies. Or use /tool <name> on|off, for example /tool shell off. New conversations restore tool defaults. Plan and Skill Plan show only their allowed tools; /interactive controls questions, not /tool.")
+    body(pdf, "Use /tool to filter and toggle the active tab's tools: read, write, edit, list, search, shell, change_directory, view_image, skill, web_fetch, and web_search, plus request_directory_access where offered. The header shows Matches with a Filter row; Space toggles, Enter applies, Esc clears the filter first and then leaves, and Ctrl+C cancels immediately. Or use /tool <name> on|off, for example /tool shell off. New conversations restore tool defaults. Plan and Skill Plan show only their allowed tools; /interactive controls questions, not /tool.")
     h2(pdf, "Working directories")
     body(pdf, "Every agent starts in the launch workspace (--cwd) and keeps its own current directory. Ask for another directory (for example packages/server) and the agent can call change_directory; absolute paths and parent-relative paths such as ../notes.txt are accepted, relative paths resolve against that agent\u2019s directory, and symlinks resolve to their canonical destination. The terminal and browser metrics-bar workspace follows the selected tab. Other agents and the qcode process keep their own directories.")
     bullets(
@@ -1170,12 +1171,12 @@ def build_pdf(images: dict[str, Path]):
 
     # 11 Sessions
     h1(pdf, "11. Sessions: autosave, resume, and export")
-    figure(pdf, images["resume"], "Figure 9: /resume previews each saved session's latest message. Pinned sessions sort first; Tab opens Rename, Pin/Unpin, and Delete, while Ctrl+D opens Delete all.")
+    figure(pdf, images["resume"], "Figure 9: /resume with Matches/Filter headers and preview. Pinned sessions sort first; Tab opens Rename, Pin/Unpin, and Delete, while Ctrl+D opens Delete all. Esc clears the filter first; Ctrl+C closes immediately.")
     bullets(
         pdf,
         [
             "Sessions autosave about every two seconds, after agent work and commands, and on clean exit or session switch. Each launch starts its own session.",
-            "Type /resume to reopen a session for this folder. A separate marker identifies the current session; selecting it keeps it open. Entries show the saved session's latest message and activity time. Pinned sessions appear first; prompt activity orders each group. Tab opens Rename, Pin/Unpin, and Delete; Ctrl+D opens Delete all from the list. Up/Down chooses an action; Enter applies it. Finish or cancel running work before switching or deleting the current session. Concurrent processes can restore the same session, with the last save winning; the picker reads only preview metadata so it stays responsive with many or large sessions.",
+            "Type /resume to reopen a session for this folder. The header shows Matches with a Filter row; type to filter, move with Up/Down and PgUp/PgDn, Enter to resume, Tab for Rename, Pin/Unpin, and Delete, and Ctrl+D for Delete all. A separate marker identifies the current session; selecting it keeps it open. Entries show the saved session's latest message and activity time. Pinned sessions appear first; prompt activity orders each group. Up/Down chooses an action; Enter applies it. Esc clears the filter first and then returns; Ctrl+C returns immediately. Finish or cancel running work before switching or deleting the current session. Concurrent processes can restore the same session, with the last save winning; the picker reads only preview metadata so it stays responsive with many or large sessions.",
             "Ctrl+D opens Delete all with Cancel selected by default. Cancel or Esc returns to the list with its filter and selection intact. It deletes every saved session in this workspace, including sessions hidden by the filter, along with names and pins. Other workspaces are unaffected. If the current session is saved, it starts fresh after the other removals succeed; an unsaved current conversation stays open. Failures refresh the list and retain the current conversation.",
             "Delete requires confirmation with Cancel selected by default. Enter applies the choice; Cancel or Esc returns to actions; Ctrl+C closes the picker. Deleting another session keeps the filter and selects the next match, or the previous match if it was last. Deleting the current session clears all tabs, drafts, history, plans, usage, work history, and added directory grants, then starts fresh with the main agent's current provider, model, thinking, runtime settings, skills, and tool selections. Deletion removes the saved snapshot, custom name, and pin; another process's later autosave may recreate it.",
             "Resume restores tabs, models, the pinned latest prompt, conversation and styled output (including blank lines in the preview), diffs and expandable diff data, drafts, reading positions, tool and skill settings, context accounting, and token totals. Provider credentials come from current configuration. Existing directory grants are restored when paths remain valid; discarded grants produce a notice.",
@@ -1221,11 +1222,11 @@ def build_pdf(images: dict[str, Path]):
     h1(pdf, "13. Settings you actually change")
     body(pdf, "Most daily choices live in the terminal (`/model`, `/maxsteps`, `/statusline`, `/theme`, `/tool`). Use a config file only for defaults you always want.")
     h2(pdf, "Terminal colors and workspace visibility")
-    body(pdf, "Use /theme to preview terminal palettes with Up/Down. Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
-    figure(pdf, images["theme"], "Figure 11: /theme previews colors for responses, diffs, and status. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
-    body(pdf, "The workspace field uses available metrics-bar space and keeps the final two complete folders when possible. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder, for example ~/.../work/foo. If the final folder name must be clipped, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
+    body(pdf, "Use /theme to preview terminal palettes with Up/Down and PgUp/PgDn. The header shows Position; Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
+    figure(pdf, images["theme"], "Figure 11: /theme with a Position header and live preview. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
+    body(pdf, "Once the full metrics row would exceed 80% of the terminal width, the workspace shortens to its last two folders with the root/home prefix preserved to keep a right-side margin, for example ~/.../work/foo. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder. If the tail must be clipped further, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
     body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). /new resets the active agent's totals; changing models keeps them.")
-    body(pdf, "Open /statusline, move with Up/Down, toggle with Space, and apply with Enter. Remote and mode hide composer-border tags; model and think hide execution-row fields (model also hides the provider name); ws, ctx, step, and tok hide metrics-bar fields. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
+    body(pdf, "Open /statusline to review Matches/Filter headers, move with Up/Down, toggle with Space, and apply with Enter. Esc clears the filter first and then leaves; Ctrl+C cancels immediately. Remote and mode hide composer-border tags; model and think hide execution-row fields (model also hides the provider name); ws, ctx, step, and tok hide metrics-bar fields. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
     code(
         pdf,
         "provider = \"ollama\"\nmax_steps = 32\ntheme = \"catppuccin-mocha\"\nsandbox = false\n\n[providers.ollama]\nbase_url = \"http://127.0.0.1:11434\"\nmodel = \"qwen2.5-coder:7b\"\n\n[providers.openai]\napi_key_path = \"~/.config/qcode/openai.key\"\nmodel = \"gpt-5\"\nthinking = \"high\"",
@@ -1257,7 +1258,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             ("No colors?", "Unset NO_COLOR to enable colors. Set NO_COLOR=1 to disable them; QCODE_ASCII=1 uses ASCII glyphs while retaining color."),
-            ("Narrow window?", "The metrics bar stays on one line: the provider icon and separator spacing go first, then the workspace shortens, CTX drops its bar, tokens collapse to the total, and lower-priority fields hide. Hidden fields return as space permits. Hide more with /statusline."),
+            ("Narrow window?", "The metrics bar stays on one line: once the full row would exceed 80% of the width, the workspace shortens to its last two folders with the root/home prefix preserved, then the provider icon and separator spacing go, CTX drops its bar, tokens collapse to the total, and lower-priority fields hide. Hidden fields return as space permits. Hide more with /statusline."),
             ("Slow session?", "Try /compact, then /new for a fresh tab context."),
             ("Need detail?", "Try /verbose. For step limits use /maxsteps N."),
             ("Lost output?", "Scroll with PageUp/PageDown. /history finds old answers. /export saves HTML."),
