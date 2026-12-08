@@ -1,6 +1,6 @@
 # Context usage
 
-The status bar shows `CTX 73% left`, using the latest completion's input and output token counts (not cumulative billed usage). OpenAI and OpenCode Go request streamed usage; Ollama uses `prompt_eval_count` and `eval_count`. Cached input remains part of the context. The value refreshes after each run and after `/new`, `/model`, `/skill`, or `/tool`.
+The metrics bar shows `CTX ▰▰▰▰▰▰▰▰▰▱ ~93%` (percentage only when narrow), using the latest completion's input and output token counts (not cumulative billed usage). OpenAI and OpenCode Go request streamed usage; Ollama uses `prompt_eval_count` and `eval_count`. Cached input remains part of the context. The value refreshes after each run and after `/new`, `/model`, `/skill`, or `/tool`.
 
 ## Window limits
 

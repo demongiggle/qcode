@@ -192,11 +192,12 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("Queued | Alt+Q expand", DIM, None, False),
             (" ╰─ 1. run the login tests after the fix", FG, None, False),
-            ("(Steer)> also check the timeout handling", WHITE, None, True),
-            ("Waiting (⠋) · 12s · Receiving model response · 1 queued", DIM, None, False),
-            ("Ctrl+C to cancel | Enter steer | Tab queue", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 12% left]", DIM, STATUS_BG, False),
-            ("[STEP 3/32] [TOK I:1.2K O:340 Σ:1.5K]", DIM, STATUS_BG, False),
+            ("╭─ STEER ─────────────── [AR] [REMOTE] [INTERACTIVE] ─╮", CYAN, None, True),
+            ("│ ❯ also check the timeout handling", WHITE, None, True),
+            ("│                            ↵ steer · ⇥ queue · ^C cancel │", DIM, None, False),
+            ("╰─────────────────────────────────────────────────────╯", CYAN, None, False),
+            ("⠦ Working · Receiving model response  qwen2.5-coder:7b · high", YELLOW, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▱▱▱▱▱▱▱▱ ~73% │ STEP 3/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
         ],
     )
 
@@ -217,8 +218,8 @@ def make_screenshots() -> dict[str, Path]:
             ("/diff [N]    View more lines of a recent file change", FG, None, False),
             ("", FG, None, False),
             ("/model  Choose a model and optional thinking level", CYAN, SELECT_BG, True),
-            ("> /mo", WHITE, None, True),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 73% left]", DIM, STATUS_BG, False),
+            ("Ctrl+C closes view | Esc back", DIM, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -236,7 +237,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  gpt-oss:20b", FG, None, False),
             ("", FG, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 73% left]", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -254,7 +255,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  agent-2   review             qwen2.5-coder:7b     running (1 queued)", YELLOW, None, False),
             ("", FG, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 73% left]", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -272,8 +273,12 @@ def make_screenshots() -> dict[str, Path]:
             ("  3. Validate: run focused tests", FG, None, False),
             ("", FG, None, False),
             ("/plan show  review  |  /plan act  build it  |  /plan off  leave", CYAN, PANEL, False),
-            ("(Plan)> ", WHITE, None, True),
-            ("[MODE PLAN] ollama [MODEL qwen2.5-coder:7b] [WS ~/demo]", DIM, STATUS_BG, False),
+            ("╭─ PLAN ──────────────────────────────────────────────────╮", CYAN, None, True),
+            ("│ ❯ describe the next check", WHITE, None, True),
+            ("│                                                  ↵ send │", DIM, None, False),
+            ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
+            ("● Ready                                qwen2.5-coder:7b · high", GREEN, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -332,11 +337,14 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("/diff expands latest; /diff 3 expands saved diff 3", DIM, None, False),
             ("", FG, None, False),
-            ("> /export pretty", DIM, None, False),
+            ("╭─ PROMPT ────────────────────────────── [INTERACTIVE] ─╮", CYAN, None, True),
+            ("│ ❯ /export pretty", WHITE, None, True),
+            ("│                                               ↵ command │", DIM, None, False),
+            ("╰───────────────────────────────────────────────────────╯", CYAN, None, False),
             ("Exported session to qcode-session-pretty-20260927-101500-", GREEN, None, False),
             ("000000001.html (custom paths are not accepted)", GREEN, None, False),
-            ("> ", WHITE, None, True),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 73% left]", DIM, STATUS_BG, False),
+            ("● Ready                                qwen2.5-coder:7b · high", GREEN, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -357,8 +365,12 @@ def make_screenshots() -> dict[str, Path]:
             ("Choose an option or type your own answer.", DIM, None, False),
             ("Esc defers; Ctrl+C cancels active work.", DIM, None, False),
             ("Answer 1/1> 1", WHITE, None, True),
-            ("Waiting for input | Ctrl+C to cancel | Esc review", DIM, None, False),
-            ("[MODE INTERACTIVE] ollama [MODEL qwen2.5-coder:7b]", DIM, STATUS_BG, False),
+            ("╭─ STEER ──────────────────── [INTERACTIVE] ─╮", CYAN, None, True),
+            ("│ ❯ awaiting your answer", WHITE, None, True),
+            ("│              ↵ steer · ⇥ queue · ^C cancel · Esc review │", DIM, None, False),
+            ("╰────────────────────────────────────────────╯", CYAN, None, False),
+            ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -381,9 +393,9 @@ def make_screenshots() -> dict[str, Path]:
             ("> A quoted passage from the answer.", (137, 180, 250), (30, 30, 46), False),
             ("~ modified line", (249, 226, 175), (30, 30, 46), False),
             ("+ added line", (166, 227, 161), (30, 30, 46), False),
-            ("[MODE PLAN]  [CTX 73% left]", (203, 166, 247), (30, 30, 46), False),
+            ("╭─ PROMPT ── [INTERACTIVE] ─╮  ◆ ollama │ CTX ~73%", (203, 166, 247), (30, 30, 46), False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo]", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -406,7 +418,7 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("Up/Down | Enter | Tab actions | Ctrl+D delete all | Esc/Ctrl+C", DIM, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo]", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -427,8 +439,12 @@ def make_screenshots() -> dict[str, Path]:
             ("Choose an option or type your own answer.", DIM, None, False),
             ("Esc defers; Ctrl+C cancels active work.", DIM, None, False),
             ("Answer 1/2> 1", WHITE, None, True),
-            ("Waiting for input | Ctrl+C to cancel | Esc review", DIM, None, False),
-            ("[MODE SKILL PLAN] ollama [MODEL qwen2.5-coder:7b]", DIM, STATUS_BG, False),
+            ("╭─ SKILL PLAN ─────────────────────────────────╮", CYAN, None, True),
+            ("│ ❯ awaiting your answer", WHITE, None, True),
+            ("│                                     ↵ send │", DIM, None, False),
+            ("╰──────────────────────────────────────────────╯", CYAN, None, False),
+            ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -447,10 +463,12 @@ def make_screenshots() -> dict[str, Path]:
             ("\u25d0 cover timeout + invalid token cases", YELLOW, None, False),
             ("[x] run focused tests", DIM, None, False),
             ("", FG, None, False),
-            ("(Steer)\u003e also check the timeout handling", WHITE, None, True),
-            ("Waiting (\u280b) \u00b7 12s \u00b7 Receiving model response", DIM, None, False),
-            ("Alt+T expand todo | Alt+Q expand queue | Ctrl+C to cancel", DIM, None, False),
-            ("ollama [MODEL qwen2.5-coder:7b] [WS ~/demo] [CTX 73% left]", DIM, STATUS_BG, False),
+            ("╭─ STEER ─────────────── [AR] [REMOTE] [INTERACTIVE] ─╮", CYAN, None, True),
+            ("│ ❯ also check the timeout handling", WHITE, None, True),
+            ("│                            ↵ steer · ⇥ queue · ^C cancel │", DIM, None, False),
+            ("╰─────────────────────────────────────────────────────╯", CYAN, None, False),
+            ("⠦ Working · Receiving model response  qwen2.5-coder:7b · high", YELLOW, None, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▱▱▱▱▱▱▱▱ ~73% │ STEP 1/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
         ],
     )
 
@@ -688,7 +706,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "Words in `code style` are things you type, for example `/model` or `qcode --demo`.",
             "Figures are illustrative example screens. Your colors and sizes may differ slightly.",
-            "The prompt line shows `>` when idle, `(Plan)>` in Plan mode, `(Skill plan)>` in Skill Plan mode, and `(Steer)>` while busy.",
+            "The composer is a bordered box with the mode in the top border (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN), the input prompt, and right-aligned hints (send, steer, queue, cancel, Esc review).",
             "Esc goes back one level. Ctrl+C closes a command view; agents continue working. In the composer, Ctrl+C cancels active work.",
         ],
     )
@@ -739,21 +757,21 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         "qcode fills the terminal but keeps your normal scrollback. Tabs sit at the top, "
         "with the latest received prompt highlighted directly beneath them. The transcript "
-        "scrolls in the middle; pending work, the editable composer, task indicator, and status bar stay at the bottom.",
+        "scrolls in the middle; pending work, the bordered composer, execution row, and single-line metrics bar stay at the bottom.",
     )
-    figure(pdf, images["overview"], "Figure 1: Main screen. The highlighted prompt stays below the tabs; pending steering and queued tasks appear above the composer.")
+    figure(pdf, images["overview"], "Figure 1: Main screen. The highlighted prompt stays below the tabs; pending steering and queued tasks appear above the bordered composer, execution row, and metrics bar.")
     h2(pdf, "What you see")
     bullets(
         pdf,
         [
             "Tabs: `main` is always there. Extra agents appear as new tabs (up to 20 total).",
             "Latest prompt: a star marks up to three highlighted lines beneath the tabs. It changes when a task starts or steering is delivered. Pending input does not change it; completion keeps it, /clear and /new clear it, and /resume restores it. Small windows show fewer lines.",
-            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, `Waiting (⠋)` / `Thinking (⠋)` with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
-            "Task indicator: Waiting for model response, Receiving model thinking, or Receiving model response, with elapsed time for that operation. The timer resets when the phase changes. Tools appear in the transcript; questions show Waiting for input.",
+            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
+            "Execution row: Ready idle, animated spinner plus Working, Thinking, Waiting for model, or Generating response with elapsed time and queue depth, Waiting for user input for approvals/questions, plus terminal states (Completed, Cancelled, Error). The model and thinking level sit on the right and hide independently; scrolling history replaces the row with a paused hint until Page Down resumes live output.",
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
-            "Prompt: `>` idle, `(Plan)>` planning, `(Skill plan)>` skill design, `(Steer)>` working. You can keep typing while work runs.",
-            "Status bar: provider, MODEL, WS folder, CTX percent left, STEP n/max, and TOK input/output plus total when it fits. THINK shows the effective level, including the provider default when you omit it, MODE shows PLAN, SKILL PLAN, or INTERACTIVE, REMOTE while browser control runs, and AR first when /autoreview is on. Narrow windows shorten the workspace path first, then wrap to a second left-aligned row before dropping low-priority segments (tok first). Hide parts with /statusline.",
+            "Composer: rounded border with the mode (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN) top-left, capability tags top-right ([AR], [REMOTE]/[RMT], [INTERACTIVE]/[INT]), prompt symbol, and right-aligned hints. Placeholders read Ask anything..., Guide the current task..., or Add another task.... You can keep typing while work runs.",
+            "Metrics bar: single line with provider, workspace, CTX meter and percent, STEP n/max, and input/output/total token counts. Thinking shows the effective level, including the provider default when you omit it; capabilities ([AR], [REMOTE], [INTERACTIVE]) live in the composer border, not the metrics bar. Narrow terminals shorten the workspace path, reduce CTX to a percentage, and collapse tokens to their total before hiding fields. Hide parts with /statusline.",
             "Pastes: long pastes into a non-empty draft stay together as one `[head ... (hide N characters) ... tail]` block (100+ characters or more than 3 lines; one trailing newline does not count as a line). A paste into an empty prompt stays inline. Short pastes stay inline and editable. Pasting never submits: press Enter to submit the full draft. Type before or after a collapsed block; Left/Right moves across it as a whole, Backspace/Delete removes the whole block.",
         ],
     )
@@ -814,7 +832,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "One question at a time, with suggested choices or your own custom answer. At most 3 distinct questions per submitted prompt.",
             "Your answer becomes context for that agent and is included in saved sessions. It is not added to global learning automatically; use /learn to retain a reusable preference.",
-            "The status bar shows [MODE INTERACTIVE] while enabled ([MODE INT] when narrow). Your half-typed draft is saved and restored around the question.",
+            "The composer border shows [INTERACTIVE] while enabled ([INT] when narrow). Your half-typed draft is saved and restored around the question.",
             "/interactive on|off saves the default for future terminal sessions from any agent tab. Each existing or resumed tab keeps its own setting; demo changes stay session-only.",
             "Esc defers a question and opens the composer; Esc returns to it. A steer withdraws unanswered interactions. Ctrl+C cancels active work. The browser can also answer.",
             "One-shot prompts, piped input, non-terminal runs, and --json-events never wait; qcode just proceeds with available context.",
@@ -909,7 +927,7 @@ def build_pdf(images: dict[str, Path]):
             ("/diff [N]", "View more lines of saved diff N; omit N for latest."),
             ("/verbose", "Show or hide detailed action traces."),
             ("/maxsteps [N]", "Show or change the model-turn limit."),
-            ("/statusline", "Show, hide, or reset status bar parts."),
+            ("/statusline", "Show, hide, or reset bottom-panel parts."),
             ("/theme", "Preview, apply, and save a terminal color theme."),
             ("/compact [show]", "Summarize old context; show inspects the compacted context."),
             ("/export", "Export conversations or full transcript as HTML."),
@@ -943,7 +961,7 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
     h2(pdf, "Automatic code review (/autoreview)")
-    body(pdf, "Run `/autoreview on` from the main tab to review file-changing work automatically; `/autoreview off` disables it and bare `/autoreview` opens the reviewer provider/model picker. `/autoreview runs [n]` shows or sets the maximum reviewer passes per change (1-10, default 3). The picker lists every configured provider and bypasses /agent allow-models. While on, an `AR` badge shows first on the status bar and the toggle, reviewer, and run limit persist like /interactive.")
+    body(pdf, "Run `/autoreview on` from the main tab to review file-changing work automatically; `/autoreview off` disables it and bare `/autoreview` opens the reviewer provider/model picker. `/autoreview runs [n]` shows or sets the maximum reviewer passes per change (1-10, default 3). The picker lists every configured provider and bypasses /agent allow-models. While on, an `AR` badge shows first in the composer border and the toggle, reviewer, and run limit persist like /interactive.")
     bullets(
         pdf,
         [
@@ -964,7 +982,7 @@ def build_pdf(images: dict[str, Path]):
             "Ollama (local default): pull a model first, then `qcode --model qwen2.5-coder:7b`. Thinking-capable models show a second picker from Ollama `/api/show` metadata (for example off/on for toggle models, or low/medium/high where advertised; a `thinking` capability without values offers off/on as think:false/true).",
             "Ollama Cloud (hosted, no local daemon): `export OLLAMA_API_KEY=...` then `qcode --provider ollama-cloud --model <model>`. A model is required — there is no default.",
             "OpenAI-compatible: `export OPENAI_API_KEY=...` then `qcode --provider openai --model gpt-5`. Thinking uses reasoning effort where the model offers it.",
-            "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the status bar shows the effective level.",
+            "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the execution row shows the effective level.",
             "Named instances for extra endpoints: add `[providers.ollama-lab]` with `type = \"ollama\"` plus its own `base_url` (and credentials when it is a different service), then select it with `qcode --provider ollama-lab` or `/provider ollama-lab`. Omitted fields inherit the built-in profile; `qcode --list-providers` shows instance names, kinds, and setup status.",
             "OpenCode Go: `export QCODE_API_KEY=...` then `qcode --provider opencode-go --model kimi-k3`. Options vary per model. Known models may offer off, on, none, minimal, low, medium, high, xhigh, or max; the set is model-specific. With no setting, qcode preserves the provider default and omits optional thinking fields.",
 
@@ -1014,7 +1032,7 @@ def build_pdf(images: dict[str, Path]):
             "Ask the main agent to split work and it can coordinate helpers; you can also create tabs yourself with /agent.",
             "/agent and /agent new open the current provider's model picker. /agent new <model> takes a model ID, then /agent rename <id> <name> sets its display name.",
             "Queues are per agent (up to 16 waiting each). A slow helper never blocks `main`.",
-            "Each agent has its own working directory, starting at the launch workspace (--cwd). Use the change_directory tool (ask for packages/server) to select another existing directory; relative paths resolve against that agent\u2019s current directory and symlinks resolve to their canonical destination. The status WS segment updates during the task; other agents and qcode keep their own directories. Helpers created by main inherit its provider/endpoint, tools, skills, directory grants, working directory, and step limit; an omitted model inherits main\u2019s model and an omitted thinking_level uses the provider default (never main\u2019s level).",
+            "Each agent has its own working directory, starting at the launch workspace (--cwd). Use the change_directory tool (ask for packages/server) to select another existing directory; relative paths resolve against that agent\u2019s current directory and symlinks resolve to their canonical destination. The metrics-bar workspace updates during the task; other agents and qcode keep their own directories. Helpers created by main inherit its provider/endpoint, tools, skills, directory grants, working directory, and step limit; an omitted model inherits main\u2019s model and an omitted thinking_level uses the provider default (never main\u2019s level).",
             "Ask main to wait for helpers with a consultation deadline: --agent-timeout 90s (default 5m) is shared by the batch including queue time. Completed replies are kept; failed or expired consultations are reported and skipped. This applies to main\u2019s consult_agents coordination, not ordinary prompts or background delegate_task work.",
             "Curate helper models with /agent allow-models: choose a provider, filter models, cycle roles with Space, and Enter to save that provider and return. Esc cancels the current edit. list shows all providers; clear defaults to the current provider; clear --all clears everything. Main-tab saves persist; worker edits stay session-only. A nonempty roster restricts main to its provider/model pairs. An empty roster uses main's current provider/model. Unavailable curated backends report errors without fallback.",
             "When a roster exists, main picks by hardness before creating a helper: hard uses smart with the high end of its thinking_levels, routine uses balanced with the default, trivial uses cheap with a low level or omitted. Main decides thinking_level at creation time from live capability data; an unsupported level fails creation with no child.",
@@ -1026,11 +1044,11 @@ def build_pdf(images: dict[str, Path]):
     # 7 Plan
     h1(pdf, "7. Planning before coding")
     body(pdf, "Plan mode investigates without changing files. Enter it while idle, let qcode study the code, answer any design questions, review the submitted plan, then build it.")
-    figure(pdf, images["plan"], "Figure 7: Plan mode. The prompt shows (Plan) and the status bar shows [MODE PLAN] until you act or leave.")
+    figure(pdf, images["plan"], "Figure 7: Plan mode. The composer border shows PLAN until you act or leave.")
     numbered(
         pdf,
         [
-            "Type `/plan` to enter. The status bar shows PLAN.",
+            "Type `/plan` to enter. The composer border shows PLAN.",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each round offers concrete choices where alternatives exist; type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
             "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
             "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
@@ -1074,7 +1092,7 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
     h2(pdf, "Creating a skill safely")
-    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately and prints that guided design started. The prompt shows (Skill plan)> and the status bar shows [MODE SKILL PLAN]. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
+    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately and prints that guided design started. The composer border shows SKILL PLAN. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
     figure(pdf, images["skillplan"], "Figure 8: Skill Plan question. Type an option number or your own answer; questions arrive one at a time like Plan and interactive questions.")
     code(pdf, "/skillplan review database migrations before deployment")
     bullets(
@@ -1114,7 +1132,7 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "Choosing tools")
     body(pdf, "Use /tool to filter and toggle the active tab's tools: read, write, edit, list, search, shell, change_directory, view_image, skill, web_fetch, and web_search, plus request_directory_access where offered. Space toggles; Enter applies. Or use /tool <name> on|off, for example /tool shell off. New conversations restore tool defaults. Plan and Skill Plan show only their allowed tools; /interactive controls questions, not /tool.")
     h2(pdf, "Working directories")
-    body(pdf, "Every agent starts in the launch workspace (--cwd) and keeps its own current directory. Ask for another directory (for example packages/server) and the agent can call change_directory; absolute paths and parent-relative paths such as ../notes.txt are accepted, relative paths resolve against that agent\u2019s directory, and symlinks resolve to their canonical destination. The terminal and browser status WS segment follows the selected tab. Other agents and the qcode process keep their own directories.")
+    body(pdf, "Every agent starts in the launch workspace (--cwd) and keeps its own current directory. Ask for another directory (for example packages/server) and the agent can call change_directory; absolute paths and parent-relative paths such as ../notes.txt are accepted, relative paths resolve against that agent\u2019s directory, and symlinks resolve to their canonical destination. The terminal and browser metrics-bar workspace follows the selected tab. Other agents and the qcode process keep their own directories.")
     bullets(
         pdf,
         [
@@ -1205,9 +1223,9 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "Terminal colors and workspace visibility")
     body(pdf, "Use /theme to preview terminal palettes with Up/Down. Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
     figure(pdf, images["theme"], "Figure 11: /theme previews colors for responses, diffs, and status. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
-    body(pdf, "WS uses available status bar space and keeps the final two complete folders when possible, using a second row as needed. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder, for example ~/.../work/foo. If the final folder name must be clipped, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
-    body(pdf, "TOK shows provider-reported session input/output counts. The combined total uses a sigma marker, or T: in ASCII mode, whenever it fits one or two status rows. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). /new resets the active agent's totals; changing models keeps them.")
-    body(pdf, "Open /statusline, move with Up/Down, toggle with Space, and apply with Enter. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
+    body(pdf, "The workspace field uses available metrics-bar space and keeps the final two complete folders when possible. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder, for example ~/.../work/foo. If the final folder name must be clipped, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
+    body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). /new resets the active agent's totals; changing models keeps them.")
+    body(pdf, "Open /statusline, move with Up/Down, toggle with Space, and apply with Enter. Remote and mode hide composer-border tags; model and think hide execution-row fields (model also hides the provider name); ws, ctx, step, and tok hide metrics-bar fields. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
     code(
         pdf,
         "provider = \"ollama\"\nmax_steps = 32\ntheme = \"catppuccin-mocha\"\nsandbox = false\n\n[providers.ollama]\nbase_url = \"http://127.0.0.1:11434\"\nmodel = \"qwen2.5-coder:7b\"\n\n[providers.openai]\napi_key_path = \"~/.config/qcode/openai.key\"\nmodel = \"gpt-5\"\nthinking = \"high\"",
@@ -1231,7 +1249,7 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "TLS, keys, and provider routing")
     body(pdf, "Prefer QCODE_API_KEY, OLLAMA_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY/GOOGLE_API_KEY for credentials; --api-key beats both environment variables and the config file. danger_skip_tls_verify = true (or --danger-skip-tls-verify) disables certificate and hostname verification for provider and native web requests and supplies insecure-TLS settings to Git, Node.js, npm, and compatible Python shell clients; other shell programs may need their own insecure-TLS flag. When a flag or environment variable selects a different provider than the configured one, the configured model, thinking, base_url, api_key, and context_window are not inherited. Named instances such as ollama-lab resolve their own profile plus the kind's environment key; use qcode --list-providers to confirm kind and setup status.")
     h2(pdf, "Context capacity")
-    body(pdf, "CTX shows remaining capacity, with ~ for an estimate or unknown when no limit is available. Use --context-window 32768 or context_window = 32768 for an unlisted model; this sets terminal-agent accounting and compaction capacity without changing the provider's allocation. Switching models clears the override. --disable-auto-compact disables automatic summaries in terminal sessions; /compact remains available. One-shot runs use provider capacity and the built-in 80% threshold.")
+    body(pdf, "The CTX meter shows remaining capacity with a 10-cell bar plus percent (percentage only on narrow terminals), with ~ for an estimate or unknown when no limit is available. Use --context-window 32768 or context_window = 32768 for an unlisted model; this sets terminal-agent accounting and compaction capacity without changing the provider's allocation. Switching models clears the override. --disable-auto-compact disables automatic summaries in terminal sessions; /compact remains available. One-shot runs use provider capacity and the built-in 80% threshold.")
 
     # 14 Troubleshooting
     h1(pdf, "14. Troubleshooting and tips")
@@ -1239,13 +1257,13 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             ("No colors?", "Unset NO_COLOR to enable colors. Set NO_COLOR=1 to disable them; QCODE_ASCII=1 uses ASCII glyphs while retaining color."),
-            ("Narrow window?", "The path shortens first; the bar wraps to a second left-aligned line. Low-priority parts drop only if two lines still overflow. Hide more with /statusline."),
+            ("Narrow window?", "The metrics bar stays on one line: the provider icon and separator spacing go first, then the workspace shortens, CTX drops its bar, tokens collapse to the total, and lower-priority fields hide. Hidden fields return as space permits. Hide more with /statusline."),
             ("Slow session?", "Try /compact, then /new for a fresh tab context."),
             ("Need detail?", "Try /verbose. For step limits use /maxsteps N."),
             ("Lost output?", "Scroll with PageUp/PageDown. /history finds old answers. /export saves HTML."),
             ("Resume failed?", "Read the inline error; finish or cancel local running agents before switching. Fix snapshot, redaction-rewrite, or save errors, then retry. A brief OS transaction lock guards saves during resume; if it reports the snapshots are busy, wait a few seconds and retry."),
             ("Snapshots busy?", "Another qcode process holds the session lock (up to ~10s). Wait for it to finish, then retry /resume, autosave, or delete. The lock file stays on disk; the OS releases it when the holder exits."),
-            ("Waiting a long time?", "Read the model operation and elapsed timer above the status bar. Use Ctrl+C from the composer to cancel; tool activity appears in the transcript."),
+            ("Waiting a long time?", "Read the model operation and elapsed timer in the execution row above the metrics bar. Use Ctrl+C from the composer to cancel; tool activity appears in the transcript."),
             ("Text is redacted?", "Detected sensitive text is replaced locally by [REDACTED]. Saved redactions are permanent; review docs/privacy.md for scope."),
             ("Remote blocked?", "On Linux run once: sudo tailscale set --operator=$USER. Then retry /remote."),
             ("Approval prompt?", "Review the exact proposed call. Untrusted page, file, or shell text never authorizes it. Approve only the current run when you understand the action; one-shot runs deny such calls."),
@@ -1285,7 +1303,7 @@ def build_pdf(images: dict[str, Path]):
             ("/verbose", "Show/hide detailed traces."),
             ("/export", "Save pretty or raw HTML."),
             ("/remote", "Browser control via QR link."),
-            ("/statusline", "Choose status bar parts."),
+            ("/statusline", "Choose bottom-panel parts."),
             ("/theme", "Preview and save terminal colors."),
             ("/maxsteps", "Show/set step limit."),
             ("/clear", "Clear view and redraw header."),

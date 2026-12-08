@@ -1,6 +1,6 @@
 # Session token usage
 
-The status bar shows compact input/output counts such as `TOK I:1.2K O:340` for the active agent's session. It also includes the combined total, such as `Σ:1.5K` (`T:1.5K` in ASCII mode), whenever it fits the actual one- or two-line layout. If space is tight, the total is omitted before the whole token segment is dropped. There is no fixed minimum terminal width. Counts accumulate across completion requests, including tool-loop steps, compaction, and learning requests.
+The metrics bar shows compact session totals such as `↑1.5M ↓11K Σ1.5M` (`I:1.5M O:11K T:1.5M` in ASCII mode) for the active agent. When width is tight, the row collapses to the total alone (`Σ1.5M`) before the token segment is dropped; there is no fixed minimum terminal width. Counts accumulate across completion requests, including tool-loop steps, compaction, and learning requests.
 
 Before any requests, totals are zero. If a provider omits usage, the display shows `unknown` when no tokens have been reported, or adds `?` to reported totals. Failed or cancelled requests without usage also make totals incomplete. These are provider-reported token counts, not cost estimates.
 
@@ -12,7 +12,7 @@ Each agent owns its counters. Switching tabs shows that agent's totals; a new ag
 
 ## Detailed view (`/usage`)
 
-The narrow status bar never expands with full cache statistics; `/usage` owns the detailed view. It is read-only for the active agent and safe to run while that agent is working. Switching tabs shows the newly active agent's totals.
+The narrow metrics bar never expands with full cache statistics; `/usage` owns the detailed view. It is read-only for the active agent and safe to run while that agent is working. Switching tabs shows the newly active agent's totals.
 
 `/usage` prints input, output, and total tokens, cache-read and cache-write sums, the reported-request coverage for each, the missing-completion count, failed requests without usage, and legacy uncertainty. Partially reported sums print with coverage, for example `500 (reported for 2/3 requests)`. When coverage is zero the field prints as `unavailable` instead of a misleading zero; Ollama never reports cache reads, so its cache-read field stays `unavailable`, never `0`. Gemini official endpoints use native `usageMetadata` (#103/#104): `promptTokenCount` → input, `candidatesTokenCount`+`thoughtsTokenCount` → output (reasoning is a subset, never added), `cachedContentTokenCount` → cache-read, `thoughtsTokenCount` → reasoning. `/usage` therefore shows a real `Cached input share` with coverage. The OpenAI-compat proxy path still reports via `stream_options.include_usage` without cache details, so its cache-read stays `unavailable` — expected, not a zero hit rate.
 
