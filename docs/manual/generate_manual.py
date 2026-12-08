@@ -197,7 +197,7 @@ def make_screenshots() -> dict[str, Path]:
             ("│                            ↵ steer · ⇥ queue · ^C cancel │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────╯", CYAN, None, False),
             ("⠦ Working · Receiving model response  qwen2.5-coder:7b · high", YELLOW, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 3/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▱▱▱▱▱▱▱▱ ~73% │ STEP 3/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
         ],
     )
 
@@ -219,7 +219,7 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("/model  Choose a model and optional thinking level", CYAN, SELECT_BG, True),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -237,7 +237,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  gpt-oss:20b", FG, None, False),
             ("", FG, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -255,7 +255,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  agent-2   review             qwen2.5-coder:7b     running (1 queued)", YELLOW, None, False),
             ("", FG, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -278,7 +278,7 @@ def make_screenshots() -> dict[str, Path]:
             ("│                                                  ↵ send │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
             ("● Ready                                qwen2.5-coder:7b · high", GREEN, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -344,7 +344,7 @@ def make_screenshots() -> dict[str, Path]:
             ("Exported session to qcode-session-pretty-20260927-101500-", GREEN, None, False),
             ("000000001.html (custom paths are not accepted)", GREEN, None, False),
             ("● Ready                                qwen2.5-coder:7b · high", GREEN, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 3/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -370,7 +370,7 @@ def make_screenshots() -> dict[str, Path]:
             ("│              ↵ steer · ⇥ queue · ^C cancel · Esc review │", DIM, None, False),
             ("╰────────────────────────────────────────────╯", CYAN, None, False),
             ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73%", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -395,7 +395,7 @@ def make_screenshots() -> dict[str, Path]:
             ("+ added line", (166, 227, 161), (30, 30, 46), False),
             ("╭─ PROMPT ── [INTERACTIVE] ─╮  ◆ ollama │ CTX ~73%", (203, 166, 247), (30, 30, 46), False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
 
@@ -418,7 +418,7 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("Up/Down | Enter | Tab actions | Ctrl+D delete all | Esc/Ctrl+C", DIM, None, False),
             ("Ctrl+C closes view | Esc back", DIM, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73%", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -444,7 +444,7 @@ def make_screenshots() -> dict[str, Path]:
             ("│                                     ↵ send │", DIM, None, False),
             ("╰──────────────────────────────────────────────╯", CYAN, None, False),
             ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73%", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
     )
 
@@ -468,7 +468,7 @@ def make_screenshots() -> dict[str, Path]:
             ("│                            ↵ steer · ⇥ queue · ^C cancel │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────╯", CYAN, None, False),
             ("⠦ Working · Receiving model response  qwen2.5-coder:7b · high", YELLOW, None, False),
-            ("◆ ollama │ ~/demo │ CTX ▓▓▓▓▓▓▓░░░ ~73% │ STEP 1/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
+            ("◆ ollama │ ~/demo │ CTX ▰▰▱▱▱▱▱▱▱▱ ~73% │ STEP 1/32 │ ↑1.2K ↓340 Σ1.5K", DIM, STATUS_BG, False),
         ],
     )
 

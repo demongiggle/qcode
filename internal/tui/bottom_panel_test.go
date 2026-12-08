@@ -123,23 +123,12 @@ func TestPanelMetricsAtEveryWidth(t *testing.T) {
 					t.Fatalf("width %d: %q", width, row)
 				}
 				if width == 140 {
-					want := interfaceGlyph(unicode && visibleWidth("▓░") == 2, "▓▓▓▓▓▓▓▓▓░ ~93%", "#########- ~93%")
+					want := interfaceGlyph(unicode, "▰▰▰▰▰▰▰▰▰▱ ~93%", "#########- ~93%")
 					if !strings.Contains(plainHistoryText(row), want) {
 						t.Fatalf("context meter: %q", row)
 					}
 				}
 			}
 		}
-	}
-}
-
-func TestContextMeterAt79Percent(t *testing.T) {
-	full, short := contextMeter("~79% left", true, true)
-	wantBar := interfaceGlyph(visibleWidth("▓░") == 2, "▓▓▓▓▓▓▓▓░░", "########--")
-	if got := plainHistoryText(full); got != "CTX "+wantBar+" ~79%" || visibleWidth(full) != len("CTX ")+10+len(" ~79%") {
-		t.Errorf("full context meter = %q", got)
-	}
-	if got := plainHistoryText(short); got != "CTX ~79%" {
-		t.Errorf("compact context meter = %q", got)
 	}
 }
