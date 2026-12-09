@@ -285,8 +285,11 @@ func TestChatGPTBodyUsesSupportedHTTPFields(t *testing.T) {
 			t.Fatalf("unsupported field %q in %v", key, body)
 		}
 	}
-	if _, ok := body["prompt_cache_options"]; !ok || body["prompt_cache_key"] != "k" {
+	if _, ok := body["prompt_cache_options"]; !ok {
 		t.Fatalf("cache options missing: %v", body)
+	}
+	if _, ok := body["prompt_cache_key"]; ok {
+		t.Fatalf("GPT-6.2+ must omit prompt_cache_key: %v", body)
 	}
 	tools, _ := body["tools"].([]map[string]any)
 	if len(tools) != 2 || tools[0]["type"] != "function" || tools[1]["type"] != "web_search" {
@@ -351,45 +354,84 @@ func TestOpenCodeGoRejectedContinuationSendsNoContextFreeRetry(t *testing.T) {
 }
 
 func TestChatGPTComparisonFallbackStripsOptionsKeepsKey(t *testing.T) {
-	path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"})
-	calls := 0
-	var bodies []map[string]any
-	client := doerFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	t.Run("pre-gpt-5.6 keeps prompt_cache_key", func(t *testing.T) {
+		path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"})
+		calls := 0
+		var bodies []map[string]any
+		client := doerFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			bodies = append(bodies, body)
+			if calls == 1 {
+				return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"comparison_response_id is invalid","param":"prompt_cache_options"}}`))}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
+		})
+		provider, err := newChatGPT(Config{ChatGPTOAuthPath: path, HTTP: client})
+		if err != nil {
 			t.Fatal(err)
 		}
-		bodies = append(bodies, body)
-		if calls == 1 {
-			return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"comparison_response_id is invalid","param":"prompt_cache_options"}}`))}, nil
+		resp, err := provider.Complete(context.Background(), Request{
+			Model: "gpt-5.5", Responses: &ResponsesOptions{
+				PromptCacheKey:       "k",
+				ComparisonResponseID: "resp_expired",
+			},
+			Messages: []Message{{Role: "user", Content: "hi"}},
+		}, nil)
+		if err != nil || calls != 2 || resp.ComparisonStatus != CacheComparisonRetriedWithoutID || resp.CacheDiagnostics != nil {
+			t.Fatalf("err=%v calls=%d comparison=%q diag=%+v", err, calls, resp.ComparisonStatus, resp.CacheDiagnostics)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
+		if _, ok := bodies[0]["prompt_cache_options"]; !ok {
+			t.Fatalf("first attempt must carry comparison: %v", bodies[0])
+		}
+		second, _ := json.Marshal(bodies[1])
+		if strings.Contains(string(second), "prompt_cache_options") || strings.Contains(string(second), "comparison_response") {
+			t.Fatalf("fallback must strip comparison options: %s", second)
+		}
+		if _, ok := bodies[1]["prompt_cache_key"]; !ok {
+			t.Fatalf("comparison-only fallback must keep the stable key: %s", second)
+		}
 	})
-	provider, err := newChatGPT(Config{ChatGPTOAuthPath: path, HTTP: client})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := provider.Complete(context.Background(), Request{
-		Model: "gpt-6-astra", Responses: &ResponsesOptions{
-			PromptCacheKey:       "k",
-			ComparisonResponseID: "resp_expired",
-		},
-		Messages: []Message{{Role: "user", Content: "hi"}},
-	}, nil)
-	if err != nil || calls != 2 || resp.ComparisonStatus != CacheComparisonRetriedWithoutID || resp.CacheDiagnostics != nil {
-		t.Fatalf("err=%v calls=%d comparison=%q diag=%+v", err, calls, resp.ComparisonStatus, resp.CacheDiagnostics)
-	}
-	if _, ok := bodies[0]["prompt_cache_options"]; !ok {
-		t.Fatalf("first attempt must carry comparison: %v", bodies[0])
-	}
-	second, _ := json.Marshal(bodies[1])
-	if strings.Contains(string(second), "prompt_cache_options") || strings.Contains(string(second), "comparison_response") {
-		t.Fatalf("fallback must strip comparison options: %s", second)
-	}
-	if _, ok := bodies[1]["prompt_cache_key"]; !ok {
-		t.Fatalf("comparison-only fallback must keep the stable key: %s", second)
-	}
+	t.Run("gpt-6 strips comparison without key", func(t *testing.T) {
+		path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"})
+		calls := 0
+		var bodies []map[string]any
+		client := doerFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			bodies = append(bodies, body)
+			if calls == 1 {
+				return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"comparison_response_id is invalid","param":"prompt_cache_options"}}`))}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
+		})
+		provider, err := newChatGPT(Config{ChatGPTOAuthPath: path, HTTP: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := provider.Complete(context.Background(), Request{
+			Model: "gpt-6-astra", Responses: &ResponsesOptions{
+				PromptCacheKey:       "k",
+				ComparisonResponseID: "resp_expired",
+			},
+			Messages: []Message{{Role: "user", Content: "hi"}},
+		}, nil)
+		if err != nil || calls != 2 || resp.ComparisonStatus != CacheComparisonRetriedWithoutID || resp.CacheDiagnostics != nil {
+			t.Fatalf("err=%v calls=%d comparison=%q diag=%+v", err, calls, resp.ComparisonStatus, resp.CacheDiagnostics)
+		}
+		if _, ok := bodies[0]["prompt_cache_key"]; ok {
+			t.Fatalf("gpt-6 must omit prompt_cache_key: %v", bodies[0])
+		}
+		if _, ok := bodies[1]["prompt_cache_options"]; ok {
+			t.Fatalf("fallback must strip comparison options: %v", bodies[1])
+		}
+	})
 }
 
 func TestResponsesDiagnosticsFixTable(t *testing.T) {

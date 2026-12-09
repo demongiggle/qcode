@@ -260,10 +260,11 @@ func TestOllamaOmitsKey(t *testing.T) {
 	}
 }
 
-func TestChatGPTRouteEmitsKey(t *testing.T) {
+func TestChatGPTRouteEmitsKeyOnlyPreGPT56(t *testing.T) {
 	path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test-access", RefreshToken: "test-refresh", AccountID: "acct-1"})
 	var body map[string]any
 	client := doerFunc(func(r *http.Request) (*http.Response, error) {
+		body = nil
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +275,7 @@ func TestChatGPTRouteEmitsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := provider.Complete(context.Background(), Request{
-		Model:    "gpt-5.6-codex",
+		Model:    "gpt-5.5-codex",
 		Messages: []Message{{Role: "user", Content: "hello"}},
 		Responses: &ResponsesOptions{
 			PromptCacheKey: "stable-key",
@@ -283,6 +284,49 @@ func TestChatGPTRouteEmitsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if body["prompt_cache_key"] != "stable-key" {
-		t.Fatal("official chatgpt route must receive the session key")
+		t.Fatal("official pre-GPT-5.6 chatgpt route must receive the session key")
+	}
+	for _, model := range []string{"gpt-5.6-codex", "gpt-6.2-sol"} {
+		if _, err := provider.Complete(context.Background(), Request{
+			Model:    model,
+			Messages: []Message{{Role: "user", Content: "hello"}},
+			Responses: &ResponsesOptions{
+				PromptCacheKey: "stable-key",
+			},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["prompt_cache_key"]; ok {
+			t.Fatalf("official GPT-5.6+ chatgpt model %s must omit prompt_cache_key: %v", model, body)
+		}
+	}
+}
+
+func TestOfficialOpenAIOmitsKeyOnGPT56Plus(t *testing.T) {
+	var body map[string]any
+	client := doerFunc(func(r *http.Request) (*http.Response, error) {
+		body = nil
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(responsesCompletedStream))}, nil
+	})
+	provider, err := newOpenAI(Config{HTTP: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"gpt-5.6", "gpt-5.6-sol", "gpt-6-astra", "gpt-6.2-sol"} {
+		if _, err := provider.Complete(context.Background(), Request{
+			Model:    model,
+			Messages: []Message{{Role: "user", Content: "hello"}},
+			Responses: &ResponsesOptions{
+				PromptCacheKey: "stable-key",
+			},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["prompt_cache_key"]; ok {
+			t.Fatalf("official GPT-5.6+ openai model %s must omit prompt_cache_key: %v", model, body)
+		}
 	}
 }

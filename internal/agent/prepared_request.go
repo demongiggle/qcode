@@ -269,15 +269,25 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	}
 	var chatGPTContext chatGPTContextHistory
 	requestOnlyInstructions := ""
-	if kind == "chatgpt" {
+	useBaselineThinking := false
+	baselineThinking := ""
+	if kind == "chatgpt" || kind == "openai" {
 		// The restored positions describe the durable transcript. Insertions
 		// start with fresh input after the restored messages.
 		messages[0].Content += restored
-		messages, chatGPTContext = a.chatGPTContext.prepare(messages, fields)
+		trackThinking := llm.SupportsConfigUpdate(a.model)
+		defaultThinking := ""
+		if trackThinking {
+			defaultThinking = thinkingCapability(a.provider, a.model).Default
+		}
+		messages, chatGPTContext, useBaselineThinking = a.chatGPTContext.prepare(messages, fields, trackThinking, a.thinking, defaultThinking)
+		if useBaselineThinking {
+			baselineThinking = chatGPTContext.baseThinking
+		}
 		requestOnlyInstructions = extra + transient
 	} else if len(messages) > 0 {
 		suffix := fields.cwd + restored + extra + fields.dynamic + fields.work + transient
-		if kind == "gemini" || kind == "openai" {
+		if kind == "gemini" {
 			if strings.TrimSpace(suffix) != "" {
 				messages = append(messages, llm.Message{Role: "user", Content: suffix})
 			}
@@ -305,6 +315,8 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		Responses: &llm.ResponsesOptions{
 			RequestOnlyInstructions: requestOnlyInstructions,
 			PromptCacheKey:          a.chatCacheKey(backend, a.model),
+			BaselineThinking:        baselineThinking,
+			UseBaselineThinking:     useBaselineThinking,
 		},
 	}
 	if os.Getenv("QCODE_RESPONSES_DIAGNOSTICS") == "1" {

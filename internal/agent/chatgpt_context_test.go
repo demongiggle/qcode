@@ -24,7 +24,10 @@ type chatGPTWireRequest struct {
 	Input        []json.RawMessage `json:"input"`
 	Instructions json.RawMessage   `json:"instructions"`
 	Tools        json.RawMessage   `json:"tools"`
-	Key          string            `json:"prompt_cache_key"`
+	Reasoning    *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
+	Key          string `json:"prompt_cache_key"`
 	CacheOptions *struct {
 		ComparisonID string `json:"comparison_response_id"`
 	} `json:"prompt_cache_options"`
@@ -121,8 +124,8 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 			t.Fatalf("request %d: got comparison options %+v, want ID %q", i+1, r.CacheOptions, wantID)
 		}
 		first := transport.requests[0]
-		if r.Key == "" || r.Key != first.Key || !bytes.Equal(r.Tools, first.Tools) {
-			t.Fatalf("request %d changed the cache key or tools", i)
+		if r.Key != "" || !bytes.Equal(r.Tools, first.Tools) {
+			t.Fatalf("request %d had unexpected cache key %q or changed tools", i, r.Key)
 		}
 		var instructions string
 		if len(r.Instructions) > 0 {
@@ -242,5 +245,205 @@ func TestChatGPTContextRebuiltWhenHistoryChanges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOpenAIWirePrefixAcrossToolAndUserTurns(t *testing.T) {
+	transport := &chatGPTTestTransport{}
+	p, err := llm.New("openai", llm.Config{APIKey: "sk-test", HTTP: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolset := &context79Toolset{cwd: "/project", work: "work-1"}
+	a := NewWithSystem(p, "gpt-6.2-sol", toolset, trace.New(io.Discard, false), io.Discard, 4, "durable instructions")
+	store := &counting79Store{items: []learning.Learning{{Topic: "first", Content: "learning-one"}}}
+	a.SetLearning(store, 1200)
+	a.SetRequestContext(func() string {
+		if len(transport.requests) == 0 {
+			return "roster-1"
+		}
+		return "roster-2"
+	})
+	if err := a.Run(context.Background(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	store.items = []learning.Learning{{Topic: "second", Content: "learning-two"}}
+	if err := a.Run(context.Background(), "second"); err != nil {
+		t.Fatal(err)
+	}
+	toolset.work = ""
+	store.items = nil
+	if err := a.Run(context.Background(), "third"); err != nil {
+		t.Fatal(err)
+	}
+	if len(transport.requests) != 4 {
+		t.Fatalf("got %d requests", len(transport.requests))
+	}
+	for i, r := range transport.requests {
+		first := transport.requests[0]
+		if r.Key != "" {
+			t.Fatalf("request %d sent prompt_cache_key %q on gpt-6.2-sol", i, r.Key)
+		}
+		if !bytes.Equal(r.Tools, first.Tools) {
+			t.Fatalf("request %d changed tools", i)
+		}
+		var instructions string
+		if len(r.Instructions) > 0 {
+			if err := json.Unmarshal(r.Instructions, &instructions); err != nil {
+				t.Fatalf("request %d instructions: %v", i, err)
+			}
+		}
+		if strings.Contains(instructions, "learning-one") != (i < 2) ||
+			strings.Contains(instructions, "learning-two") != (i == 2) {
+			t.Fatalf("request %d included wrong learning selection: %q", i, instructions)
+		}
+		if i > 0 {
+			prev := transport.requests[i-1].Input
+			if len(r.Input) <= len(prev) || !reflect.DeepEqual(r.Input[:len(prev)], prev) {
+				t.Fatalf("request %d mutated an earlier wire item:\nprev=%s\ncurr=%s", i, prev, r.Input)
+			}
+		}
+	}
+}
+
+type simpleResponsesTransport struct {
+	requests []chatGPTWireRequest
+}
+
+func (s *simpleResponsesTransport) Do(r *http.Request) (*http.Response, error) {
+	var req chatGPTWireRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return nil, err
+	}
+	s.requests = append(s.requests, req)
+	body := `data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":100,"output_tokens":5}}}` + "\n\n"
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestMidConversationThinkingUsesConfigUpdate(t *testing.T) {
+	for _, providerKind := range []string{"chatgpt", "openai"} {
+		t.Run(providerKind, func(t *testing.T) {
+			transport := &simpleResponsesTransport{}
+			var p llm.Provider
+			var err error
+			if providerKind == "chatgpt" {
+				tokens := filepath.Join(t.TempDir(), "oauth.json")
+				if err := chatgptoauth.Save(tokens, chatgptoauth.Tokens{ClientID: "oaiapp_test", ExtAgentHostID: "urn:uuid:test", AccessToken: "test", RefreshToken: "test-refresh", ExpiresAt: time.Now().Add(time.Hour).Unix()}); err != nil {
+					t.Fatal(err)
+				}
+				p, err = llm.New("chatgpt", llm.Config{HTTP: transport, ChatGPTOAuthPath: tokens})
+			} else {
+				meta := &llm.ProviderModelMeta{
+					Version:  llm.ProviderModelMetaVersion,
+					Provider: "openai",
+					Models: map[string]llm.ProviderModelOptions{
+						"gpt-6.2-sol": {Effort: []string{"low", "medium", "high"}},
+					},
+				}
+				p, err = llm.New("openai", llm.Config{APIKey: "sk-test", HTTP: transport, ModelMeta: meta})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := NewWithSystem(p, "gpt-6.2-sol", &context79Toolset{cwd: "/project"}, trace.New(io.Discard, false), io.Discard, 4, "durable")
+			if err := a.setThinking("low"); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Run(context.Background(), "turn 1"); err != nil {
+				t.Fatal(err)
+			}
+			// Change thinking mid-conversation.
+			if err := a.setThinking("high"); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Run(context.Background(), "turn 2"); err != nil {
+				t.Fatal(err)
+			}
+			// Third turn keeps high without emitting a duplicate configuration_update.
+			if err := a.Run(context.Background(), "turn 3"); err != nil {
+				t.Fatal(err)
+			}
+			if len(transport.requests) != 3 {
+				t.Fatalf("requests = %d, want 3", len(transport.requests))
+			}
+			for i, r := range transport.requests {
+				if r.Reasoning == nil || r.Reasoning.Effort != "low" {
+					t.Fatalf("request %d top-level reasoning = %+v, want effort=low", i, r.Reasoning)
+				}
+				if i > 0 {
+					prev := transport.requests[i-1].Input
+					if len(r.Input) <= len(prev) || !reflect.DeepEqual(r.Input[:len(prev)], prev) {
+						t.Fatalf("request %d mutated earlier prefix:\nprev=%s\ncurr=%s", i, prev, r.Input)
+					}
+				}
+			}
+			req0, _ := json.Marshal(transport.requests[0].Input)
+			if bytes.Contains(req0, []byte("configuration_update")) {
+				t.Fatalf("turn 1 should not send configuration_update: %s", req0)
+			}
+			req1, _ := json.Marshal(transport.requests[1].Input)
+			if got := bytes.Count(req1, []byte(`"type":"configuration_update"`)); got != 1 || !bytes.Contains(req1, []byte(`"effort":"high"`)) {
+				t.Fatalf("turn 2 missing single configuration_update(high): %s", req1)
+			}
+			req2, _ := json.Marshal(transport.requests[2].Input)
+			if got := bytes.Count(req2, []byte(`"type":"configuration_update"`)); got != 1 {
+				t.Fatalf("turn 3 duplicated configuration_update (%d): %s", got, req2)
+			}
+		})
+	}
+}
+
+func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
+	// Empty slice does not panic.
+	var h chatGPTContextHistory
+	msgs, next, useBase := h.prepare(nil, chatGPTContextFields{cwd: "a"}, true, "low", "low")
+	if len(msgs) != 0 || useBase || len(next.updates) != 0 {
+		t.Fatalf("empty prepare = %v %v %v", msgs, next, useBase)
+	}
+
+	// Turn 1: initial context + baseline thinking.
+	baseMsgs := []llm.Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "u1"},
+	}
+	out1, h, useBase := h.prepare(baseMsgs, chatGPTContextFields{cwd: "cwd-1"}, true, "low", "low")
+	if useBase || len(out1) != 3 || out1[1].Role != "developer" {
+		t.Fatalf("turn 1 = %+v useBase=%v", out1, useBase)
+	}
+
+	// Turn 2: BOTH context and thinking change on the same turn (same before index).
+	turn2Msgs := append(append([]llm.Message(nil), baseMsgs...),
+		llm.Message{Role: "assistant", Content: "a1"},
+		llm.Message{Role: "user", Content: "u2"},
+	)
+	out2, h, useBase := h.prepare(turn2Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "high", "low")
+	if !useBase {
+		t.Fatal("expected useBase=true after mid-conversation thinking change")
+	}
+	if !stablePrefixEqual(out2[:len(out1)], out1) {
+		t.Fatalf("turn 2 mutated turn 1 prefix:\nout1=%+v\nout2=%+v", out1, out2)
+	}
+	// Expect developer(cwd-2) and configuration_update(high) both before u2.
+	if len(out2) != len(turn2Msgs)+3 {
+		t.Fatalf("turn 2 len = %d, want %d: %+v", len(out2), len(turn2Msgs)+3, out2)
+	}
+	if out2[4].Role != "developer" || out2[5].Role != llm.RoleConfigurationUpdate || out2[5].Content != "high" || out2[6].Content != "u2" {
+		t.Fatalf("unexpected simultaneous insertions: %+v", out2[4:])
+	}
+
+	// Clearing thinking back to empty resolves to defaultThinking when known.
+	turn3Msgs := append(append([]llm.Message(nil), turn2Msgs...),
+		llm.Message{Role: "assistant", Content: "a2"},
+		llm.Message{Role: "user", Content: "u3"},
+	)
+	out3, _, useBase := h.prepare(turn3Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "", "low")
+	if !useBase {
+		t.Fatal("expected useBase=true when defaultThinking is known")
+	}
+	if !stablePrefixEqual(out3[:len(out2)], out2) {
+		t.Fatalf("turn 3 mutated turn 2 prefix")
+	}
+	if out3[len(out3)-2].Role != llm.RoleConfigurationUpdate || out3[len(out3)-2].Content != "low" {
+		t.Fatalf("clearing thinking did not emit default effort update: %+v", out3[len(out3)-2:])
 	}
 }

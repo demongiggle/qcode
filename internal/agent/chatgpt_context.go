@@ -14,13 +14,17 @@ type chatGPTContextFields struct {
 }
 
 type contextInsertion struct {
-	before int // index in durable history, or its length for a tool continuation
-	text   string
+	before          int // index in durable history, or its length for a tool continuation
+	text            string
+	reasoningEffort string
 }
 
 type chatGPTContextHistory struct {
-	last    chatGPTContextFields
-	updates []contextInsertion
+	last                chatGPTContextFields
+	hasThinkingBaseline bool
+	baseThinking        string
+	lastThinking        string
+	updates             []contextInsertion
 }
 
 func changedContext(previous, current, cleared string) string {
@@ -36,11 +40,23 @@ func changedContext(previous, current, cleared string) string {
 // prepare returns a candidate history. The caller commits it only when it
 // accepts the assistant response, so failed requests and pre-compaction
 // estimates never introduce context that the assistant didn't see.
-func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTContextFields) ([]llm.Message, chatGPTContextHistory) {
+//
+// Insertions are strictly append-only: before never moves earlier than a
+// previously committed insertion, so earlier turns remain byte-identical for
+// prompt caching. When trackThinking is true (GPT-6+ Responses models), a
+// mid-conversation thinking change appends a RoleConfigurationUpdate item
+// instead of mutating top-level reasoning.effort.
+func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTContextFields, trackThinking bool, currentThinking, defaultThinking string) ([]llm.Message, chatGPTContextHistory, bool) {
+	if len(messages) == 0 {
+		return messages, h, false
+	}
 	before := len(messages)
 	last := messages[before-1]
 	if last.Role == "user" && !last.Untrusted {
 		before-- // Include context within the new user's cacheable prefix.
+	}
+	if n := len(h.updates); n > 0 && before < h.updates[n-1].before {
+		before = h.updates[n-1].before
 	}
 	delta := changedContext(h.last.cwd, fields.cwd, "The working directory is no longer available.") +
 		changedContext(h.last.dynamic, fields.dynamic, "There is no current additional context.") +
@@ -49,20 +65,65 @@ func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTCon
 		h.updates = append(slices.Clip(h.updates), contextInsertion{before: before, text: delta})
 		h.last = fields
 	}
+
+	useBaselineThinking := false
+	if trackThinking {
+		if !h.hasThinkingBaseline {
+			h.hasThinkingBaseline = true
+			h.baseThinking = currentThinking
+			h.lastThinking = currentThinking
+		} else if currentThinking != h.lastThinking {
+			targetEffort := currentThinking
+			if targetEffort == "" {
+				targetEffort = defaultThinking
+			}
+			if targetEffort != "" {
+				h.updates = append(slices.Clip(h.updates), contextInsertion{before: before, reasoningEffort: targetEffort})
+				h.lastThinking = currentThinking
+				useBaselineThinking = true
+			} else {
+				// Cannot express clearing back to an unknown server default via
+				// configuration_update; fall back to sending Request.Thinking
+				// top-level and re-baseline from this turn.
+				kept := make([]contextInsertion, 0, len(h.updates))
+				for _, u := range h.updates {
+					if u.reasoningEffort == "" {
+						kept = append(kept, u)
+					}
+				}
+				h.updates = kept
+				h.baseThinking = currentThinking
+				h.lastThinking = currentThinking
+			}
+		} else {
+			for _, u := range h.updates {
+				if u.reasoningEffort != "" {
+					useBaselineThinking = true
+					break
+				}
+			}
+		}
+	}
+
 	if len(h.updates) == 0 {
-		return messages, h
+		return messages, h, useBaselineThinking
 	}
 
 	withContext := make([]llm.Message, 0, len(messages)+len(h.updates))
 	update := 0
 	for i := 0; i <= len(messages); i++ {
-		if update < len(h.updates) && h.updates[update].before == i {
-			withContext = append(withContext, llm.Message{Role: "developer", Content: h.updates[update].text})
+		for update < len(h.updates) && h.updates[update].before == i {
+			u := h.updates[update]
+			if u.reasoningEffort != "" {
+				withContext = append(withContext, llm.Message{Role: llm.RoleConfigurationUpdate, Content: u.reasoningEffort})
+			} else {
+				withContext = append(withContext, llm.Message{Role: "developer", Content: u.text})
+			}
 			update++
 		}
 		if i < len(messages) {
 			withContext = append(withContext, messages[i])
 		}
 	}
-	return withContext, h
+	return withContext, h, useBaselineThinking
 }

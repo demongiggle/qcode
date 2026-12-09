@@ -13,29 +13,33 @@ import (
 )
 
 func TestChatGPTCachePolicyRouting(t *testing.T) {
-	// Codex parity: implicit caching only. The wire carries the stable
-	// prompt_cache_key on the official endpoint and never sends explicit
-	// breakpoints, prompt_cache_options, or top-level instructions.
+	// Codex parity: implicit caching only. Pre-GPT-5.6 models carry the stable
+	// prompt_cache_key on the official endpoint; GPT-5.6+ models omit
+	// prompt_cache_key so OpenAI handles routing automatically and identical
+	// prefixes can be reused across sessions. Never sends explicit breakpoints,
+	// prompt_cache_options (unless opted in), or top-level instructions.
 	for _, tc := range []struct {
 		model, base string
 		key         bool
 	}{
-		{"gpt-5.6-codex", "", true},
-		{"gpt-6.1-sol", "https://api.openai.com/v1/", true},
-		{"gpt-6-astra", "", true},
-		{"gpt-6.2-sol", "", true},
-		{"gpt-6.3", "", true},
-		{"gpt-6.10-test", "", true},
-		{"gpt-7", "", true},
-		{"gpt-5.6", "", true},
+		{"gpt-5.6-codex", "", false},
+		{"gpt-6.1-sol", "https://api.openai.com/v1/", false},
+		{"gpt-6-astra", "", false},
+		{"gpt-6.2-sol", "", false},
+		{"gpt-6.3", "", false},
+		{"gpt-6.10-test", "", false},
+		{"gpt-7", "", false},
+		{"gpt-5.6", "", false},
 		{"gpt-5.5", "", true},
 		{"gpt-5.4-mini", "", true},
 		{"gpt-5", "", true},
 		{"gpt-4o", "", true},
 		{"unknown", "", true},
-		{"gpt-5.60", "", true},
+		{"gpt-5.60", "", false},
 		{"gpt-6.1-sol", "https://proxy.example/v1", false},
+		{"gpt-5.5", "https://proxy.example/v1", false},
 		{"gpt-6.1-sol", "https://chatgpt.com/backend-api/codex", false},
+		{"gpt-5.5", "https://chatgpt.com/backend-api/codex", false},
 	} {
 		t.Run(tc.model+tc.base, func(t *testing.T) {
 			var body map[string]any
@@ -159,7 +163,7 @@ func TestChatGPTCacheRejectionRetriesWithoutCache(t *testing.T) {
 	}
 	opts := &ResponsesOptions{PromptCacheKey: "session-key"}
 	resp, err := p.Complete(context.Background(), Request{
-		Model:     "gpt-6.1-terra",
+		Model:     "gpt-5.5",
 		Messages:  []Message{{Role: "system", Content: "durable"}, {Role: "user", Content: "hi"}},
 		Responses: opts,
 	}, nil)
@@ -203,14 +207,178 @@ func TestChatGPTCacheRejectionGivesUpAfterFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A key must be present to enter the cache-fallback path; without a key
-	// there is nothing to strip and no retry occurs (covered separately).
-	_, err = p.Complete(context.Background(), Request{Model: "gpt-6.1-sol", Responses: &ResponsesOptions{
+	// A key must be present (pre-GPT-5.6) to enter the cache-fallback path;
+	// without a key there is nothing to strip and no retry occurs.
+	_, err = p.Complete(context.Background(), Request{Model: "gpt-5.5", Responses: &ResponsesOptions{
 		PromptCacheKey: "session-key",
 	}, Messages: []Message{{Role: "user", Content: "hi"}}}, nil)
 	if err == nil || calls != 2 {
 		t.Fatalf("err=%v requests=%d", err, calls)
 	}
+}
+
+func TestChatGPTPromptCacheTTLOptInAndFallback(t *testing.T) {
+	t.Run("official gpt-5.6+ forwards valid ttl and retries without on 400", func(t *testing.T) {
+		calls := 0
+		var bodies []map[string]any
+		p, err := newChatGPT(Config{ChatGPTOAuthPath: writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"}), HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			bodies = append(bodies, body)
+			if calls == 1 {
+				return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"prompt_cache_options.ttl is not supported","param":"prompt_cache_options"}}`))}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := p.Complete(context.Background(), Request{
+			Model:    "gpt-6.2-sol",
+			Messages: []Message{{Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				PromptCacheTTL: "12h",
+			},
+		}, nil)
+		if err != nil || calls != 2 || resp.Message.Content != "ok" {
+			t.Fatalf("err=%v calls=%d content=%q", err, calls, resp.Message.Content)
+		}
+		opts, _ := bodies[0]["prompt_cache_options"].(map[string]any)
+		if opts["ttl"] != "12h" {
+			t.Fatalf("first attempt missing ttl=12h: %v", bodies[0])
+		}
+		if _, ok := bodies[1]["prompt_cache_options"]; ok {
+			t.Fatalf("retry must strip prompt_cache_options: %v", bodies[1])
+		}
+	})
+
+	t.Run("omitted on pre-5.6, custom endpoint, or invalid ttl", func(t *testing.T) {
+		for _, tc := range []struct {
+			model, base, ttl string
+		}{
+			{"gpt-5.5", "", "30m"},
+			{"gpt-6.2-sol", "https://proxy.example/v1", "30m"},
+			{"gpt-6.2-sol", "", "24h"},
+		} {
+			p := &chatGPTProvider{baseURL: tc.base}
+			body := p.buildCodexBody(Request{
+				Model:     tc.model,
+				Responses: &ResponsesOptions{PromptCacheTTL: tc.ttl},
+			}, "durable", []Message{{Role: "user", Content: "hi"}}, true)
+			if _, ok := body["prompt_cache_options"]; ok {
+				t.Fatalf("case %+v should omit prompt_cache_options: %v", tc, body)
+			}
+		}
+	})
+}
+
+func TestChatGPTConfigUpdatePreservesTopLevelReasoningAndFallback(t *testing.T) {
+	t.Run("gpt-6+ official emits configuration_update and keeps top-level baseline", func(t *testing.T) {
+		p := &chatGPTProvider{baseURL: ""}
+		body := p.buildCodexBody(Request{
+			Model:    "gpt-6.2-sol",
+			Thinking: "high",
+			Responses: &ResponsesOptions{
+				BaselineThinking:    "low",
+				UseBaselineThinking: true,
+			},
+		}, "durable", []Message{
+			{Role: "user", Content: "turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: RoleConfigurationUpdate, Content: "high"},
+			{Role: "user", Content: "turn 2"},
+		}, true)
+		reasoning, _ := body["reasoning"].(map[string]any)
+		if reasoning["effort"] != "low" {
+			t.Fatalf("top-level reasoning.effort = %v, want low", reasoning)
+		}
+		items := body["input"].([]any)
+		cfg, ok := items[3].(map[string]any)
+		if !ok || cfg["type"] != "configuration_update" {
+			t.Fatalf("missing configuration_update item at index 3: %#v", items)
+		}
+		if r, _ := cfg["reasoning"].(map[string]any); r["effort"] != "high" {
+			t.Fatalf("configuration_update reasoning = %v, want effort=high", cfg)
+		}
+	})
+
+	t.Run("custom endpoint and pre-gpt-6 strip configuration_update and use top-level effort", func(t *testing.T) {
+		for _, tc := range []struct{ model, base string }{
+			{"gpt-6.2-sol", "https://proxy.example/v1"},
+			{"gpt-5.6-sol", ""},
+		} {
+			p := &chatGPTProvider{baseURL: tc.base}
+			body := p.buildCodexBody(Request{
+				Model:    tc.model,
+				Thinking: "high",
+				Responses: &ResponsesOptions{
+					BaselineThinking:    "low",
+					UseBaselineThinking: true,
+				},
+			}, "durable", []Message{
+				{Role: "user", Content: "turn 1"},
+				{Role: RoleConfigurationUpdate, Content: "high"},
+				{Role: "user", Content: "turn 2"},
+			}, true)
+			reasoning, _ := body["reasoning"].(map[string]any)
+			if reasoning["effort"] != "high" {
+				t.Fatalf("%+v top-level reasoning = %v, want high", tc, reasoning)
+			}
+			encoded, _ := json.Marshal(body["input"])
+			if strings.Contains(string(encoded), "configuration_update") {
+				t.Fatalf("%+v leaked configuration_update into input: %s", tc, encoded)
+			}
+		}
+	})
+
+	t.Run("400 rejecting configuration_update retries once with top-level effort", func(t *testing.T) {
+		calls := 0
+		var bodies []map[string]any
+		p, err := newChatGPT(Config{ChatGPTOAuthPath: writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"}), HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			bodies = append(bodies, body)
+			if calls == 1 {
+				return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"unsupported item type configuration_update"}}`))}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := p.Complete(context.Background(), Request{
+			Model:    "gpt-6.2-sol",
+			Thinking: "high",
+			Messages: []Message{
+				{Role: "user", Content: "turn 1"},
+				{Role: RoleConfigurationUpdate, Content: "high"},
+				{Role: "user", Content: "turn 2"},
+			},
+			Responses: &ResponsesOptions{
+				BaselineThinking:    "low",
+				UseBaselineThinking: true,
+			},
+		}, nil)
+		if err != nil || calls != 2 || resp.Message.Content != "ok" {
+			t.Fatalf("err=%v calls=%d content=%q", err, calls, resp.Message.Content)
+		}
+		if r, _ := bodies[0]["reasoning"].(map[string]any); r["effort"] != "low" {
+			t.Fatalf("first attempt top-level effort = %v, want low", r)
+		}
+		if r, _ := bodies[1]["reasoning"].(map[string]any); r["effort"] != "high" {
+			t.Fatalf("retry top-level effort = %v, want high", r)
+		}
+		secondInput, _ := json.Marshal(bodies[1]["input"])
+		if strings.Contains(string(secondInput), "configuration_update") {
+			t.Fatalf("retry leaked configuration_update: %s", secondInput)
+		}
+	})
 }
 
 func TestChatGPTNonCache400DoesNotRetry(t *testing.T) {
