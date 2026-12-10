@@ -50,8 +50,8 @@ func TestChatGPTCodexParityBaselineWire(t *testing.T) {
 	if _, ok := body["instructions"]; ok {
 		t.Fatalf("must use leading developer message, not top-level instructions: %v", body)
 	}
-	if _, ok := body["prompt_cache_key"]; !ok {
-		t.Fatalf("session-stable prompt_cache_key missing: %v", body)
+	if _, ok := body["prompt_cache_key"]; ok {
+		t.Fatalf("GPT-5.6+ must omit prompt_cache_key for automatic routing: %v", body)
 	}
 	// Codex parity: implicit caching only — no options, no explicit markers.
 	if _, ok := body["prompt_cache_options"]; ok {
@@ -133,11 +133,10 @@ func TestChatGPTCodexParityNullDetailsStayUnknown(t *testing.T) {
 	}
 }
 
-func TestChatGPTCodexParityTerraSendsKeyOnly(t *testing.T) {
-	// Codex parity sends key only (no options/breakpoints), so Terra-class
-	// models no longer 400 on prompt_cache_options. If the key itself is
-	// rejected, the fallback strips the key but keeps the developer-message
-	// shape so the reusable prefix stays byte-identical.
+func TestChatGPTCodexParityTerraOmitsCacheFields(t *testing.T) {
+	// GPT-5.6+ models (including Terra) rely on automatic cache routing and
+	// omit prompt_cache_key, prompt_cache_options, and explicit breakpoints,
+	// avoiding 400 rejections and enabling cross-session prefix reuse.
 	calls := 0
 	var bodies []map[string]any
 	p, err := newChatGPT(Config{ChatGPTOAuthPath: writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test", RefreshToken: "refresh"}), HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
@@ -147,9 +146,6 @@ func TestChatGPTCodexParityTerraSendsKeyOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		bodies = append(bodies, body)
-		if calls == 1 {
-			return &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(`{"error":{"message":"prompt_cache_key is not supported on this model","type":"invalid_request_error","param":"prompt_cache_key","code":"invalid_parameter"}}`))}, nil
-		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
 	})})
 	if err != nil {
@@ -160,19 +156,12 @@ func TestChatGPTCodexParityTerraSendsKeyOnly(t *testing.T) {
 	}, Messages: []Message{{Role: "user", Content: "hi"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 {
-		t.Fatalf("requests = %d, want 2 (key attempt + keyless fallback)", calls)
+	if calls != 1 {
+		t.Fatalf("requests = %d, want 1", calls)
 	}
 	first, _ := json.Marshal(bodies[0])
-	if !strings.Contains(string(first), "prompt_cache_key") {
-		t.Fatalf("first Terra attempt must carry the stable key: %s", first)
-	}
-	if strings.Contains(string(first), "prompt_cache_options") || strings.Contains(string(first), "prompt_cache_breakpoint") {
-		t.Fatalf("Codex parity sends key only, no explicit cache fields: %s", first)
-	}
-	second, _ := json.Marshal(bodies[1])
-	if strings.Contains(string(second), "prompt_cache") {
-		t.Fatalf("fallback must strip all cache fields: %s", second)
+	if strings.Contains(string(first), "prompt_cache") {
+		t.Fatalf("GPT-5.6+ must omit prompt_cache_* fields by default: %s", first)
 	}
 }
 

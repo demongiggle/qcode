@@ -114,8 +114,8 @@ func TestOpenAIResponsesWireRoundTrip(t *testing.T) {
 	if first["role"] != "developer" {
 		t.Errorf("first input role = %v", first["role"])
 	}
-	if body["prompt_cache_key"] != "cache-session" {
-		t.Errorf("prompt_cache_key = %v", body["prompt_cache_key"])
+	if _, ok := body["prompt_cache_key"]; ok {
+		t.Errorf("GPT-5.6+ must omit prompt_cache_key: %v", body["prompt_cache_key"])
 	}
 	reasoning, _ := body["reasoning"].(map[string]any)
 	if reasoning["effort"] != "high" || reasoning["summary"] != "auto" {
@@ -247,7 +247,7 @@ func TestOpenAIResponsesCacheKeyRejectionRetriesWithoutCacheFields(t *testing.T)
 	}, &captured)
 	p := newResponsesProvider(t, "", nil, client)
 	response, err := p.Complete(context.Background(), Request{
-		Model:    "gpt-6.2-sol",
+		Model:    "gpt-5.5",
 		Messages: []Message{{Role: "user", Content: "hi"}},
 		Responses: &ResponsesOptions{
 			PromptCacheKey: "cache-session",
@@ -295,38 +295,171 @@ func TestOpenAIResponsesCacheWording400WithoutCacheFieldsIsNotRetried(t *testing
 }
 
 func TestOpenAIResponsesComparisonRejectionKeepsCacheKey(t *testing.T) {
+	t.Run("pre-gpt-5.6 keeps prompt_cache_key when comparison is rejected", func(t *testing.T) {
+		var captured []capturedRequest
+		client := recordingClient(t, []*http.Response{
+			errResponse("comparison_response_id is not supported on this model"),
+			okResponse(responsesCompletedStream),
+		}, &captured)
+		p := newResponsesProvider(t, "", nil, client)
+		opts := &ResponsesOptions{
+			PromptCacheKey:       "cache-session",
+			ComparisonResponseID: "resp_prev",
+		}
+		response, err := p.Complete(context.Background(), Request{
+			Model:     "gpt-5.5",
+			Messages:  []Message{{Role: "user", Content: "hi"}},
+			Responses: opts,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.ComparisonResponseID != "resp_prev" {
+			t.Fatal("retry mutated the caller's Responses options")
+		}
+		if len(captured) != 2 {
+			t.Fatalf("requests = %d", len(captured))
+		}
+		if captured[1].body["prompt_cache_key"] != "cache-session" {
+			t.Fatalf("comparison-only rejection must keep prompt_cache_key: %s", captured[1].rawBody)
+		}
+		if _, ok := captured[1].body["prompt_cache_options"]; ok {
+			t.Fatalf("retry must drop prompt_cache_options: %s", captured[1].rawBody)
+		}
+		if response.ComparisonStatus != CacheComparisonRetriedWithoutID {
+			t.Fatalf("comparison status = %q", response.ComparisonStatus)
+		}
+	})
+	t.Run("gpt-5.6+ omits prompt_cache_key and drops comparison on 400", func(t *testing.T) {
+		var captured []capturedRequest
+		client := recordingClient(t, []*http.Response{
+			errResponse("comparison_response_id is not supported on this model"),
+			okResponse(responsesCompletedStream),
+		}, &captured)
+		p := newResponsesProvider(t, "", nil, client)
+		response, err := p.Complete(context.Background(), Request{
+			Model:    "gpt-6.2-sol",
+			Messages: []Message{{Role: "user", Content: "hi"}},
+			Responses: &ResponsesOptions{
+				PromptCacheKey:       "cache-session",
+				ComparisonResponseID: "resp_prev",
+			},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(captured) != 2 {
+			t.Fatalf("requests = %d", len(captured))
+		}
+		if _, ok := captured[0].body["prompt_cache_key"]; ok {
+			t.Fatalf("gpt-6.2-sol must omit prompt_cache_key: %s", captured[0].rawBody)
+		}
+		if _, ok := captured[1].body["prompt_cache_options"]; ok {
+			t.Fatalf("retry must drop prompt_cache_options: %s", captured[1].rawBody)
+		}
+		if response.ComparisonStatus != CacheComparisonRetriedWithoutID {
+			t.Fatalf("comparison status = %q", response.ComparisonStatus)
+		}
+	})
+}
+
+func TestOpenAIResponsesPromptCacheTTLOptInAndFallback(t *testing.T) {
 	var captured []capturedRequest
 	client := recordingClient(t, []*http.Response{
-		errResponse("comparison_response_id is not supported on this model"),
+		errResponse("prompt_cache_options.ttl is not supported"),
 		okResponse(responsesCompletedStream),
 	}, &captured)
 	p := newResponsesProvider(t, "", nil, client)
-	opts := &ResponsesOptions{
-		PromptCacheKey:       "cache-session",
-		ComparisonResponseID: "resp_prev",
-	}
-	response, err := p.Complete(context.Background(), Request{
-		Model:     "gpt-6.2-sol",
-		Messages:  []Message{{Role: "user", Content: "hi"}},
-		Responses: opts,
+	resp, err := p.Complete(context.Background(), Request{
+		Model:    "gpt-6.2-sol",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+		Responses: &ResponsesOptions{
+			PromptCacheTTL: "30m",
+		},
 	}, nil)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || resp.Message.Content != "hi" || len(captured) != 2 {
+		t.Fatalf("err=%v content=%q calls=%d", err, resp.Message.Content, len(captured))
 	}
-	if opts.ComparisonResponseID != "resp_prev" {
-		t.Fatal("retry mutated the caller's Responses options")
-	}
-	if len(captured) != 2 {
-		t.Fatalf("requests = %d", len(captured))
-	}
-	if captured[1].body["prompt_cache_key"] != "cache-session" {
-		t.Fatalf("comparison-only rejection must keep prompt_cache_key: %s", captured[1].rawBody)
+	opts, _ := captured[0].body["prompt_cache_options"].(map[string]any)
+	if opts["ttl"] != "30m" {
+		t.Fatalf("first attempt missing ttl=30m: %s", captured[0].rawBody)
 	}
 	if _, ok := captured[1].body["prompt_cache_options"]; ok {
-		t.Fatalf("retry must drop prompt_cache_options: %s", captured[1].rawBody)
+		t.Fatalf("retry must strip prompt_cache_options: %s", captured[1].rawBody)
 	}
-	if response.ComparisonStatus != CacheComparisonRetriedWithoutID {
-		t.Fatalf("comparison status = %q", response.ComparisonStatus)
+}
+
+func TestOpenAIResponsesConfigUpdatePreservesTopLevelReasoningAndFallback(t *testing.T) {
+	var captured []capturedRequest
+	client := recordingClient(t, []*http.Response{
+		errResponse("unsupported item type configuration_update"),
+		okResponse(responsesCompletedStream),
+		okResponse(responsesCompletedStream),
+	}, &captured)
+	p := newResponsesProvider(t, "", responsesMeta("gpt-6.2-sol"), client)
+	resp, err := p.Complete(context.Background(), Request{
+		Model:    "gpt-6.2-sol",
+		Thinking: "high",
+		Messages: []Message{
+			{Role: "system", Content: "durable"},
+			{Role: "user", Content: "turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: RoleConfigurationUpdate, Content: "high"},
+			{Role: "user", Content: "turn 2"},
+		},
+		Responses: &ResponsesOptions{
+			BaselineThinking:    "low",
+			UseBaselineThinking: true,
+		},
+	}, nil)
+	if err != nil || resp.Message.Content != "hi" || len(captured) != 2 {
+		t.Fatalf("err=%v content=%q calls=%d", err, resp.Message.Content, len(captured))
+	}
+	if r, _ := captured[0].body["reasoning"].(map[string]any); r["effort"] != "low" {
+		t.Fatalf("first attempt top-level reasoning = %v, want low", r)
+	}
+	if !strings.Contains(string(captured[0].rawBody), `"type":"configuration_update"`) {
+		t.Fatalf("first attempt missing configuration_update: %s", captured[0].rawBody)
+	}
+	if r, _ := captured[1].body["reasoning"].(map[string]any); r["effort"] != "high" {
+		t.Fatalf("retry top-level reasoning = %v, want high", r)
+	}
+	if strings.Contains(string(captured[1].rawBody), "configuration_update") {
+		t.Fatalf("retry leaked configuration_update: %s", captured[1].rawBody)
+	}
+	if SupportsConfigUpdateFor(p, "gpt-6.2-sol") {
+		t.Fatal("expected provider to remember configuration_update unsupported for gpt-6.2-sol")
+	}
+	if !SupportsConfigUpdateFor(p, "gpt-6.3-sol") {
+		t.Fatal("expected other GPT-6+ models to keep configuration_update support")
+	}
+	// A later turn on the same provider/model must not send configuration_update
+	// again and must succeed on a single HTTP request.
+	resp2, err := p.Complete(context.Background(), Request{
+		Model:    "gpt-6.2-sol",
+		Thinking: "high",
+		Messages: []Message{
+			{Role: "system", Content: "durable"},
+			{Role: "user", Content: "turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: RoleConfigurationUpdate, Content: "high"},
+			{Role: "user", Content: "turn 2"},
+			{Role: "assistant", Content: "hi"},
+			{Role: "user", Content: "turn 3"},
+		},
+		Responses: &ResponsesOptions{
+			BaselineThinking:    "low",
+			UseBaselineThinking: true,
+		},
+	}, nil)
+	if err != nil || resp2.Message.Content != "hi" || len(captured) != 3 {
+		t.Fatalf("later turn err=%v content=%q calls=%d", err, resp2.Message.Content, len(captured))
+	}
+	if r, _ := captured[2].body["reasoning"].(map[string]any); r["effort"] != "high" {
+		t.Fatalf("later turn top-level reasoning = %v, want high", r)
+	}
+	if strings.Contains(string(captured[2].rawBody), "configuration_update") {
+		t.Fatalf("later turn re-emitted configuration_update: %s", captured[2].rawBody)
 	}
 }
 

@@ -21,6 +21,13 @@ type Image struct {
 	Data      []byte
 }
 
+// RoleConfigurationUpdate is a synthetic request-only role for Responses API
+// configuration_update input items (GPT-6+ mid-conversation reasoning effort
+// updates that keep top-level reasoning.effort fixed to preserve the cached
+// prefix). Only official OpenAI and ChatGPT Responses routes emit it on
+// GPT-6+; other routes ignore it and use Request.Thinking.
+const RoleConfigurationUpdate = "configuration_update"
+
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content,omitempty"`
@@ -66,14 +73,26 @@ type ResponsesOptions struct {
 	// replayable conversation. The ChatGPT adapter encodes it after history.
 	RequestOnlyInstructions string
 	// PromptCacheKey carries a session-stable namespaced cache identity for
-	// the official OpenAI Responses and ChatGPT SIWC routes (see cachekey.go).
-	// The agent sets it for normal, compaction, and learning requests with
-	// purpose namespacing; only OpenAI and ChatGPT adapters with an official endpoint
-	// emit it as prompt_cache_key. All other adapters must omit it even
-	// when set. ChatGPT may retry once without any cache fields after a 400
-	// cache-field rejection (safe: a 400 rejects before execution); no adapter
-	// may replay a potentially billable completion.
+	// official OpenAI Responses and ChatGPT SIWC pre-GPT-5.6 routes (see
+	// cachekey.go). On GPT-5.6+, OpenAI handles cache routing automatically and
+	// official adapters omit prompt_cache_key so identical prefixes can be
+	// reused across sessions. All non-official adapters omit it even when set.
+	// ChatGPT and OpenAI may retry once without rejected cache fields after a
+	// 400 cache-field rejection (safe: a 400 rejects before execution); no
+	// adapter may replay a potentially billable completion.
 	PromptCacheKey string
+	// PromptCacheTTL optionally selects an explicit minimum cache retention
+	// lifetime ("30m" or "12h") via prompt_cache_options.ttl on official
+	// GPT-5.6+ OpenAI/ChatGPT Responses routes. Empty preserves the server
+	// default (implicit caching only, no prompt_cache_options emitted).
+	PromptCacheTTL string
+	// BaselineThinking and UseBaselineThinking preserve the conversation's
+	// initial top-level reasoning effort on official GPT-6+ OpenAI/ChatGPT
+	// Responses routes when reasoning effort changes mid-conversation via
+	// RoleConfigurationUpdate input items. Non-official endpoints and pre-GPT-6
+	// models ignore these fields and send Request.Thinking top-level.
+	BaselineThinking    string
+	UseBaselineThinking bool
 	// Responses opt-ins (issue #116).
 	//
 	// PreviousResponseID opts into stored history. Supply only new items in
@@ -327,6 +346,13 @@ type ThinkingCapability struct {
 // user-selectable thinking policy.
 type ThinkingProvider interface {
 	ThinkingCapability(model string) ThinkingCapability
+}
+
+// ConfigUpdateProvider is optional. Providers that speak Responses can report
+// whether a model currently accepts inline configuration_update items (for
+// example returning false after a 400 fallback on that route/model).
+type ConfigUpdateProvider interface {
+	SupportsConfigUpdate(model string) bool
 }
 
 // ModelMetadataProvider optionally discovers thinking controls for one selected

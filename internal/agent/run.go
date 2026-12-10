@@ -244,7 +244,7 @@ func (r *promptRun) modelTurn(ctx context.Context, step int) (llm.Message, error
 		// Partial accounting survives, but a truncated/failed id must
 		// never become the diagnostics/continuation baseline: the doc
 		// requires a recent completed response.
-		a.recordUsage(response.Usage, err)
+		a.recordUsageDetail(response.Usage, err, response.ComparisonStatus, response.CacheDiagnostics)
 	}
 	span.End(err)
 	if ctxErr := ctx.Err(); ctxErr != nil {

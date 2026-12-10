@@ -412,12 +412,12 @@ func TestGeminiChangingContextPreservesConversationPrefix(t *testing.T) {
 	}
 }
 
-// TestOpenAIChangingContextPreservesConversationPrefix mirrors the Gemini
-// prefix test for issue #105: OpenAI Chat Completions keeps durable
-// messages[0] byte-stable and moves the ephemeral suffix to a trailing user
-// message (universally accepted across official and custom OpenAI-compatible
-// endpoints, keeping untrusted wrappers as data). Wire prefix stays stable for
-// implicit-cache match; PrefixHash still invalidates on dynamic change.
+// TestOpenAIChangingContextPreservesConversationPrefix mirrors the ChatGPT
+// prefix test: OpenAI Responses keeps durable messages[0] byte-stable,
+// appends context updates in place as developer messages, and routes
+// request-only guidance (learning/recovery/notices) through
+// RequestOnlyInstructions. Wire prefix stays stable for implicit-cache match;
+// PrefixHash still invalidates on dynamic change.
 func TestOpenAIChangingContextPreservesConversationPrefix(t *testing.T) {
 	// Named provider instances with Kind() == "openai" also use the Kind branch.
 	named := newCacheTestAgent(&captureAgentProvider{name: "my-openai", kind: "openai"})
@@ -428,8 +428,9 @@ func TestOpenAIChangingContextPreservesConversationPrefix(t *testing.T) {
 	if len(namedPrep.Request.Messages) != len(named.messages)+1 || namedPrep.Request.Messages[0].Content != namedBase {
 		t.Fatalf("named openai instance did not preserve prefix: %+v", namedPrep.Request.Messages)
 	}
-	if tail := namedPrep.Request.Messages[len(named.messages)]; tail.Role != "user" || !strings.Contains(tail.Content, trust.Wrap("request_context", "named status")) {
-		t.Fatalf("named openai instance tail = %+v", tail)
+	// Context is inserted as a developer message before the new user message.
+	if ctxMsg := namedPrep.Request.Messages[1]; ctxMsg.Role != "developer" || !strings.Contains(ctxMsg.Content, trust.Wrap("request_context", "named status")) {
+		t.Fatalf("named openai instance context = %+v", ctxMsg)
 	}
 
 	p := &captureAgentProvider{name: "openai"}
@@ -446,18 +447,19 @@ func TestOpenAIChangingContextPreservesConversationPrefix(t *testing.T) {
 		if len(msgs) != len(before)+1 || !stablePrefixEqual(msgs[:len(before)], before) {
 			t.Fatalf("conversation prefix changed: %+v", msgs)
 		}
-		tail := msgs[len(before)]
-		if tail.Role != "user" || !strings.Contains(tail.Content, trust.Wrap("request_context", []string{"first status", "second status"}[i])) {
-			t.Fatalf("missing wrapped user context: %+v", tail)
+		contextMessage := msgs[len(before)]
+		if contextMessage.Role != "developer" || !strings.Contains(contextMessage.Content, trust.Wrap("request_context", []string{"first status", "second status"}[i])) {
+			t.Fatalf("missing wrapped developer context: %+v", contextMessage)
 		}
-		if prep.Estimate != estimateTokens(msgs)+estimateTokens(prep.Request.Tools) {
-			t.Fatal("estimate excludes tail")
+		base := estimateTokens(msgs) + estimateTokens(prep.Request.Tools)
+		if i == 0 && prep.Estimate <= base || i == 1 && prep.Estimate != base {
+			t.Fatal("estimate must account for request-only instructions when present")
 		}
 	}
 	if first.PrefixHash == second.PrefixHash {
 		t.Fatal("changing tail must invalidate calibration")
 	}
-	if !strings.Contains(first.Request.Messages[len(before)].Content, "retry once") || strings.Contains(second.Request.Messages[len(before)].Content, "retry once") {
+	if !strings.Contains(first.Request.ResponsesOptions().RequestOnlyInstructions, "retry once") || second.Request.ResponsesOptions().RequestOnlyInstructions != "" {
 		t.Fatal("recovery must be request-only")
 	}
 	if !stablePrefixEqual(a.messages, before) {

@@ -94,9 +94,10 @@ func (p *openAIProvider) postResponses(ctx context.Context, payload []byte, onTe
 // the only wire protocol the openai provider speaks. It shares the wire
 // builder, stream parser and cache-field fallbacks with the ChatGPT (SIWC)
 // and OpenCode Go routes, but keeps the official OpenAI contract:
-// prompt_cache_key only against the official endpoint, and store:false
-// unless the caller opts into stored state or continuation, because qcode
-// resends the full history every turn.
+// prompt_cache_key only against the official endpoint on pre-GPT-5.6 models
+// (GPT-5.6+ routes automatically and omits the key for cross-session prefix
+// reuse), and store:false unless the caller opts into stored state or
+// continuation, because qcode resends the full history every turn.
 func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
 	options := input.ResponsesOptions()
 	if options.PreviousResponseID != "" && options.ConversationID != "" {
@@ -109,25 +110,32 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 	// either top-level instructions (GPT-6.2+ official endpoint, billed
 	// uncached) or a trailing developer message everywhere else.
 	instructions, rest := splitChatGPTMessages(input.Messages)
-	items := chatGPTCacheInput(instructions, rest)
 	afterInput := official && options.RequestOnlyInstructions != "" && chatGPTInstructionsAfterInput(input.Model)
-	if options.RequestOnlyInstructions != "" && !afterInput {
-		items = append(items, responsesMessage("developer", options.RequestOnlyInstructions, nil))
-	}
 	cacheKey := ""
-	if official {
+	if official && !usesAutomaticCacheRouting(input.Model) {
 		cacheKey = options.PromptCacheKey
 	}
-	usedCache := cacheKey != ""
-	usedComparison := options.ComparisonResponseID != ""
-	build := func(in Request, key string) map[string]any {
-		options := in.ResponsesOptions()
-		if capability.Supported && !options.StoreResponses && options.PreviousResponseID == "" && options.ConversationID == "" && strings.ToLower(strings.TrimSpace(in.Thinking)) != "none" {
-			options.Include = appendUnique(append([]string(nil), options.Include...), "reasoning.encrypted_content")
-			in.Responses = &options
+	build := func(in Request, key string, allowCacheOptions bool) map[string]any {
+		opts := in.ResponsesOptions()
+		useConfigUpdate := p.SupportsConfigUpdate(in.Model) && opts.UseBaselineThinking
+		items := chatGPTCacheInputWithConfig(instructions, rest, useConfigUpdate)
+		if opts.RequestOnlyInstructions != "" && !afterInput {
+			items = append(items, responsesMessage("developer", opts.RequestOnlyInstructions, nil))
 		}
-		body := buildResponsesBody(in.Model, capability, in, items, key, official && key != "")
-		if !options.StoreResponses && options.PreviousResponseID == "" && options.ConversationID == "" {
+		if !allowCacheOptions || !official || !usesAutomaticCacheRouting(in.Model) {
+			opts.PromptCacheTTL = ""
+		}
+		activeThinking := strings.ToLower(strings.TrimSpace(in.Thinking))
+		if useConfigUpdate {
+			in.Thinking = opts.BaselineThinking
+		}
+		topLevelThinking := strings.ToLower(strings.TrimSpace(in.Thinking))
+		if capability.Supported && !opts.StoreResponses && opts.PreviousResponseID == "" && opts.ConversationID == "" && (activeThinking != "none" || topLevelThinking != "none") {
+			opts.Include = appendUnique(append([]string(nil), opts.Include...), "reasoning.encrypted_content")
+		}
+		in.Responses = &opts
+		body := buildResponsesBody(in.Model, capability, in, items, key, official && allowCacheOptions)
+		if !opts.StoreResponses && opts.PreviousResponseID == "" && opts.ConversationID == "" {
 			body["store"] = false
 		}
 		// Reasoning models reject temperature, mirroring the Chat path.
@@ -135,11 +143,17 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 			body["temperature"] = *in.Temperature
 		}
 		if afterInput {
-			body["instructions"] = options.RequestOnlyInstructions
+			body["instructions"] = opts.RequestOnlyInstructions
 		}
 		return body
 	}
-	payload, err := json.Marshal(build(input, cacheKey))
+	firstBody := build(input, cacheKey, true)
+	_, usedCache := firstBody["prompt_cache_key"]
+	cacheOpts, _ := firstBody["prompt_cache_options"].(map[string]any)
+	_, usedComparison := cacheOpts["comparison_response_id"]
+	_, usedTTL := cacheOpts["ttl"]
+	usedConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
+	payload, err := json.Marshal(firstBody)
 	if err != nil {
 		return Response{}, err
 	}
@@ -149,35 +163,68 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 		return resp, nil
 	}
 	var status *responsesStatusError
-	// Only a cache-field rejection is safe to retry: the request was rejected
-	// before execution, so no completion is replayed. Nothing to strip means
-	// no retry — sending the identical payload again cannot help. Any other
-	// failure is returned unchanged.
-	if !errors.As(err, &status) || !isResponsesCacheFieldRejection(status.statusCode, status.body) || (!usedCache && !usedComparison) {
+	if !errors.As(err, &status) {
 		return resp, err
 	}
-	// A key rejection strips all cache fields; a comparison-only rejection
-	// keeps the stable key so accounting separation survives.
-	lower := strings.ToLower(status.body)
-	mentionsKey := strings.Contains(lower, "prompt_cache_key")
-	mentionsComparison := strings.Contains(lower, "prompt_cache_options") || strings.Contains(lower, "comparison_response")
-	cleanInput := input
-	options.ComparisonResponseID = ""
-	cleanInput.Responses = &options
-	cleanKey := cacheKey
-	if mentionsKey || !mentionsComparison {
-		cleanKey = ""
+	// Only a cache-field or configuration_update rejection is safe to retry:
+	// the request was rejected before execution, so no completion is replayed.
+	// Nothing to strip means no retry — sending the identical payload again
+	// cannot help. Any other failure is returned unchanged.
+	if (usedCache || usedComparison || usedTTL) && isResponsesCacheFieldRejection(status.statusCode, status.body) {
+		// A key rejection strips all cache fields; a comparison/ttl-only
+		// rejection keeps the stable key so accounting separation survives.
+		lower := strings.ToLower(status.body)
+		mentionsKey := strings.Contains(lower, "prompt_cache_key")
+		mentionsComparison := strings.Contains(lower, "comparison_response")
+		mentionsTTL := strings.Contains(lower, "ttl")
+		mentionsOptions := strings.Contains(lower, "prompt_cache_options")
+		cleanInput := input
+		cleanOpts := input.ResponsesOptions()
+		cleanKey := cacheKey
+		allowCacheOptions := true
+		strippedComparison := false
+		if mentionsKey || (!mentionsComparison && !mentionsTTL && !mentionsOptions) {
+			cleanKey = ""
+			allowCacheOptions = false
+			strippedComparison = usedComparison
+			cleanOpts.ComparisonResponseID = ""
+			cleanOpts.PromptCacheTTL = ""
+		} else {
+			if mentionsComparison || mentionsOptions || (usedComparison && !mentionsTTL) {
+				strippedComparison = usedComparison
+				cleanOpts.ComparisonResponseID = ""
+			}
+			if mentionsTTL || mentionsOptions || (usedTTL && !mentionsComparison) {
+				cleanOpts.PromptCacheTTL = ""
+			}
+		}
+		cleanInput.Responses = &cleanOpts
+		cleanPayload, err := json.Marshal(build(cleanInput, cleanKey, allowCacheOptions))
+		if err != nil {
+			return resp, err
+		}
+		retry, retryErr := p.postResponses(ctx, cleanPayload, onText)
+		retry.ComparisonStatus = resp.ComparisonStatus
+		if strippedComparison {
+			retry.ComparisonStatus = CacheComparisonRetriedWithoutID
+		}
+		return retry, retryErr
 	}
-	cleanPayload, err := json.Marshal(build(cleanInput, cleanKey))
-	if err != nil {
-		return resp, err
+	if usedConfigUpdate && isResponsesConfigUpdateRejection(status.statusCode, status.body) {
+		p.configUpdate.markUnsupported(input.Model)
+		cleanInput := input
+		cleanOpts := input.ResponsesOptions()
+		cleanOpts.UseBaselineThinking = false
+		cleanInput.Responses = &cleanOpts
+		cleanPayload, err := json.Marshal(build(cleanInput, cacheKey, true))
+		if err != nil {
+			return resp, err
+		}
+		retry, retryErr := p.postResponses(ctx, cleanPayload, onText)
+		retry.ComparisonStatus = resp.ComparisonStatus
+		return retry, retryErr
 	}
-	retry, retryErr := p.postResponses(ctx, cleanPayload, onText)
-	retry.ComparisonStatus = resp.ComparisonStatus
-	if usedComparison {
-		retry.ComparisonStatus = CacheComparisonRetriedWithoutID
-	}
-	return retry, retryErr
+	return resp, err
 }
 
 // responsesStatusError preserves the HTTP status for retry decisions while
@@ -280,8 +327,18 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 	if official && cacheKey != "" {
 		body["prompt_cache_key"] = cacheKey
 	}
+	var cacheOptions map[string]any
 	if options.ComparisonResponseID != "" {
-		body["prompt_cache_options"] = map[string]any{"comparison_response_id": options.ComparisonResponseID}
+		cacheOptions = map[string]any{"comparison_response_id": options.ComparisonResponseID}
+	}
+	if official && (options.PromptCacheTTL == "30m" || options.PromptCacheTTL == "12h") {
+		if cacheOptions == nil {
+			cacheOptions = map[string]any{}
+		}
+		cacheOptions["ttl"] = options.PromptCacheTTL
+	}
+	if len(cacheOptions) > 0 {
+		body["prompt_cache_options"] = cacheOptions
 	}
 	tools := make([]map[string]any, 0, len(input.Tools)+len(options.BuiltinTools))
 	for _, tool := range input.Tools {
@@ -345,9 +402,21 @@ func buildResponsesBody(model string, capability ThinkingCapability, input Reque
 }
 
 func responsesInput(messages []Message) []any {
+	return responsesInputWithConfig(messages, false)
+}
+
+func responsesInputWithConfig(messages []Message, allowConfigUpdate bool) []any {
 	items := make([]any, 0, len(messages))
 	for _, message := range messages {
 		switch message.Role {
+		case RoleConfigurationUpdate:
+			effort := strings.ToLower(strings.TrimSpace(message.Content))
+			if allowConfigUpdate && effort != "" {
+				items = append(items, map[string]any{
+					"type":      "configuration_update",
+					"reasoning": map[string]any{"effort": effort},
+				})
+			}
 		case "tool":
 			items = append(items, map[string]any{"type": "function_call_output", "call_id": message.ToolCallID, "output": message.Content})
 		case "assistant":
@@ -403,15 +472,20 @@ func responsesMessage(role, text string, images []Image) map[string]any {
 // presence: nil means unreported, a pointer to zero is an explicitly
 // reported zero. Only documented detail paths are mapped:
 // input_tokens_details.cached_tokens,
-// input_tokens_details.cache_write_tokens (when explicitly present), and
-// output_tokens_details.reasoning_tokens. No other write path is mapped;
+// input_tokens_details.cache_write_tokens (falling back to summing documented
+// cache_write_tokens_details TTL buckets when cache_write_tokens is omitted),
+// and output_tokens_details.reasoning_tokens. No other write path is mapped;
 // writes are never inferred from cache misses.
 type responsesUsageWire struct {
 	InputTokens        *int `json:"input_tokens"`
 	OutputTokens       *int `json:"output_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens     *int `json:"cached_tokens"`
-		CacheWriteTokens *int `json:"cache_write_tokens"`
+		CachedTokens            *int `json:"cached_tokens"`
+		CacheWriteTokens        *int `json:"cache_write_tokens"`
+		CacheWriteTokensDetails *struct {
+			TTL30mTokens *int `json:"ttl_30m_tokens"`
+			TTL12hTokens *int `json:"ttl_12h_tokens"`
+		} `json:"cache_write_tokens_details"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
 		ReasoningTokens *int `json:"reasoning_tokens"`
@@ -439,6 +513,24 @@ func (w *responsesUsageWire) mergeInto(acc *Usage) {
 		}
 		if w.InputTokensDetails.CacheWriteTokens != nil {
 			acc.CacheWriteTokens = w.InputTokensDetails.CacheWriteTokens
+		} else if details := w.InputTokensDetails.CacheWriteTokensDetails; details != nil {
+			sum := 0
+			present := false
+			valid := true
+			for _, bucket := range []*int{details.TTL30mTokens, details.TTL12hTokens} {
+				if bucket == nil {
+					continue
+				}
+				if *bucket < 0 {
+					valid = false
+					break
+				}
+				sum += *bucket
+				present = true
+			}
+			if present && valid {
+				acc.CacheWriteTokens = IntPtr(sum)
+			}
 		}
 	}
 	if w.OutputTokensDetails != nil && w.OutputTokensDetails.ReasoningTokens != nil {

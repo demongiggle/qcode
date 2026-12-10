@@ -63,6 +63,7 @@ func (s settingsEditor) SetModel(model, thinking string, contextCapacity int) er
 		a.contextWindow = 0
 		a.contextOverride = 0
 		a.contextUsage = nil
+		a.chatGPTContext = chatGPTContextHistory{}
 	}
 	a.model, a.thinking = model, thinking
 	if contextCapacity > 0 && a.contextOverride == 0 {

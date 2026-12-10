@@ -41,7 +41,7 @@ func responsesStream(text string) string {
 
 func TestChatGPTCompleteSendsCodexContract(t *testing.T) {
 	path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test-access", RefreshToken: "test-refresh", AccountID: "acct-1"})
-	var gotAuth, gotAccount, gotURL string
+	var gotAuth, gotAccount, gotSessionID, gotTurnState, gotURL string
 	var body map[string]any
 	client := doerFunc(func(r *http.Request) (*http.Response, error) {
 		if !strings.HasSuffix(r.URL.Path, "/responses") {
@@ -49,6 +49,8 @@ func TestChatGPTCompleteSendsCodexContract(t *testing.T) {
 		}
 		gotAuth = r.Header.Get("Authorization")
 		gotAccount = r.Header.Get("ChatGPT-Account-Id")
+		gotSessionID = r.Header.Get("session-id")
+		gotTurnState = r.Header.Get("x-codex-turn-state")
 		gotURL = r.URL.String()
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
@@ -69,9 +71,9 @@ func TestChatGPTCompleteSendsCodexContract(t *testing.T) {
 	if gotAuth != "Bearer test-access" {
 		t.Fatalf("auth header = %q, want Bearer test-access", gotAuth)
 	}
-	// SIWC route (api.openai.com/v1) must not send the legacy Codex header.
-	if gotAccount != "" {
-		t.Fatalf("ChatGPT-Account-Id must be empty on SIWC route, got %q", gotAccount)
+	// SIWC route (api.openai.com/v1) must not send legacy Codex headers.
+	if gotAccount != "" || gotSessionID != "" || gotTurnState != "" {
+		t.Fatalf("legacy headers must be empty on SIWC route: account=%q session-id=%q turn-state=%q", gotAccount, gotSessionID, gotTurnState)
 	}
 	if !strings.HasPrefix(gotURL, "https://api.openai.com/v1/responses") {
 		t.Fatalf("url = %q, want SIWC https://api.openai.com/v1/responses", gotURL)
@@ -93,25 +95,56 @@ func TestChatGPTCompleteSendsCodexContract(t *testing.T) {
 	}
 }
 
-func TestChatGPTCompleteLegacyBaseURLKeepsAccountHeader(t *testing.T) {
+func TestChatGPTCompleteLegacyBaseURLKeepsAccountAndSessionHeaders(t *testing.T) {
 	path := writeChatGPTOAuth(t, chatgptoauth.Tokens{AccessToken: "test-access", RefreshToken: "test-refresh", AccountID: "acct-1"})
-	var gotAccount string
+	var gotHeaders []http.Header
 	client := doerFunc(func(r *http.Request) (*http.Response, error) {
-		gotAccount = r.Header.Get("ChatGPT-Account-Id")
-		return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(responsesStream("hi")))}, nil
+		gotHeaders = append(gotHeaders, r.Header.Clone())
+		respHeader := make(http.Header)
+		if len(gotHeaders) == 1 {
+			respHeader.Set("x-codex-turn-state", "turn-state-1")
+		}
+		return &http.Response{StatusCode: 200, Status: "200 OK", Header: respHeader, Body: io.NopCloser(strings.NewReader(responsesStream("hi")))}, nil
 	})
 	provider, err := newChatGPT(Config{HTTP: client, ChatGPTOAuthPath: path, BaseURL: "https://chatgpt.com/backend-api/codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	for i := 0; i < 2; i++ {
+		if _, err := provider.Complete(context.Background(), Request{
+			Model:    "gpt-5.6-codex",
+			Messages: []Message{{Role: "user", Content: "hello"}},
+		}, func(StreamEvent) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(gotHeaders) != 2 {
+		t.Fatalf("requests = %d, want 2", len(gotHeaders))
+	}
+	if gotHeaders[0].Get("ChatGPT-Account-Id") != "acct-1" {
+		t.Fatalf("legacy account header = %q, want acct-1", gotHeaders[0].Get("ChatGPT-Account-Id"))
+	}
+	firstSession := gotHeaders[0].Get("session-id")
+	secondSession := gotHeaders[1].Get("session-id")
+	if !IsValidCacheSessionID(firstSession) || firstSession != secondSession {
+		t.Fatalf("legacy session-id must be a stable UUID across turns: %q vs %q", firstSession, secondSession)
+	}
+	if gotHeaders[0].Get("x-codex-turn-state") != "" {
+		t.Fatalf("first legacy request should not have turn state: %q", gotHeaders[0].Get("x-codex-turn-state"))
+	}
+	if gotHeaders[1].Get("x-codex-turn-state") != "turn-state-1" {
+		t.Fatalf("second legacy request turn state = %q, want turn-state-1", gotHeaders[1].Get("x-codex-turn-state"))
+	}
+	// When PromptCacheKey is supplied on the legacy route, it is forwarded as session-id.
 	if _, err := provider.Complete(context.Background(), Request{
-		Model:    "gpt-5.6-codex",
-		Messages: []Message{{Role: "user", Content: "hello"}},
-	}, func(StreamEvent) {}); err != nil {
+		Model:     "gpt-5.6-codex",
+		Messages:  []Message{{Role: "user", Content: "hello"}},
+		Responses: &ResponsesOptions{PromptCacheKey: "explicit-session-key"},
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if gotAccount != "acct-1" {
-		t.Fatalf("legacy account header = %q, want acct-1", gotAccount)
+	if got := gotHeaders[2].Get("session-id"); got != "explicit-session-key" {
+		t.Fatalf("legacy explicit session-id = %q, want explicit-session-key", got)
 	}
 }
 

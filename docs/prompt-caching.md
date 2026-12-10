@@ -179,15 +179,25 @@ default) and by Gemini's OpenAI-compatible proxy.
   stable); on older models or custom endpoints it is appended as a trailing
   developer message.
 - **Cache control (verified gateway):** `prompt_cache_key` is sent only on
-  the official endpoint and only when the caller supplies one (the agent
-  derives it per session, provider, model and purpose). A 400 that rejects
-  cache fields is retried once with them removed; a rejection naming only
-  `prompt_cache_options`/`comparison_response` keeps the stable
+  the official endpoint for pre-GPT-5.6 models (on GPT-5.6+ OpenAI routes
+  caches automatically and recommends omitting `prompt_cache_key` unless
+  separate per-customer accounting is needed, so omitting it enables
+  cross-session prefix reuse). Optional `PromptCacheTTL` (`"30m"` or `"12h"`)
+  can be opted into via `prompt_cache_options.ttl` on official GPT-5.6+
+  routes (omitted by default). A 400 that rejects cache fields is retried
+  once with the rejected fields removed; a rejection naming only
+  `prompt_cache_options`/`comparison_response`/`ttl` keeps any sent
   `prompt_cache_key`. Other 400s are not retried. Cache-write tokens are
-  mapped from `input_tokens_details.cache_write_tokens` when reported.
+  mapped from `input_tokens_details.cache_write_tokens` (falling back to
+  summing `cache_write_tokens_details` TTL buckets when omitted).
 - **Thinking (verified gateway):** Models.dev reasoning efforts are sent as
   the Responses `reasoning: {effort, summary:"auto"}` object (not Chat's
   `reasoning_effort`); GPT-6.2+ `none` support follows the catalog entry.
+  On official GPT-6+ routes, mid-conversation thinking changes keep top-level
+  `reasoning.effort` fixed at the conversation baseline and append a
+  `{"type":"configuration_update","reasoning":{"effort":"..."}}` input item
+  in place (falling back to top-level effort on a 400 rejection and
+  remembering the model as unsupported so later turns do not re-emit it).
   Encrypted reasoning items in the response output are replayed on
   subsequent turns.
 - **Temperature:** omitted for reasoning-capable models, sent otherwise,
@@ -243,8 +253,10 @@ Common to both:
   sent as the Responses `reasoning` effort object; empty preserves the
   provider default (`medium`).
 - **Routing headers (verified gateway):** `Authorization: Bearer <OAuth
-  token>`; `ChatGPT-Account-Id` only on the legacy base URL. No
-  `x-opencode-session`, no `anthropic-version`, no API-key header.
+  token>`; on the legacy `chatgpt.com/backend-api` base URL only, also sends
+  `ChatGPT-Account-Id`, a stable `session-id` header, and echoes
+  `x-codex-turn-state` when returned by the server. No `x-opencode-session`,
+  no `anthropic-version`, no API-key header.
 - **Usage fields (verified gateway):** shared `parseResponsesStream`: usage
   arrives only in the `response.completed` event as
   `response.usage{input_tokens, output_tokens}` mapped to `llm.Usage`.
@@ -816,24 +828,31 @@ reuse and guarantees no hit-rate improvement. Existing automatic provider
 caching remains provider-owned. Key material never appears in trace spans,
 session usage, or UI; persistence stores only the base identity.
 
-## ChatGPT, Gemini, and OpenAI Chat Completions request context refinement
+## ChatGPT, OpenAI Responses, and Gemini request context refinement
 
-ChatGPT puts durable instructions in the first developer message in Responses
-`input`. During a running conversation, qcode inserts the working directory,
-agent roster and work-history excerpts before the new user message, or after a
-completed group of tool results. Each subsequent request replays those context
-updates at their original positions. When a field changes, qcode adds an update
-for that field. Roster and work-history excerpts retain their trust wrappers.
+ChatGPT and OpenAI Responses put durable instructions in the first developer
+message in Responses `input`. During a running conversation, qcode inserts the
+working directory, agent roster and work-history excerpts before the new user
+message, or after a completed group of tool results, in strictly append-only
+order. Each subsequent request replays those context updates at their original
+positions. When a field changes, qcode adds an update for that field. Roster
+and work-history excerpts retain their trust wrappers.
 
-Retrieved learning keeps its position while the same material is selected.
-Changing or withdrawing that selection removes the previous learning from the
-request. Question budgets and recovery notices apply to the current request
-only. The context updates live in memory. After resume or compaction, qcode
-rebuilds them from current state against the new history.
+On official GPT-6+ ChatGPT and OpenAI Responses routes, changing the thinking
+level mid-conversation keeps top-level `reasoning.effort` fixed at the
+conversation's initial baseline and appends an inline
+`{"type":"configuration_update","reasoning":{"effort":"..."}}` input item so
+the prior prefix stays cacheable.
 
-Gemini and OpenAI Chat Completions continue to send request context as a
-trailing user message, which their compatible endpoints accept. The request
-estimate includes the messages and tools sent to each provider.
+Retrieved learning, question budgets, and recovery notices travel via
+`RequestOnlyInstructions` (top-level `instructions` on official GPT-6.2+, or a
+trailing developer message on older models and custom endpoints). The context
+updates live in memory. After resume, model/backend switch, or compaction,
+qcode rebuilds them from current state against the new history.
+
+Gemini continues to send request context as a trailing user message, which its
+endpoints accept. The request estimate includes the messages and tools sent to
+each provider.
 
 The [official prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
 explains that reuse requires a matching prefix and recommends stable content
@@ -842,30 +861,43 @@ still depend on the model, cache lifetime and server routing. Live SIWC hit-rate
 improvement must be measured with provider-reported usage across real turns.
 
 
-## ChatGPT SIWC cache boundaries (current policy)
+## ChatGPT SIWC and OpenAI Responses cache boundaries (current policy)
 
 This section supersedes the historical #81 exclusions of ChatGPT above.
-On the official SIWC endpoint only, ChatGPT sends the existing
-session-stable, provider/model/purpose-namespaced `prompt_cache_key` when
-present. Session resume, reset, compaction and learning retain their
-existing identity lifecycle.
+On the official endpoint (`https://api.openai.com/v1`), both `chatgpt` and
+`openai` send the session-stable, provider/model/purpose-namespaced
+`prompt_cache_key` on pre-GPT-5.6 models only. On GPT-5.6 and later, OpenAI
+handles cache routing automatically and recommends omitting `prompt_cache_key`
+unless separate per-customer cache accounting is needed; omitting it avoids
+`prompt_cache_key_changed` misses and allows cross-session / cross-agent
+prefix reuse when durable instructions and tool definitions match. Session
+resume, reset, compaction and learning retain their existing identity
+lifecycle for pre-GPT-5.6 routes.
 
-Durable instructions lead the input as a developer message for all ChatGPT
-models. Environment updates are inserted where they first apply, and later
-requests preserve them in place alongside assistant output and reasoning
+Durable instructions lead the input as a developer message for all ChatGPT and
+OpenAI Responses models. Environment updates (`cwd`, dynamic context, work
+history) and GPT-6+ mid-conversation `configuration_update` reasoning effort
+changes are inserted in strictly append-only order where they first apply, and
+later requests preserve them in place alongside assistant output and reasoning
 items. Current learning references and request-only notices follow the
 replayable history. On official GPT-6.2+ requests they use top-level
 `instructions`, which OpenAI renders after input and bills uncached. Older
 models, unknown model names, and custom endpoints use a trailing developer
 message for that guidance.
 
-The server selects implicit cache writes and lookup boundaries. Custom and
-legacy endpoints omit the cache key. Retention uses the server default, and
-`store:false` and
-`stream:true` remain required. A 400 cache-field rejection
-(`prompt_cache_* is not supported on this model`) is retried once without
-any `prompt_cache_*` fields, keeping the developer-message shape so the
-reusable prefix stays byte-identical. Other 400s are not retried.
+The server selects implicit cache writes and lookup boundaries by default.
+Callers may opt into `PromptCacheTTL` (`"30m"` or `"12h"`) via
+`prompt_cache_options.ttl` on official GPT-5.6+ routes. Custom and legacy
+endpoints omit `prompt_cache_key` and `prompt_cache_options.ttl`; the legacy
+`chatgpt.com/backend-api` fallback forwards a stable `session-id` header and
+echoes `x-codex-turn-state` when present. `store:false` and `stream:true`
+remain required on SIWC. A 400 cache-field rejection is retried once without
+the rejected `prompt_cache_*` fields, keeping the developer-message shape so
+the reusable prefix stays byte-identical. A 400 rejecting
+`configuration_update` is retried once using top-level `reasoning.effort`, and
+the provider remembers that model as unsupported so later turns send top-level
+effort directly without re-emitting `configuration_update`.
+Other 400s are not retried.
 
 Sources: [SIWC models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 establishes the public Responses endpoint and stateless streaming contract;
@@ -878,8 +910,15 @@ Validation is structural and offline: endpoint/model gating, continuation prefix
 stability, images, opaque replay, empty keys and rejection behavior. No live cache
 rate or improvement over Codex has been established. Measure matched real sessions
 with `sum(cached_tokens) / sum(input_tokens)`, separately report cold and repeated
-turns, and retain missing-usage coverage and latency. A 97% OpenCode result on a
-different model/workload is not a directly comparable target. See
+turns, and retain missing-usage coverage and latency. Note that on GPT-6.2+
+(and any model following GPT-6.2+ Responses behavior), top-level `instructions`
+are billed as uncached input even when repeated; request-only learning/recovery
+guidance routed there therefore lowers the measured `cached_tokens / input_tokens`
+ratio without implying broken prefix matching, while reusable guidance stays in
+the leading developer input message. An aggregate ratio alone cannot diagnose
+misses without per-request `cached_tokens`/`cache_write_tokens` and cache
+diagnostics (see `/usage`'s rolling last-five-requests breakdown). A 97% OpenCode
+result on a different model/workload is not a directly comparable target. See
 [cachebench](cachebench.md) for synthetic measurement and its limitations.
 
 ## Codex static comparison (gpt-6.x SIWC, no live calls)

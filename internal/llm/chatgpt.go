@@ -49,12 +49,23 @@ type chatGPTProvider struct {
 	registerSecrets func(...string)
 	thinkingMu      sync.RWMutex
 	thinkingModels  map[string]ThinkingCapability
+	configUpdate    configUpdateFallback
+	legacyMu        sync.Mutex
+	legacySessionID string
+	legacyTurnState string
 }
 
 var (
 	_ ThinkingProvider      = (*chatGPTProvider)(nil)
+	_ ConfigUpdateProvider  = (*chatGPTProvider)(nil)
 	_ ContextWindowProvider = (*chatGPTProvider)(nil)
 )
+
+// SupportsConfigUpdate reports whether this provider route/model currently
+// accepts inline Responses configuration_update items.
+func (p *chatGPTProvider) SupportsConfigUpdate(model string) bool {
+	return IsOfficialOpenAIEndpoint(p.baseURL) && SupportsConfigUpdate(model) && !p.configUpdate.isUnsupported(model)
+}
 
 // ThinkingCapability uses account catalog metadata when available, then the
 // bundled Codex catalog. Unknown models remain usable without invented tiers.
@@ -129,7 +140,39 @@ func newChatGPT(config Config) (Provider, error) {
 	if baseURL == "" {
 		baseURL = chatGPTBaseURL
 	}
-	return &chatGPTProvider{instanceName: config.InstanceName, baseURL: baseURL, tokensPath: config.ChatGPTOAuthPath, client: httpClient(config), registerSecrets: config.RegisterSecrets}, nil
+	legacySessionID, _ := NewCacheSessionID()
+	return &chatGPTProvider{
+		instanceName:    config.InstanceName,
+		baseURL:         baseURL,
+		tokensPath:      config.ChatGPTOAuthPath,
+		client:          httpClient(config),
+		registerSecrets: config.RegisterSecrets,
+		legacySessionID: legacySessionID,
+	}, nil
+}
+
+func (p *chatGPTProvider) legacySession(preferred string) string {
+	if preferred != "" {
+		return preferred
+	}
+	p.legacyMu.Lock()
+	defer p.legacyMu.Unlock()
+	if p.legacySessionID == "" {
+		p.legacySessionID, _ = NewCacheSessionID()
+	}
+	return p.legacySessionID
+}
+
+func (p *chatGPTProvider) getLegacyTurnState() string {
+	p.legacyMu.Lock()
+	defer p.legacyMu.Unlock()
+	return p.legacyTurnState
+}
+
+func (p *chatGPTProvider) setLegacyTurnState(state string) {
+	p.legacyMu.Lock()
+	p.legacyTurnState = state
+	p.legacyMu.Unlock()
 }
 
 // Name returns the registry name.
@@ -332,19 +375,24 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 
 func (p *chatGPTProvider) buildCodexBody(input Request, instructions string, rest []Message, useCache bool) map[string]any {
 	options := input.ResponsesOptions()
+	official := IsOfficialOpenAIEndpoint(p.baseURL)
+	useConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking
 	// Durable instructions lead the replayable history for implicit caching.
-	items := chatGPTCacheInput(instructions, rest)
+	items := chatGPTCacheInputWithConfig(instructions, rest, useConfigUpdate)
 	topLevelInstructions := ""
 	if options.RequestOnlyInstructions != "" {
-		if IsOfficialOpenAIEndpoint(p.baseURL) && chatGPTInstructionsAfterInput(input.Model) {
+		if official && chatGPTInstructionsAfterInput(input.Model) {
 			topLevelInstructions = options.RequestOnlyInstructions
 		} else {
 			items = append(items, responsesMessage("developer", options.RequestOnlyInstructions, nil))
 		}
 	}
 	cacheKey := ""
-	if useCache && IsOfficialOpenAIEndpoint(p.baseURL) {
+	if useCache && official && !usesAutomaticCacheRouting(input.Model) {
 		cacheKey = options.PromptCacheKey
+	}
+	if !useCache || !official || !usesAutomaticCacheRouting(input.Model) {
+		options.PromptCacheTTL = ""
 	}
 	// The Sign in with ChatGPT HTTP route only supports web search among
 	// the hosted tools. Availability still depends on the model and account.
@@ -361,12 +409,17 @@ func (p *chatGPTProvider) buildCodexBody(input Request, instructions string, res
 	options.Metadata = nil
 	options.Truncation = ""
 
+	activeThinking := strings.ToLower(strings.TrimSpace(input.Thinking))
+	if useConfigUpdate {
+		input.Thinking = options.BaselineThinking
+	}
+	topLevelThinking := strings.ToLower(strings.TrimSpace(input.Thinking))
 	capability := p.ThinkingCapability(input.Model)
-	if capability.Supported && strings.ToLower(strings.TrimSpace(input.Thinking)) != "none" {
+	if capability.Supported && (activeThinking != "none" || topLevelThinking != "none") {
 		options.Include = appendUnique(append([]string(nil), options.Include...), "reasoning.encrypted_content")
 	}
 	input.Responses = &options
-	body := buildResponsesBody(input.Model, capability, input, items, cacheKey, useCache && IsOfficialOpenAIEndpoint(p.baseURL))
+	body := buildResponsesBody(input.Model, capability, input, items, cacheKey, useCache && official)
 	body["store"] = false
 	delete(body, "previous_response_id")
 	delete(body, "conversation")
@@ -376,11 +429,10 @@ func (p *chatGPTProvider) buildCodexBody(input Request, instructions string, res
 	return body
 }
 
-// Starting with GPT-6.2, OpenAI renders top-level instructions after input,
-// beyond eligible cache breakpoints. Preserve the trailing position for
-// other models by encoding the guidance as the last input item.
-func chatGPTInstructionsAfterInput(model string) bool {
-	version, ok := strings.CutPrefix(model, "gpt-")
+// gptModelAtLeast reports whether model is a versioned GPT slug at or above
+// wantMajor.wantMinor (for example gpt-5.6, gpt-6-astra, gpt-6.2-sol).
+func gptModelAtLeast(model string, wantMajor, wantMinor uint64) bool {
+	version, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-")
 	if !ok {
 		return false
 	}
@@ -397,7 +449,80 @@ func chatGPTInstructionsAfterInput(model string) bool {
 			return false
 		}
 	}
-	return major > 6 || major == 6 && minor >= 2
+	return major > wantMajor || (major == wantMajor && minor >= wantMinor)
+}
+
+// Starting with GPT-6.2, OpenAI renders top-level instructions after input,
+// beyond eligible cache breakpoints. Preserve the trailing position for
+// other models by encoding the guidance as the last input item.
+func chatGPTInstructionsAfterInput(model string) bool {
+	return gptModelAtLeast(model, 6, 2)
+}
+
+// usesAutomaticCacheRouting reports whether model is GPT-5.6 or later. On
+// GPT-5.6+, OpenAI handles cache routing automatically and recommends omitting
+// prompt_cache_key unless separate per-customer accounting is needed; rotating
+// a per-session key across sessions prevents cross-session prefix reuse.
+func usesAutomaticCacheRouting(model string) bool {
+	return gptModelAtLeast(model, 5, 6)
+}
+
+// SupportsConfigUpdate reports whether model is GPT-6 or later, which supports
+// inline configuration_update input items to change reasoning.effort
+// mid-conversation without mutating top-level reasoning.effort.
+func SupportsConfigUpdate(model string) bool {
+	return gptModelAtLeast(model, 6, 0)
+}
+
+// SupportsConfigUpdateFor reports whether provider/model currently accepts
+// inline Responses configuration_update items. Providers implementing
+// ConfigUpdateProvider can disable it dynamically after a 400 fallback.
+func SupportsConfigUpdateFor(provider Provider, model string) bool {
+	if typed, ok := provider.(ConfigUpdateProvider); ok {
+		return typed.SupportsConfigUpdate(model)
+	}
+	return SupportsConfigUpdate(model)
+}
+
+type configUpdateFallback struct {
+	mu          sync.RWMutex
+	unsupported map[string]bool
+}
+
+func normalizeConfigUpdateModel(model string) string {
+	return strings.ToLower(strings.TrimSpace(model))
+}
+
+func (c *configUpdateFallback) isUnsupported(model string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.unsupported[normalizeConfigUpdateModel(model)]
+}
+
+func (c *configUpdateFallback) markUnsupported(model string) {
+	key := normalizeConfigUpdateModel(model)
+	if key == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.unsupported == nil {
+		c.unsupported = map[string]bool{}
+	}
+	c.unsupported[key] = true
+	c.mu.Unlock()
+}
+
+func isResponsesConfigUpdateRejection(statusCode int, body string) bool {
+	return statusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(body), "configuration_update")
+}
+
+func hasConfigUpdateMessage(messages []Message) bool {
+	for _, m := range messages {
+		if m.Role == RoleConfigurationUpdate && strings.TrimSpace(m.Content) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // isResponsesCacheFieldRejection reports whether a non-2xx Responses body is a
@@ -468,15 +593,24 @@ func (e *chatGPTStatusError) availabilityRetryDelay() (time.Duration, bool) {
 	return delay, delay <= maxWait
 }
 
-func (p *chatGPTProvider) postCodexRaw(ctx context.Context, creds chatgptoauth.Tokens, payload []byte, onText StreamCallback) (Response, error) {
+func (p *chatGPTProvider) postCodexRaw(ctx context.Context, creds chatgptoauth.Tokens, payload []byte, legacySessionKey string, onText StreamCallback) (Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/responses", bytes.NewReader(payload))
 	if err != nil {
 		return Response{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+creds.AccessToken)
-	if isLegacyChatGPTBaseURL(p.baseURL) && creds.AccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", creds.AccountID)
+	legacy := isLegacyChatGPTBaseURL(p.baseURL)
+	if legacy {
+		if creds.AccountID != "" {
+			req.Header.Set("ChatGPT-Account-Id", creds.AccountID)
+		}
+		if sessionID := p.legacySession(legacySessionKey); sessionID != "" {
+			req.Header.Set("session-id", sessionID)
+		}
+		if turnState := p.getLegacyTurnState(); turnState != "" {
+			req.Header.Set("x-codex-turn-state", turnState)
+		}
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -488,19 +622,28 @@ func (p *chatGPTProvider) postCodexRaw(ctx context.Context, creds chatgptoauth.T
 		body := strings.TrimSpace(string(data))
 		return Response{}, &chatGPTStatusError{statusCode: resp.StatusCode, status: resp.Status, body: body, retryAfter: resp.Header.Get("Retry-After")}
 	}
+	if legacy {
+		if turnState := strings.TrimSpace(resp.Header.Get("x-codex-turn-state")); turnState != "" {
+			p.setLegacyTurnState(turnState)
+		}
+	}
 	return parseResponsesStream(resp.Body, onText)
 }
 
 func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chatgptoauth.Tokens, onText StreamCallback) (Response, error) {
 	instructions, rest := splitChatGPTMessages(input.Messages)
+	options := input.ResponsesOptions()
 	body := p.buildCodexBody(input, instructions, rest, true)
 	_, usedCache := body["prompt_cache_key"]
-	_, usedComparison := body["prompt_cache_options"]
+	cacheOpts, _ := body["prompt_cache_options"].(map[string]any)
+	_, usedComparison := cacheOpts["comparison_response_id"]
+	_, usedTTL := cacheOpts["ttl"]
+	usedConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return Response{}, err
 	}
-	resp, err := p.postCodexRaw(ctx, creds, payload, onText)
+	resp, err := p.postCodexRaw(ctx, creds, payload, options.PromptCacheKey, onText)
 	resp.ComparisonStatus = input.comparisonStatus()
 	if err == nil {
 		return resp, nil
@@ -510,35 +653,63 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 		return resp, err
 	}
 	// Fall back once without the rejected prompt_cache_* field. A key
-	// rejection strips all cache fields; a comparison-only rejection keeps
+	// rejection strips all cache fields; a comparison/ttl-only rejection keeps
 	// the stable key so accounting separation survives. Stripping cannot
 	// double-bill (a 400 rejects before execution) and keeps the reusable
 	// prefix byte-identical.
-	if (usedCache || usedComparison) && isResponsesCacheFieldRejection(status.statusCode, status.body) {
+	if (usedCache || usedComparison || usedTTL) && isResponsesCacheFieldRejection(status.statusCode, status.body) {
 		lower := strings.ToLower(status.body)
 		mentionsKey := strings.Contains(lower, "prompt_cache_key")
-		mentionsComparison := strings.Contains(lower, "prompt_cache_options") || strings.Contains(lower, "comparison_response")
+		mentionsComparison := strings.Contains(lower, "comparison_response")
+		mentionsTTL := strings.Contains(lower, "ttl")
+		mentionsOptions := strings.Contains(lower, "prompt_cache_options")
 		cleanInput := input
-		options := input.ResponsesOptions()
-		options.ComparisonResponseID = ""
-		cleanInput.Responses = &options
+		cleanOpts := input.ResponsesOptions()
 		useCache := true
-		if mentionsKey || !mentionsComparison {
+		strippedComparison := false
+		if mentionsKey || (!mentionsComparison && !mentionsTTL && !mentionsOptions) {
 			// Key rejection, or generic cache rejection without a field
 			// name: strip all cache fields to avoid looping into the same
 			// 400 (previously the keyless fallback always ran).
 			useCache = false
+			strippedComparison = usedComparison
+			cleanOpts.ComparisonResponseID = ""
+			cleanOpts.PromptCacheTTL = ""
+		} else {
+			if mentionsComparison || mentionsOptions || (usedComparison && !mentionsTTL) {
+				strippedComparison = usedComparison
+				cleanOpts.ComparisonResponseID = ""
+			}
+			if mentionsTTL || mentionsOptions || (usedTTL && !mentionsComparison) {
+				cleanOpts.PromptCacheTTL = ""
+			}
 		}
+		cleanInput.Responses = &cleanOpts
 		clean := p.buildCodexBody(cleanInput, instructions, rest, useCache)
 		cleanPayload, err := json.Marshal(clean)
 		if err != nil {
 			return Response{}, err
 		}
-		retry, err := p.postCodexRaw(ctx, creds, cleanPayload, onText)
+		retry, err := p.postCodexRaw(ctx, creds, cleanPayload, options.PromptCacheKey, onText)
 		retry.ComparisonStatus = resp.ComparisonStatus
-		if usedComparison {
+		if strippedComparison {
 			retry.ComparisonStatus = CacheComparisonRetriedWithoutID
 		}
+		return retry, err
+	}
+	if usedConfigUpdate && isResponsesConfigUpdateRejection(status.statusCode, status.body) {
+		p.configUpdate.markUnsupported(input.Model)
+		cleanInput := input
+		cleanOpts := input.ResponsesOptions()
+		cleanOpts.UseBaselineThinking = false
+		cleanInput.Responses = &cleanOpts
+		clean := p.buildCodexBody(cleanInput, instructions, rest, true)
+		cleanPayload, err := json.Marshal(clean)
+		if err != nil {
+			return Response{}, err
+		}
+		retry, err := p.postCodexRaw(ctx, creds, cleanPayload, options.PromptCacheKey, onText)
+		retry.ComparisonStatus = resp.ComparisonStatus
 		return retry, err
 	}
 	return resp, err

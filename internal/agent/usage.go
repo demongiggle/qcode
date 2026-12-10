@@ -8,9 +8,15 @@ import (
 	"qcode/internal/llm"
 )
 
+const maxRecentUsage = 5
+
 type usageTracker struct {
 	usageMu      sync.RWMutex
 	sessionUsage llm.SessionUsage
+	// recentUsage keeps the rolling last maxRecentUsage request snapshots in
+	// chronological order for /usage diagnostics. In-memory only; cleared on
+	// reset and restore.
+	recentUsage []llm.RequestUsage
 	// lastResponseID is the most recent Responses id (resp_...) when the
 	// provider reported one. It seeds opt-in PreviousResponseID /
 	// ComparisonResponseID flows (issue #116). Diagnostic ids expire
@@ -77,9 +83,17 @@ func (a *usageTracker) SessionUsage() llm.SessionUsage {
 // never mutated; the session snapshot copied for trace/UI readers is a plain
 // value struct with no shared maps or pointers.
 func (a *Agent) recordUsage(usage *llm.Usage, err error) {
+	a.recordUsageDetail(usage, err, "", nil)
+}
+
+func (a *Agent) recordUsageDetail(usage *llm.Usage, err error, status llm.CacheComparisonStatus, diag *llm.ResponsesCacheDiagnostics) {
 	defer a.publishCheckpoint()
-	total := a.addUsage(usage, err)
-	a.trace.Usage(a.provider.Name(), a.model, llm.NormalizeUsage(usage), total)
+	total := a.addUsageRecord(a.model, usage, err, status, diag)
+	provider := ""
+	if a.provider != nil {
+		provider = a.provider.Name()
+	}
+	a.trace.Usage(provider, a.model, llm.NormalizeUsage(usage), total)
 }
 
 // recordResponsesResult records usage plus opt-in Responses observability
@@ -89,15 +103,39 @@ func (a *Agent) recordUsage(usage *llm.Usage, err error) {
 // seed the baseline. Diagnostics never affect billing; usage remains the
 // source of truth.
 func (a *Agent) recordResponsesResult(response llm.Response) {
-	a.recordUsage(response.Usage, nil)
+	a.recordResponsesCompleted(response)
 	provider := ""
-	model := ""
 	if a.provider != nil {
 		provider = a.provider.Name()
 	}
-	model = a.model
-	a.setDiagnostics(response)
-	a.trace.CacheDiagnostics(provider, model, response.ResponseID, response.ComparisonStatus, response.CacheDiagnostics)
+	a.trace.CacheDiagnostics(provider, a.model, response.ResponseID, response.ComparisonStatus, response.CacheDiagnostics)
+}
+
+func (a *Agent) recordResponsesCompleted(response llm.Response) {
+	defer a.publishCheckpoint()
+	total := a.addCompletedResponse(a.model, response)
+	provider := ""
+	if a.provider != nil {
+		provider = a.provider.Name()
+	}
+	a.trace.Usage(provider, a.model, llm.NormalizeUsage(response.Usage), total)
+}
+
+// RecentUsage returns up to the last five request usage records for this agent
+// in chronological order (oldest to newest). Safe to read concurrently.
+func (a *usageTracker) RecentUsage() []llm.RequestUsage {
+	a.usageMu.RLock()
+	defer a.usageMu.RUnlock()
+	if len(a.recentUsage) == 0 {
+		return nil
+	}
+	out := make([]llm.RequestUsage, len(a.recentUsage))
+	for i, rec := range a.recentUsage {
+		rec.Usage = rec.Usage.Clone()
+		rec.CacheDiagnostics = rec.CacheDiagnostics.Clone()
+		out[i] = rec
+	}
+	return out
 }
 
 // LastResponseID returns the most recent completed Responses id, or "" when
@@ -125,17 +163,47 @@ func (a *usageTracker) LastCacheComparison() (llm.CacheComparisonStatus, *llm.Re
 }
 
 func (a *usageTracker) addUsage(usage *llm.Usage, err error) llm.SessionUsage {
+	return a.addUsageRecord("", usage, err, "", nil)
+}
+
+func (a *usageTracker) addUsageRecord(model string, usage *llm.Usage, err error, status llm.CacheComparisonStatus, diag *llm.ResponsesCacheDiagnostics) llm.SessionUsage {
 	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	return a.appendUsageLocked(model, usage, err, status, diag)
+}
+
+func (a *usageTracker) addCompletedResponse(model string, response llm.Response) llm.SessionUsage {
+	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	total := a.appendUsageLocked(model, response.Usage, nil, response.ComparisonStatus, response.CacheDiagnostics)
+	a.lastResponseID = response.ResponseID
+	a.lastDiagnostics = response.CacheDiagnostics.Clone()
+	a.lastComparisonStatus = response.ComparisonStatus
+	return total
+}
+
+func (a *usageTracker) appendUsageLocked(model string, usage *llm.Usage, err error, status llm.CacheComparisonStatus, diag *llm.ResponsesCacheDiagnostics) llm.SessionUsage {
 	a.sessionUsage.AddResult(usage, err)
 	total := a.sessionUsage
-	a.usageMu.Unlock()
+	entry := llm.RequestUsage{
+		Index:            total.Requests,
+		Model:            model,
+		Usage:            llm.NormalizeUsage(usage).Clone(),
+		Failed:           err != nil,
+		ComparisonStatus: status,
+		CacheDiagnostics: diag.Clone(),
+	}
+	a.recentUsage = append(a.recentUsage, entry)
+	if len(a.recentUsage) > maxRecentUsage {
+		a.recentUsage = append([]llm.RequestUsage(nil), a.recentUsage[len(a.recentUsage)-maxRecentUsage:]...)
+	}
 	return total
 }
 
 func (a *usageTracker) setDiagnostics(response llm.Response) {
 	a.usageMu.Lock()
 	a.lastResponseID = response.ResponseID
-	a.lastDiagnostics = response.CacheDiagnostics
+	a.lastDiagnostics = response.CacheDiagnostics.Clone()
 	a.lastComparisonStatus = response.ComparisonStatus
 	a.usageMu.Unlock()
 }
@@ -144,6 +212,7 @@ func (a *usageTracker) resetUsage(total llm.SessionUsage) {
 	a.usageMu.Lock()
 	defer a.usageMu.Unlock()
 	a.sessionUsage = total
+	a.recentUsage = nil
 	a.lastResponseID = ""
 	a.lastDiagnostics = nil
 	a.lastComparisonStatus = ""

@@ -513,6 +513,42 @@ func TestResponsesUsagePresenceMerge(t *testing.T) {
 				mustUnknown(t, "cache read", cached, ok)
 			},
 		},
+		{
+			name: "gpt-5.6+ cache_write_tokens with cache_write_tokens_details",
+			lines: []string{
+				completed(`{"input_tokens":12000,"output_tokens":411,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}},"output_tokens_details":{"reasoning_tokens":95}}`),
+			},
+			check: func(t *testing.T, usage *Usage) {
+				t.Helper()
+				if usage == nil {
+					t.Fatal("usage is nil")
+				}
+				in, ok := usage.KnownInput()
+				mustKnown(t, "input", in, ok, 12000)
+				cached, ok := usage.KnownCacheRead()
+				mustKnown(t, "cache read", cached, ok, 4000)
+				write, ok := usage.KnownCacheWrite()
+				mustKnown(t, "cache write", write, ok, 7000)
+				reasoning, ok := usage.KnownReasoning()
+				mustKnown(t, "reasoning", reasoning, ok, 95)
+			},
+		},
+		{
+			name: "cache_write_tokens_details fallback when cache_write_tokens omitted",
+			lines: []string{
+				completed(`{"input_tokens":12000,"output_tokens":411,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}}}`),
+			},
+			check: func(t *testing.T, usage *Usage) {
+				t.Helper()
+				if usage == nil {
+					t.Fatal("usage is nil")
+				}
+				write, ok := usage.KnownCacheWrite()
+				mustKnown(t, "cache write", write, ok, 7000)
+				cached, ok := usage.KnownCacheRead()
+				mustKnown(t, "cache read", cached, ok, 4000)
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

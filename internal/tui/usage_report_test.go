@@ -250,10 +250,15 @@ type diagnosticRunner struct {
 	tokenRunner
 	status llm.CacheComparisonStatus
 	diag   *llm.ResponsesCacheDiagnostics
+	recent []llm.RequestUsage
 }
 
 func (r diagnosticRunner) LastCacheComparison() (llm.CacheComparisonStatus, *llm.ResponsesCacheDiagnostics) {
 	return r.status, r.diag
+}
+
+func (r diagnosticRunner) RecentUsage() []llm.RequestUsage {
+	return r.recent
 }
 
 func TestUsageCommandShowsReportedShareAndOutcomes(t *testing.T) {
@@ -262,7 +267,7 @@ func TestUsageCommandShowsReportedShareAndOutcomes(t *testing.T) {
 	s.AddResult(nil, context.Canceled)
 	s.Add(nil)
 	var out bytes.Buffer
-	u := UI{runner: diagnosticRunner{tokenRunner{usage: s}, llm.CacheComparisonRequested, &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}}, view: TerminalView{display: newHistoryWriter(&out)}}
+	u := UI{runner: diagnosticRunner{tokenRunner: tokenRunner{usage: s}, status: llm.CacheComparisonRequested, diag: &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}}, view: TerminalView{display: newHistoryWriter(&out)}}
 	u.handleUsageCommand([]string{"/usage"})
 	for _, want := range []string{
 		"<0.1% (based on 1/3 requests), 1 of 10000 input tokens cached",
@@ -272,6 +277,58 @@ func TestUsageCommandShowsReportedShareAndOutcomes(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in report:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestUsageCommandShowsRollingRecentRequests(t *testing.T) {
+	var s llm.SessionUsage
+	u1 := llm.NewUsage(llm.IntPtr(4000), llm.IntPtr(100), llm.IntPtr(0), llm.IntPtr(3800), nil, nil)
+	u2 := llm.NewUsage(llm.IntPtr(4200), llm.IntPtr(120), llm.IntPtr(3800), nil, nil, nil)
+	u3 := llm.NewUsage(llm.IntPtr(1000), llm.IntPtr(50), llm.IntPtr(700), llm.IntPtr(100), llm.IntPtr(200), nil)
+	u4 := llm.NewUsage(llm.IntPtr(0), llm.IntPtr(0), llm.IntPtr(0), llm.IntPtr(0), llm.IntPtr(0), nil)
+	s.Add(u1)
+	s.Add(u2)
+	s.Add(u3)
+	s.Add(u4)
+	s.AddResult(nil, context.Canceled)
+
+	recent := []llm.RequestUsage{
+		{Index: 3, Model: "gpt-6.2-sol", Usage: u1, CacheDiagnostics: &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}},
+		{Index: 4, Model: "gpt-6.2-sol", Usage: u2, CacheDiagnostics: &llm.ResponsesCacheDiagnostics{Type: "cache_hit"}},
+		{Index: 5, Model: "qwen3.6-plus", Usage: u3},
+		{Index: 6, Model: "gpt-6.2-sol", Usage: u4},
+		{Index: 7, Model: "llama3", Usage: nil, Failed: true},
+	}
+
+	var out bytes.Buffer
+	u := UI{
+		runner: diagnosticRunner{
+			tokenRunner: tokenRunner{usage: s},
+			status:      llm.CacheComparisonRequested,
+			diag:        &llm.ResponsesCacheDiagnostics{Type: "cache_hit"},
+			recent:      recent,
+		},
+		view: TerminalView{display: newHistoryWriter(&out)},
+	}
+	u.handleUsageCommand([]string{"/usage"})
+	report := out.String()
+	for _, want := range []string{
+		"Recent requests (last 5):",
+		`#3 gpt-6.2-sol: input=4000, cached=0, cache-write=3800, diag="cache_miss" ("tools_changed")`,
+		`#4 gpt-6.2-sol: input=4200, cached=3800, cache-write=unknown, diag="cache_hit"`,
+		`#5 qwen3.6-plus: input=1000, cached=700, cache-write=100, uncached=200`,
+		`#6 gpt-6.2-sol: input=0, cached=0, cache-write=0, uncached=0`,
+		`#7 llama3: input=unknown, cached=unknown, cache-write=unknown [failed]`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("missing %q in report:\n%s", want, report)
+		}
+	}
+	if strings.Contains(strings.ToLower(report), "hit rate") {
+		t.Fatalf("report uses forbidden rate language:\n%s", report)
+	}
+	if got := formatRecentUsage(nil); got != "" {
+		t.Fatalf("empty recent usage = %q, want empty", got)
 	}
 }
 
