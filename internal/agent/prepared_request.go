@@ -275,7 +275,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		// The restored positions describe the durable transcript. Insertions
 		// start with fresh input after the restored messages.
 		messages[0].Content += restored
-		trackThinking := llm.SupportsConfigUpdate(a.model)
+		trackThinking := llm.SupportsConfigUpdateFor(a.provider, a.model)
 		defaultThinking := ""
 		if trackThinking {
 			defaultThinking = thinkingCapability(a.provider, a.model).Default

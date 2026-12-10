@@ -196,7 +196,8 @@ default) and by Gemini's OpenAI-compatible proxy.
   On official GPT-6+ routes, mid-conversation thinking changes keep top-level
   `reasoning.effort` fixed at the conversation baseline and append a
   `{"type":"configuration_update","reasoning":{"effort":"..."}}` input item
-  in place (falling back once to top-level effort on a 400 rejection).
+  in place (falling back to top-level effort on a 400 rejection and
+  remembering the model as unsupported so later turns do not re-emit it).
   Encrypted reasoning items in the response output are replayed on
   subsequent turns.
 - **Temperature:** omitted for reasoning-capable models, sent otherwise,
@@ -893,7 +894,9 @@ echoes `x-codex-turn-state` when present. `store:false` and `stream:true`
 remain required on SIWC. A 400 cache-field rejection is retried once without
 the rejected `prompt_cache_*` fields, keeping the developer-message shape so
 the reusable prefix stays byte-identical. A 400 rejecting
-`configuration_update` is retried once using top-level `reasoning.effort`.
+`configuration_update` is retried once using top-level `reasoning.effort`, and
+the provider remembers that model as unsupported so later turns send top-level
+effort directly without re-emitting `configuration_update`.
 Other 400s are not retried.
 
 Sources: [SIWC models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
@@ -907,8 +910,15 @@ Validation is structural and offline: endpoint/model gating, continuation prefix
 stability, images, opaque replay, empty keys and rejection behavior. No live cache
 rate or improvement over Codex has been established. Measure matched real sessions
 with `sum(cached_tokens) / sum(input_tokens)`, separately report cold and repeated
-turns, and retain missing-usage coverage and latency. A 97% OpenCode result on a
-different model/workload is not a directly comparable target. See
+turns, and retain missing-usage coverage and latency. Note that on GPT-6.2+
+(and any model following GPT-6.2+ Responses behavior), top-level `instructions`
+are billed as uncached input even when repeated; request-only learning/recovery
+guidance routed there therefore lowers the measured `cached_tokens / input_tokens`
+ratio without implying broken prefix matching, while reusable guidance stays in
+the leading developer input message. An aggregate ratio alone cannot diagnose
+misses without per-request `cached_tokens`/`cache_write_tokens` and cache
+diagnostics (see `/usage`'s rolling last-five-requests breakdown). A 97% OpenCode
+result on a different model/workload is not a directly comparable target. See
 [cachebench](cachebench.md) for synthetic measurement and its limitations.
 
 ## Codex static comparison (gpt-6.x SIWC, no live calls)

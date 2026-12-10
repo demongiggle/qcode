@@ -348,6 +348,13 @@ type ThinkingProvider interface {
 	ThinkingCapability(model string) ThinkingCapability
 }
 
+// ConfigUpdateProvider is optional. Providers that speak Responses can report
+// whether a model currently accepts inline configuration_update items (for
+// example returning false after a 400 fallback on that route/model).
+type ConfigUpdateProvider interface {
+	SupportsConfigUpdate(model string) bool
+}
+
 // ModelMetadataProvider optionally discovers thinking controls for one selected
 // model. A failed lookup leaves the provider's default behavior available.
 type ModelMetadataProvider interface {

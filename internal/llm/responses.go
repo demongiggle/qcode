@@ -117,7 +117,7 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 	}
 	build := func(in Request, key string, allowCacheOptions bool) map[string]any {
 		opts := in.ResponsesOptions()
-		useConfigUpdate := official && SupportsConfigUpdate(in.Model) && opts.UseBaselineThinking
+		useConfigUpdate := p.SupportsConfigUpdate(in.Model) && opts.UseBaselineThinking
 		items := chatGPTCacheInputWithConfig(instructions, rest, useConfigUpdate)
 		if opts.RequestOnlyInstructions != "" && !afterInput {
 			items = append(items, responsesMessage("developer", opts.RequestOnlyInstructions, nil))
@@ -152,7 +152,7 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 	cacheOpts, _ := firstBody["prompt_cache_options"].(map[string]any)
 	_, usedComparison := cacheOpts["comparison_response_id"]
 	_, usedTTL := cacheOpts["ttl"]
-	usedConfigUpdate := official && SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
+	usedConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
 	payload, err := json.Marshal(firstBody)
 	if err != nil {
 		return Response{}, err
@@ -211,6 +211,7 @@ func (p *openAIProvider) completeOpenAIResponses(ctx context.Context, input Requ
 		return retry, retryErr
 	}
 	if usedConfigUpdate && isResponsesConfigUpdateRejection(status.statusCode, status.body) {
+		p.configUpdate.markUnsupported(input.Model)
 		cleanInput := input
 		cleanOpts := input.ResponsesOptions()
 		cleanOpts.UseBaselineThinking = false

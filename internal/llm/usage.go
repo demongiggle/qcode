@@ -65,6 +65,61 @@ type SessionUsage struct {
 	LegacyUncertain bool `json:"legacy_uncertain"`
 }
 
+// RequestUsage captures a presence-aware usage snapshot for one completed or
+// failed model request so /usage can render a rolling recent-requests breakdown
+// alongside session totals. Pointer fields in Usage preserve unknown (nil)
+// separately from explicit reported zero.
+type RequestUsage struct {
+	Index            int
+	Model            string
+	Usage            *Usage
+	Failed           bool
+	ComparisonStatus CacheComparisonStatus
+	CacheDiagnostics *ResponsesCacheDiagnostics
+}
+
+// Clone returns a deep copy of u, preserving nil pointers as unknown.
+func (u *Usage) Clone() *Usage {
+	if u == nil {
+		return nil
+	}
+	cloneInt := func(p *int) *int {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	return &Usage{
+		InputTokens:         cloneInt(u.InputTokens),
+		OutputTokens:        cloneInt(u.OutputTokens),
+		CacheReadTokens:     cloneInt(u.CacheReadTokens),
+		CacheWriteTokens:    cloneInt(u.CacheWriteTokens),
+		UncachedInputTokens: cloneInt(u.UncachedInputTokens),
+		ReasoningTokens:     cloneInt(u.ReasoningTokens),
+	}
+}
+
+// Clone returns a deep copy of d, preserving nil pointers as unknown.
+func (d *ResponsesCacheDiagnostics) Clone() *ResponsesCacheDiagnostics {
+	if d == nil {
+		return nil
+	}
+	cloneInt := func(p *int) *int {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	return &ResponsesCacheDiagnostics{
+		Type:                     d.Type,
+		Reason:                   d.Reason,
+		ComparisonReusableTokens: cloneInt(d.ComparisonReusableTokens),
+		CacheMissedTokens:        cloneInt(d.CacheMissedTokens),
+	}
+}
+
 // IntPtr returns a pointer to n for explicit reported counts in tests and
 // adapters. Use nil for unknown/unreported.
 func IntPtr(n int) *int { return &n }

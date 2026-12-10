@@ -378,6 +378,39 @@ func TestChatGPTConfigUpdatePreservesTopLevelReasoningAndFallback(t *testing.T) 
 		if strings.Contains(string(secondInput), "configuration_update") {
 			t.Fatalf("retry leaked configuration_update: %s", secondInput)
 		}
+		if SupportsConfigUpdateFor(p, "gpt-6.2-sol") {
+			t.Fatal("expected provider to remember configuration_update unsupported for gpt-6.2-sol")
+		}
+		if !SupportsConfigUpdateFor(p, "gpt-6.3-sol") {
+			t.Fatal("expected other GPT-6+ models to keep configuration_update support")
+		}
+		// A later turn on the same provider/model must skip configuration_update
+		// immediately without hitting another 400 fallback.
+		resp2, err := p.Complete(context.Background(), Request{
+			Model:    "gpt-6.2-sol",
+			Thinking: "high",
+			Messages: []Message{
+				{Role: "user", Content: "turn 1"},
+				{Role: RoleConfigurationUpdate, Content: "high"},
+				{Role: "user", Content: "turn 2"},
+				{Role: "assistant", Content: "ok"},
+				{Role: "user", Content: "turn 3"},
+			},
+			Responses: &ResponsesOptions{
+				BaselineThinking:    "low",
+				UseBaselineThinking: true,
+			},
+		}, nil)
+		if err != nil || calls != 3 || resp2.Message.Content != "ok" {
+			t.Fatalf("later turn err=%v calls=%d content=%q", err, calls, resp2.Message.Content)
+		}
+		if r, _ := bodies[2]["reasoning"].(map[string]any); r["effort"] != "high" {
+			t.Fatalf("later turn top-level effort = %v, want high", r)
+		}
+		thirdInput, _ := json.Marshal(bodies[2]["input"])
+		if strings.Contains(string(thirdInput), "configuration_update") {
+			t.Fatalf("later turn re-emitted configuration_update: %s", thirdInput)
+		}
 	})
 }
 

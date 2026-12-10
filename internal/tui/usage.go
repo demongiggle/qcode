@@ -155,6 +155,54 @@ func formatUsageReport(s llm.SessionUsage) string {
 	return strings.Join(lines, "\n")
 }
 
+func formatOptionalTokenCount(value int, ok bool) string {
+	if !ok {
+		return "unknown"
+	}
+	return fmt.Sprintf("%d", value)
+}
+
+// formatRecentUsage renders up to the last five requests alongside session
+// totals so /usage can distinguish cold writes, small inputs, and repeated
+// cache misses. Unknown/unreported values stay "unknown", never "0".
+func formatRecentUsage(recent []llm.RequestUsage) string {
+	if len(recent) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(recent)+1)
+	lines = append(lines, fmt.Sprintf("  Recent requests (last %d):", len(recent)))
+	for _, rec := range recent {
+		label := fmt.Sprintf("#%d", rec.Index)
+		if rec.Model != "" {
+			label += " " + rec.Model
+		}
+		in, okIn := rec.Usage.KnownInput()
+		cr, okCr := rec.Usage.KnownCacheRead()
+		cw, okCw := rec.Usage.KnownCacheWrite()
+		parts := []string{
+			"input=" + formatOptionalTokenCount(in, okIn),
+			"cached=" + formatOptionalTokenCount(cr, okCr),
+			"cache-write=" + formatOptionalTokenCount(cw, okCw),
+		}
+		if uc, okUc := rec.Usage.KnownUncached(); okUc {
+			parts = append(parts, fmt.Sprintf("uncached=%d", uc))
+		}
+		if rec.CacheDiagnostics != nil && rec.CacheDiagnostics.Type != "" {
+			diag := fmt.Sprintf("%q", rec.CacheDiagnostics.Type)
+			if rec.CacheDiagnostics.Reason != "" {
+				diag += fmt.Sprintf(" (%q)", rec.CacheDiagnostics.Reason)
+			}
+			parts = append(parts, "diag="+diag)
+		}
+		line := fmt.Sprintf("    %s: %s", label, strings.Join(parts, ", "))
+		if rec.Failed {
+			line += " [failed]"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // handleUsageCommand prints the detailed usage view for the active agent. It
 // performs no writes and never touches manager configuration, so it is safe
 // to run while that agent is working.
@@ -175,6 +223,13 @@ func (u *UI) handleUsageCommand(fields []string) {
 		status, diag := source.LastCacheComparison()
 		if summary := status.Summary(diag); summary != "" {
 			report += "\n  Last cache comparison: " + summary
+		}
+	}
+	if source, ok := u.runner.(interface {
+		RecentUsage() []llm.RequestUsage
+	}); ok {
+		if recent := formatRecentUsage(source.RecentUsage()); recent != "" {
+			report += "\n" + recent
 		}
 	}
 	u.view.PrintSystemMessage(report)

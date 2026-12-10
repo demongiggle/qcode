@@ -394,6 +394,7 @@ func TestOpenAIResponsesConfigUpdatePreservesTopLevelReasoningAndFallback(t *tes
 	client := recordingClient(t, []*http.Response{
 		errResponse("unsupported item type configuration_update"),
 		okResponse(responsesCompletedStream),
+		okResponse(responsesCompletedStream),
 	}, &captured)
 	p := newResponsesProvider(t, "", responsesMeta("gpt-6.2-sol"), client)
 	resp, err := p.Complete(context.Background(), Request{
@@ -425,6 +426,40 @@ func TestOpenAIResponsesConfigUpdatePreservesTopLevelReasoningAndFallback(t *tes
 	}
 	if strings.Contains(string(captured[1].rawBody), "configuration_update") {
 		t.Fatalf("retry leaked configuration_update: %s", captured[1].rawBody)
+	}
+	if SupportsConfigUpdateFor(p, "gpt-6.2-sol") {
+		t.Fatal("expected provider to remember configuration_update unsupported for gpt-6.2-sol")
+	}
+	if !SupportsConfigUpdateFor(p, "gpt-6.3-sol") {
+		t.Fatal("expected other GPT-6+ models to keep configuration_update support")
+	}
+	// A later turn on the same provider/model must not send configuration_update
+	// again and must succeed on a single HTTP request.
+	resp2, err := p.Complete(context.Background(), Request{
+		Model:    "gpt-6.2-sol",
+		Thinking: "high",
+		Messages: []Message{
+			{Role: "system", Content: "durable"},
+			{Role: "user", Content: "turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: RoleConfigurationUpdate, Content: "high"},
+			{Role: "user", Content: "turn 2"},
+			{Role: "assistant", Content: "hi"},
+			{Role: "user", Content: "turn 3"},
+		},
+		Responses: &ResponsesOptions{
+			BaselineThinking:    "low",
+			UseBaselineThinking: true,
+		},
+	}, nil)
+	if err != nil || resp2.Message.Content != "hi" || len(captured) != 3 {
+		t.Fatalf("later turn err=%v content=%q calls=%d", err, resp2.Message.Content, len(captured))
+	}
+	if r, _ := captured[2].body["reasoning"].(map[string]any); r["effort"] != "high" {
+		t.Fatalf("later turn top-level reasoning = %v, want high", r)
+	}
+	if strings.Contains(string(captured[2].rawBody), "configuration_update") {
+		t.Fatalf("later turn re-emitted configuration_update: %s", captured[2].rawBody)
 	}
 }
 

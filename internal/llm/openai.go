@@ -26,6 +26,15 @@ type openAIProvider struct {
 	userAgent    string
 	sessionID    string
 	modelMeta    *ProviderModelMeta
+	configUpdate configUpdateFallback
+}
+
+var _ ConfigUpdateProvider = (*openAIProvider)(nil)
+
+// SupportsConfigUpdate reports whether this provider route/model currently
+// accepts inline Responses configuration_update items.
+func (p *openAIProvider) SupportsConfigUpdate(model string) bool {
+	return p.name == "openai" && IsOfficialOpenAIEndpoint(p.baseURL) && SupportsConfigUpdate(model) && !p.configUpdate.isUnsupported(model)
 }
 
 // SessionIdentity preserves the non-secret routing identity used by OpenCode Go.

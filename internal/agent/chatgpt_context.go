@@ -103,6 +103,20 @@ func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTCon
 				}
 			}
 		}
+	} else if h.hasThinkingBaseline {
+		// configuration_update is disabled or unsupported for this route: drop
+		// any recorded reasoningEffort items so later turns do not re-emit
+		// RoleConfigurationUpdate or retain stale baseline thinking state.
+		kept := make([]contextInsertion, 0, len(h.updates))
+		for _, u := range h.updates {
+			if u.reasoningEffort == "" {
+				kept = append(kept, u)
+			}
+		}
+		h.updates = kept
+		h.hasThinkingBaseline = false
+		h.baseThinking = ""
+		h.lastThinking = ""
 	}
 
 	if len(h.updates) == 0 {

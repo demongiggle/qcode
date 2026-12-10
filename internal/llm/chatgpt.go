@@ -49,6 +49,7 @@ type chatGPTProvider struct {
 	registerSecrets func(...string)
 	thinkingMu      sync.RWMutex
 	thinkingModels  map[string]ThinkingCapability
+	configUpdate    configUpdateFallback
 	legacyMu        sync.Mutex
 	legacySessionID string
 	legacyTurnState string
@@ -56,8 +57,15 @@ type chatGPTProvider struct {
 
 var (
 	_ ThinkingProvider      = (*chatGPTProvider)(nil)
+	_ ConfigUpdateProvider  = (*chatGPTProvider)(nil)
 	_ ContextWindowProvider = (*chatGPTProvider)(nil)
 )
+
+// SupportsConfigUpdate reports whether this provider route/model currently
+// accepts inline Responses configuration_update items.
+func (p *chatGPTProvider) SupportsConfigUpdate(model string) bool {
+	return IsOfficialOpenAIEndpoint(p.baseURL) && SupportsConfigUpdate(model) && !p.configUpdate.isUnsupported(model)
+}
 
 // ThinkingCapability uses account catalog metadata when available, then the
 // bundled Codex catalog. Unknown models remain usable without invented tiers.
@@ -368,7 +376,7 @@ func (p *chatGPTProvider) Complete(ctx context.Context, input Request, onText St
 func (p *chatGPTProvider) buildCodexBody(input Request, instructions string, rest []Message, useCache bool) map[string]any {
 	options := input.ResponsesOptions()
 	official := IsOfficialOpenAIEndpoint(p.baseURL)
-	useConfigUpdate := official && SupportsConfigUpdate(input.Model) && options.UseBaselineThinking
+	useConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking
 	// Durable instructions lead the replayable history for implicit caching.
 	items := chatGPTCacheInputWithConfig(instructions, rest, useConfigUpdate)
 	topLevelInstructions := ""
@@ -464,6 +472,44 @@ func usesAutomaticCacheRouting(model string) bool {
 // mid-conversation without mutating top-level reasoning.effort.
 func SupportsConfigUpdate(model string) bool {
 	return gptModelAtLeast(model, 6, 0)
+}
+
+// SupportsConfigUpdateFor reports whether provider/model currently accepts
+// inline Responses configuration_update items. Providers implementing
+// ConfigUpdateProvider can disable it dynamically after a 400 fallback.
+func SupportsConfigUpdateFor(provider Provider, model string) bool {
+	if typed, ok := provider.(ConfigUpdateProvider); ok {
+		return typed.SupportsConfigUpdate(model)
+	}
+	return SupportsConfigUpdate(model)
+}
+
+type configUpdateFallback struct {
+	mu          sync.RWMutex
+	unsupported map[string]bool
+}
+
+func normalizeConfigUpdateModel(model string) string {
+	return strings.ToLower(strings.TrimSpace(model))
+}
+
+func (c *configUpdateFallback) isUnsupported(model string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.unsupported[normalizeConfigUpdateModel(model)]
+}
+
+func (c *configUpdateFallback) markUnsupported(model string) {
+	key := normalizeConfigUpdateModel(model)
+	if key == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.unsupported == nil {
+		c.unsupported = map[string]bool{}
+	}
+	c.unsupported[key] = true
+	c.mu.Unlock()
 }
 
 func isResponsesConfigUpdateRejection(statusCode int, body string) bool {
@@ -592,7 +638,7 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 	cacheOpts, _ := body["prompt_cache_options"].(map[string]any)
 	_, usedComparison := cacheOpts["comparison_response_id"]
 	_, usedTTL := cacheOpts["ttl"]
-	usedConfigUpdate := IsOfficialOpenAIEndpoint(p.baseURL) && SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
+	usedConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return Response{}, err
@@ -652,6 +698,7 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 		return retry, err
 	}
 	if usedConfigUpdate && isResponsesConfigUpdateRejection(status.statusCode, status.body) {
+		p.configUpdate.markUnsupported(input.Model)
 		cleanInput := input
 		cleanOpts := input.ResponsesOptions()
 		cleanOpts.UseBaselineThinking = false

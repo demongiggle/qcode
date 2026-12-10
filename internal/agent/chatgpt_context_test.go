@@ -447,3 +447,104 @@ func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
 		t.Fatalf("clearing thinking did not emit default effort update: %+v", out3[len(out3)-2:])
 	}
 }
+
+type rejectConfigUpdateTransport struct {
+	requests []chatGPTWireRequest
+}
+
+func (s *rejectConfigUpdateTransport) Do(r *http.Request) (*http.Response, error) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	var req chatGPTWireRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	s.requests = append(s.requests, req)
+	if bytes.Contains(raw, []byte(`"type":"configuration_update"`)) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"unsupported item type configuration_update"}}`)),
+		}, nil
+	}
+	body := `data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":100,"output_tokens":5}}}` + "\n\n"
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestMidConversationThinkingFallbackPersistsAcrossTurns(t *testing.T) {
+	for _, providerKind := range []string{"chatgpt", "openai"} {
+		t.Run(providerKind, func(t *testing.T) {
+			transport := &rejectConfigUpdateTransport{}
+			var p llm.Provider
+			var err error
+			if providerKind == "chatgpt" {
+				tokens := filepath.Join(t.TempDir(), "oauth.json")
+				if err := chatgptoauth.Save(tokens, chatgptoauth.Tokens{ClientID: "oaiapp_test", ExtAgentHostID: "urn:uuid:test", AccessToken: "test", RefreshToken: "test-refresh", ExpiresAt: time.Now().Add(time.Hour).Unix()}); err != nil {
+					t.Fatal(err)
+				}
+				p, err = llm.New("chatgpt", llm.Config{HTTP: transport, ChatGPTOAuthPath: tokens})
+			} else {
+				meta := &llm.ProviderModelMeta{
+					Version:  llm.ProviderModelMetaVersion,
+					Provider: "openai",
+					Models: map[string]llm.ProviderModelOptions{
+						"gpt-6.2-sol": {Effort: []string{"low", "medium", "high"}},
+					},
+				}
+				p, err = llm.New("openai", llm.Config{APIKey: "sk-test", HTTP: transport, ModelMeta: meta})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := NewWithSystem(p, "gpt-6.2-sol", &context79Toolset{cwd: "/project"}, trace.New(io.Discard, false), io.Discard, 4, "durable")
+			if err := a.setThinking("low"); err != nil {
+				t.Fatal(err)
+			}
+			// Turn 1: initial baseline thinking=low (1 HTTP call).
+			if err := a.Run(context.Background(), "turn 1"); err != nil {
+				t.Fatal(err)
+			}
+			// Turn 2: change thinking to high -> sends configuration_update (400),
+			// retries once with top-level effort=high (2 HTTP calls).
+			if err := a.setThinking("high"); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Run(context.Background(), "turn 2"); err != nil {
+				t.Fatal(err)
+			}
+			// Turn 3: same thinking=high -> must NOT re-emit configuration_update
+			// and must succeed in 1 HTTP call.
+			if err := a.Run(context.Background(), "turn 3"); err != nil {
+				t.Fatal(err)
+			}
+			// Turn 4: change thinking again to medium -> still uses top-level
+			// effort=medium in 1 HTTP call with no configuration_update.
+			if err := a.setThinking("medium"); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Run(context.Background(), "turn 4"); err != nil {
+				t.Fatal(err)
+			}
+			// Expected HTTP requests: 1 (turn 1) + 2 (turn 2 reject+retry) + 1 (turn 3) + 1 (turn 4) = 5.
+			if len(transport.requests) != 5 {
+				t.Fatalf("requests = %d, want 5", len(transport.requests))
+			}
+			wantEfforts := []string{"low", "low", "high", "high", "medium"}
+			for i, want := range wantEfforts {
+				if r := transport.requests[i].Reasoning; r == nil || r.Effort != want {
+					t.Fatalf("request %d top-level reasoning = %+v, want effort=%s", i, r, want)
+				}
+			}
+			// Only request 1 (turn 2's initial attempt) may contain configuration_update.
+			for i, r := range transport.requests {
+				encoded, _ := json.Marshal(r.Input)
+				hasCfg := bytes.Contains(encoded, []byte("configuration_update"))
+				if hasCfg != (i == 1) {
+					t.Fatalf("request %d has configuration_update=%v, want %v: %s", i, hasCfg, i == 1, encoded)
+				}
+			}
+		})
+	}
+}
