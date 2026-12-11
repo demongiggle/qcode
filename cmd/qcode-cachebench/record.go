@@ -72,22 +72,25 @@ func turnLabel(turn int) string {
 func protocolFor(provider, route string) string {
 	switch provider {
 	case "openai":
-		return "responses"
+		if route == "" {
+			return "responses"
+		}
+		fallthrough
+	case "opencode-go":
+		switch route {
+		case "chat/completions":
+			return "chat_completions"
+		case "messages":
+			return "anthropic_messages"
+		case "responses":
+			return "responses"
+		default:
+			return "unknown"
+		}
 	case "chatgpt":
 		return "responses"
 	case "ollama":
 		return "ollama_chat"
-	case "opencode-go":
-		switch route {
-		case "responses":
-			return "responses"
-		case "messages":
-			return "anthropic_messages"
-		case "chat/completions":
-			return "chat_completions"
-		default:
-			return "unknown"
-		}
 	default:
 		return "unknown"
 	}

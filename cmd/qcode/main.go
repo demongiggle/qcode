@@ -159,7 +159,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	flags.BoolVar(&opts.jsonEvents, "json-events", false, "emit action events as JSON Lines")
 	flags.BoolVar(&opts.verbose, "verbose", false, "one-shot mode: print trace and activity events on stderr (hidden by default)")
 	flags.BoolVar(&opts.listProviders, "list-providers", false, "list built-in providers and configured instances")
-	flags.BoolVar(&opts.updateModelMeta, "update-model-meta", false, "refresh provider thinking choices from Models.dev and exit")
+	flags.BoolVar(&opts.updateModelMeta, "update-model-meta", false, "refresh thinking choices and context limits from Models.dev and exit")
 	flags.BoolVar(&opts.showVersion, "version", false, "print version")
 	flags.BoolVar(&opts.demo, "demo", false, "run without an LLM or real tool execution")
 	flags.BoolVar(&opts.sandbox, "sandbox", false, "isolate tools with bubblewrap (Linux only)")

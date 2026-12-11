@@ -31,9 +31,7 @@ func init() {
 	}, newGemini)
 }
 
-// Gemini uses Google's OpenAI-compatible Chat Completions endpoint, but has
-// model-specific reasoning controls and needs tool-call thought signatures
-// replayed in Google's extension field.
+// Gemini uses native GenerateContent by default and discovers proxy protocols.
 func newGemini(config Config) (Provider, error) {
 	provider, err := newOpenAICompatible(config, geminiBaseURL, "gemini", "", "")
 	if err != nil {
@@ -81,20 +79,21 @@ func (p *openAIProvider) geminiThinkingCapability(model string) ThinkingCapabili
 	}
 	model = normalizeGeminiModelID(model)
 
-	// Only exact model IDs with locally documented Gemini effort mappings may
-	// expose thinking controls. Models.dev metadata can narrow these choices,
-	// but must never create controls for an unrecognized model or add levels
-	// outside Google's documented mapping for that exact model.
-	capability, ok := geminiThinkingCatalog[model]
-	if !ok {
-		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
+	capability, known := geminiThinkingCatalog[model]
+	var options ProviderModelOptions
+	var exists bool
+	if p.modelMeta != nil && p.modelMeta.Provider == "gemini" && geminiUseNative(p) {
+		options, exists = p.modelMeta.Models[model]
 	}
-	if p.modelMeta == nil || p.modelMeta.Provider != "gemini" {
-		capability.Levels = append([]string(nil), capability.Levels...)
-		return capability
+	if info, ok := p.catalogInfo(model); ok && len(info.options.Effort) > 0 {
+		options, exists = info.options, true
 	}
-
-	options, exists := p.modelMeta.Models[model]
+	if !known {
+		if !exists || len(options.Effort) == 0 {
+			return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
+		}
+		return syncedThinkingCapability(ThinkingCapability{RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone}, options)
+	}
 	if !exists || len(options.Effort) == 0 {
 		// Metadata may be absent when loading failed or did not report this
 		// model. Retain the conservative, exact-model built-in mapping rather
@@ -161,7 +160,7 @@ func (p *openAIProvider) geminiValidateThinking(model, level string) error {
 	if level == "" {
 		return nil
 	}
-	if !validThinkingLevel(p.geminiThinkingCapability(model), level) {
+	if !validThinkingLevel(p.ThinkingCapability(model), level) {
 		return fmt.Errorf("thinking level %q is not supported by model %q", level, model)
 	}
 	return nil

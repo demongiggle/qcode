@@ -60,7 +60,7 @@ func errResponse(message string) *http.Response {
 
 func newResponsesProvider(t *testing.T, baseURL string, meta *ProviderModelMeta, client HTTPDoer) *openAIProvider {
 	t.Helper()
-	provider, err := newOpenAI(Config{BaseURL: baseURL, APIKey: "sk-test", HTTP: client, ModelMeta: meta})
+	provider, err := newOpenAI(Config{BaseURL: baseURL, APIKey: "sk-test", HTTP: legacyCatalogClient(client), ModelMeta: meta})
 	if err != nil {
 		t.Fatal(err)
 	}

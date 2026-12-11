@@ -147,7 +147,7 @@ func TestCustomOpenAIBaseURLOmitsKey(t *testing.T) {
 		io.WriteString(w, responsesCompletedStream)
 	}))
 	defer server.Close()
-	provider, err := newOpenAI(Config{BaseURL: server.URL, HTTP: server.Client()})
+	provider, err := newOpenAI(Config{BaseURL: server.URL, HTTP: legacyCatalogClient(server.Client())})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -232,3 +232,25 @@ func metadataResponse(status int, body string) *http.Response {
 		Body:       io.NopCloser(strings.NewReader(body)),
 	}
 }
+
+func TestStaleModelMetadataRefresh(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	cached := EmptyProviderModelMeta("openai")
+	cached.FetchedAt = "2020-01-01T00:00:00Z"
+	cached.Models["old"] = ProviderModelOptions{Context: 123}
+	if err := writeProviderModelMeta(path, cached); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := LoadProviderModelMeta(context.Background(), path, "openai", metadataDoer(func(*http.Request) (*http.Response, error) {
+		return metadataResponse(http.StatusServiceUnavailable, "offline"), nil
+	}))
+	if err != nil || stale.Models["old"].Context != 123 {
+		t.Fatalf("stale metadata unavailable: %v %v", stale, err)
+	}
+	updated, err := LoadProviderModelMeta(context.Background(), path, "openai", metadataDoer(func(*http.Request) (*http.Response, error) {
+		return metadataResponse(http.StatusOK, `{"openai":{"models":{"new":{"limit":{"context":98765},"reasoning_options":[{"type":"effort","values":["low","high"]}]}}}}`), nil
+	}))
+	if err != nil || updated.Models["new"].Context != 98765 || len(updated.Models["new"].Effort) != 2 {
+		t.Fatalf("refresh failed: %v %v", updated, err)
+	}
+}

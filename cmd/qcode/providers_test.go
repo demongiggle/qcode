@@ -514,6 +514,10 @@ func TestCLISelectsAndListsNamedInstance(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
 		if r.URL.Path != "/responses" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}

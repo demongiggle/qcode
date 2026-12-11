@@ -137,6 +137,7 @@ func (p *ollamaCloudProvider) requestJSON(ctx context.Context, method, path stri
 }
 
 type ollamaCloudModel struct {
+	Capabilities  *[]string       `json:"capabilities"`
 	Name          string          `json:"name"`
 	Model         string          `json:"model"`
 	Thinking      json.RawMessage `json:"thinking"`
@@ -181,33 +182,7 @@ func (m ollamaCloudModel) metadata() ollamaCloudMetadata {
 			}
 		}
 	}
-	var controls struct {
-		Values  []any `json:"values"`
-		Default any   `json:"default"`
-	}
-	thinking := ollamaCloudThinking{}
-	if json.Unmarshal(m.Thinking, &controls) == nil {
-		thinking.values = make(map[string]any)
-		for _, value := range controls.Values {
-			label := ollamaCloudThinkingLabel(value)
-			if _, exists := thinking.values[label]; label == "" || exists {
-				continue
-			}
-			thinking.capability.Levels = append(thinking.capability.Levels, label)
-			thinking.values[label] = value
-			if value != false {
-				thinking.capability.Supported = true
-			}
-		}
-		if _, ok := thinking.values[ollamaCloudThinkingLabel(controls.Default)]; ok {
-			thinking.capability.Default = ollamaCloudThinkingLabel(controls.Default)
-		}
-		// Even a single advertised setting can be selected instead of the
-		// implicit default. A lone false value means thinking is unsupported.
-		thinking.capability.Adjustable = thinking.capability.Supported
-		thinking.capability.RequestFormat = ThinkingRequestOllamaThink
-		thinking.capability.ReplayFormat = ThinkingReplayNone
-	}
+	thinking := parseOllamaThinking(m.Thinking, m.Capabilities)
 	return ollamaCloudMetadata{thinking: thinking, capacity: capacity}
 }
 

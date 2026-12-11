@@ -128,11 +128,10 @@ func (p *ollamaProvider) Models(ctx context.Context) ([]string, error) {
 			continue
 		}
 		models = append(models, model.Name)
-		existing := p.metadata(model.Name)
-		if existing.showTried {
-			continue
-		}
 		if model.Capabilities == nil && len(model.Thinking) == 0 {
+			if p.metadata(model.Name).showTried {
+				continue
+			}
 			// Older Ollama versions omit capabilities from /api/tags.
 			// Enrich from /api/show when available.
 			if shown, ok := p.showModelMetadata(ctx, model.Name); ok {

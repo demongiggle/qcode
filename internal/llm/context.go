@@ -17,6 +17,9 @@ import (
 var contextCatalog []byte
 
 func (p *openAIProvider) ContextWindow(_ context.Context, model string) (int, error) {
+	if info, ok := p.catalogInfo(model); ok && info.context > 0 {
+		return info.context, nil
+	}
 	// A custom endpoint may impose different limits even for familiar model IDs.
 	// Gemini official covers both the OpenAI-compat shim and the native root.
 	if (p.name == "openai" && p.baseURL != "https://api.openai.com/v1") ||
@@ -30,6 +33,11 @@ func (p *openAIProvider) ContextWindow(_ context.Context, model string) (int, er
 	}
 	if p.name == "gemini" {
 		model = normalizeGeminiModelID(model)
+	}
+	if p.modelMeta != nil && p.modelMeta.Provider == p.name {
+		if limit := p.modelMeta.Models[model].Context; limit > 0 {
+			return limit, nil
+		}
 	}
 	return catalog[p.name][model], nil
 }

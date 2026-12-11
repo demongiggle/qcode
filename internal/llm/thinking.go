@@ -124,54 +124,52 @@ func (p *openAIProvider) ThinkingCapability(model string) ThinkingCapability {
 }
 
 func (p *openAIProvider) thinkingCapabilityForRoute(model, route string) ThinkingCapability {
-	if p.name == "gemini" {
+	none := ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
+	info, listed := p.catalogInfo(model)
+	if info.reasoning != nil && !*info.reasoning {
+		return none
+	}
+	if route != openCodeGoChatRoute && route != openCodeGoResponsesRoute && route != geminiNativeRoute {
+		return none
+	}
+	if p.name == "gemini" && route != openCodeGoResponsesRoute {
 		return p.geminiThinkingCapability(model)
 	}
-	if p.name == "openai" {
-		if p.baseURL != openAIBaseURL || p.modelMeta == nil || p.modelMeta.Provider != "openai" {
-			return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
-		}
-		options := p.modelMeta.Models[model]
-		if len(options.Effort) == 0 {
-			return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
-		}
-		levels := append([]string(nil), options.Effort...)
-		capability := ThinkingCapability{
-			Supported:     true,
-			Adjustable:    len(levels) > 1,
-			AlwaysOn:      len(levels) == 1,
-			Levels:        levels,
-			RequestFormat: ThinkingRequestResponsesReasoning,
-			ReplayFormat:  ThinkingReplayReasoningDetails,
-		}
-		if capability.AlwaysOn {
-			capability.Default = levels[0]
-		}
-		return capability
+	var options ProviderModelOptions
+	var hasOptions bool
+	if p.modelMeta != nil && p.modelMeta.Provider == p.name && DescribeProvider(p.name).UsesModelMetadata(p.baseURL) {
+		options, hasOptions = p.modelMeta.Models[model]
 	}
-	if p.name != "opencode-go" || !IsOfficialOpenCodeGoEndpoint(p.baseURL) {
-		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
+	if len(info.options.Effort) > 0 || info.options.Toggle {
+		options, hasOptions = info.options, true
 	}
-	capability, ok := openCodeGoThinkingCatalog[model]
-	// A catalog refresh may move an existing model to another protocol.
-	// Use the model-specific adapter only on the wire format it supports.
-	adapterRoute := openCodeGoChatRoute
-	if capability.RequestFormat == ThinkingRequestResponsesReasoning {
-		adapterRoute = openCodeGoResponsesRoute
+	var capability ThinkingCapability
+	if p.name == "opencode-go" && IsOfficialOpenCodeGoEndpoint(p.baseURL) {
+		capability = openCodeGoThinkingCatalog[model]
 	}
-	if !ok || route != adapterRoute {
-		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
-	}
-	if p.modelMeta != nil && p.modelMeta.Provider == "opencode-go" {
-		if options, exists := p.modelMeta.Models[model]; exists {
-			capability = syncedOpenCodeGoCapability(capability, options)
+	if !capability.Supported || (route == openCodeGoResponsesRoute) != (capability.RequestFormat == ThinkingRequestResponsesReasoning) {
+		if !hasOptions || (p.name == "opencode-go" && !listed) {
+			return none
 		}
+		switch {
+		case route == openCodeGoResponsesRoute && len(options.Effort) > 0:
+			capability = ThinkingCapability{RequestFormat: ThinkingRequestResponsesReasoning, ReplayFormat: ThinkingReplayReasoningDetails}
+		case route == openCodeGoChatRoute && len(options.Effort) > 0:
+			capability = ThinkingCapability{RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayReasoningContent}
+		case route == openCodeGoChatRoute && options.Toggle:
+			capability = ThinkingCapability{RequestFormat: ThinkingRequestObject, ReplayFormat: ThinkingReplayReasoningContent}
+		default:
+			return none
+		}
+	}
+	if hasOptions {
+		return syncedThinkingCapability(capability, options)
 	}
 	capability.Levels = append([]string(nil), capability.Levels...)
 	return capability
 }
 
-func syncedOpenCodeGoCapability(adapter ThinkingCapability, options ProviderModelOptions) ThinkingCapability {
+func syncedThinkingCapability(adapter ThinkingCapability, options ProviderModelOptions) ThinkingCapability {
 	choices := []string(nil)
 	if adapter.RequestFormat == ThinkingRequestObject {
 		if options.Toggle {

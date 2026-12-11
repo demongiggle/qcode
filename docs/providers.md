@@ -151,7 +151,7 @@ export OPENAI_API_KEY=...
 qcode --provider openai --model gpt-5
 ```
 
-The `openai` provider speaks the OpenAI Responses API (`POST /responses`)
+The `openai` provider defaults to the OpenAI Responses API (`POST /responses`)
 with API-key auth, full conversation history resend (`store: false`), and the
 same prompt-cache policy as the rest of qcode: `prompt_cache_key` is sent
 only on the official `https://api.openai.com/v1` endpoint (and is withheld
@@ -161,6 +161,13 @@ message while request-only guidance uses top-level `instructions` on GPT-6.2
 and later (otherwise a trailing developer message). `/usage` reports cache
 reads like the other routes; the Responses route additionally maps
 `input_tokens_details.cache_write_tokens` to `CacheWriteTokens`.
+
+For a custom OpenAI endpoint, qcode checks `GET {base}/models` for the exact
+model's `recommended_api`, `api`, or `supported_endpoints`. It can select
+Responses, Chat Completions, or Messages. For ID-only catalogs, qcode tries
+Responses first. If the endpoint is missing (a generic HTTP 404 or 405),
+qcode tries Chat Completions once and remembers a successful route for that
+model. Model-specific errors and stateful Responses requests skip this retry.
 
 ### Thinking levels
 
@@ -177,7 +184,7 @@ qcode --provider openai --update-model-meta
 
 Only exact model IDs with catalog effort options get thinking support; models
 with multiple choices show the thinking selector. Custom OpenAI-compatible
-base URLs do not load this metadata and retain their existing behavior. Ollama
+base URLs use the gateway’s own model metadata. Ollama
 continues to discover installed-model thinking support from its local API.
 
 ## Gemini
@@ -185,9 +192,10 @@ continues to discover installed-model thinking support from its local API.
 Gemini is a separate provider identity that uses Google's native
 GenerateContent API, by default at
 `https://generativelanguage.googleapis.com/v1beta`.
-Custom `base_url` proxies keep the OpenAI-compatible Chat Completions wire
-(`.../v1beta/openai` + `/chat/completions`); official endpoints use
-`:streamGenerateContent` with `x-goog-api-key`. It can be selected
+qcode recognizes native Gemini proxies by their `models[].name` entries.
+It uses `:streamGenerateContent` with `x-goog-api-key` for native requests.
+Proxies that list IDs in `data[]` default to Chat Completions and can
+advertise a protocol for each model. It can be selected
 at startup or switched to in the terminal UI without occupying the OpenAI
 provider slot:
 
@@ -215,15 +223,10 @@ includes `gemini`, and `/provider gemini` discovers models through the
 native `GET /v1beta/models` endpoint (proxies use compat `/models`). `qcode --provider gemini --update-model-meta`
 refreshes the per-user thinking metadata cache.
 
-Google's compatible `/models` endpoint returns model IDs but does not certify
-chat or tool capability. qcode filters known embedding-only IDs (including the
-`gemini-embedding-*` family) from the picker, but other IDs may still be
-unavailable for chat or tool calling, and availability varies by key/account.
-Unknown IDs are not assigned inferred thinking capabilities. An explicitly
-configured model may still fail if the API does not support GenerateContent
-for it. qcode does not add OAuth, audio UI, or Vertex ADC; native
-GenerateContent (system_instruction/contents/tools/thinkingConfig/usageMetadata)
-is the official route, OpenAI-compat remains only for custom proxies.
+qcode follows native model catalog pages and reads `inputTokenLimit`.
+When `supportedGenerationMethods` is present, the picker includes models
+advertising GenerateContent or its streaming variant. An ID alone gives
+no information about tool support.
 
 ### Gemini thinking levels
 
@@ -241,8 +244,8 @@ documented efforts (for example `minimal`, `low`, `medium`, `high` for
 (default), and `xhigh`. `minimal` is not supported on any Gemini 4 model and
 is rejected by the API with 400 INVALID_ARGUMENT. Model IDs prefixed with
 `models/` (as returned by the live `/models` endpoint) are normalized before
-lookup. Metadata can narrow these documented choices, but does not create
-capabilities for unknown models. With no explicit choice, qcode omits
+lookup. Metadata narrows these built-in choices. For new IDs qcode uses the
+effort levels advertised for that exact model. With no explicit choice, qcode omits
 `generationConfig.thinkingConfig` and leaves Google's model default in effect
 (official route uses `thinkingLevel` for 3/4-series and `thinkingBudget` for
 2.5-series; proxy compat still uses `reasoning_effort`). Unsupported
@@ -260,7 +263,8 @@ qcode --provider opencode-go --model kimi-k3
 The OpenCode Go API base URL defaults to `https://opencode.ai/zen/go/v1` and
 can be overridden with `--base-url`. qcode reads `GET {base}/models` before
 the first completion and matches the exact model ID to its advertised `api`
-protocols. If several are available, it prefers Responses, then Chat
+protocols. qcode honors a supported `recommended_api`. Otherwise it prefers
+Responses, then Chat
 Completions, then Anthropic Messages. For other text protocols it uses the
 gateway's Chat Completions translation.
 
@@ -275,19 +279,18 @@ see [Prompt caching](prompt-caching.md).
 
 ### Thinking levels
 
-OpenCode Go models do not share one universal thinking parameter. qcode keeps an
-exact model adapter catalog and exposes only that model's valid choices in the
-interactive `/model` picker. The selectable choices come from the `opencode-go`
-provider's `reasoning_options` in the public [Models.dev catalog](https://models.dev/api.json):
-effort options supply effort levels, and toggle options supply `off` / `on`.
-qcode applies those choices only to model IDs for which it already has a local
-thinking adapter. The adapter's request and reasoning-replay formats remain in
-qcode, so upstream metadata does not add new wire protocols.
+The live catalog supplies context limits and reasoning options. qcode uses
+the selected protocol to encode effort levels for Responses and Chat
+Completions. Chat models may also advertise a thinking toggle. The Messages
+adapter uses the provider default. For missing metadata, qcode consults
+[Models.dev](https://models.dev/api.json) and bundled model information.
 
 On first use of the official OpenCode Go endpoint, qcode fetches and caches this
 metadata under the user's cache directory at
-`qcode/opencode-go-model-meta-v1.json`. Later starts reuse the cache without
-checking for updates. Refresh it explicitly with:
+`qcode/opencode-go-model-meta-v1.json`. OpenAI, Gemini and OpenCode Go
+automatically refresh Models.dev snapshots older than 24 hours on the next
+load. The following command refreshes thinking choices and context limits
+immediately. Protocol discovery uses the endpoint's own catalog.
 
 ```sh
 qcode --provider opencode-go --update-model-meta
@@ -296,9 +299,8 @@ qcode --provider opencode-go --update-model-meta
 `--update-model-meta` also refreshes the OpenAI or Gemini catalog when used with
 `--provider openai` or `--provider gemini`, respectively.
 
-A failed first fetch leaves qcode running without selectable thinking choices;
-a failed refresh keeps the last valid cache. Custom `--base-url` endpoints do
-not load this Models.dev metadata and keep their existing behavior.
+A failed refresh keeps the last valid cache. Custom `--base-url` endpoints
+use their own catalog for discovery.
 
 For automation, pass an explicit level with `--thinking` (or `QCODE_THINKING` /
 `thinking` in `config.toml`):
@@ -310,7 +312,7 @@ qcode --provider opencode-go --model deepseek-v4-flash --thinking high prompt "r
 Known models may support `off`, `on`, `none`, `minimal`, `low`, `medium`,
 `high`, `xhigh`, or `max`; the available set is model-specific. With no
 setting, qcode preserves the provider default and omits optional thinking
-fields. Unknown model IDs remain usable and also omit those fields. An
+fields. Models without advertised choices use their default settings. An
 unsupported explicit level fails before making a model request. qcode preserves
 required reasoning replay data across tool turns for known models that require
 it.
@@ -357,8 +359,8 @@ while Sol/Terra variants also offer `ultra` and may default to `low`.
 Unknown models without metadata remain usable but have no thinking selector.
 Explicit unsupported levels fail before inference; empty preserves the
 provider default by omitting `reasoning`. Selected levels are sent as the
-Responses `reasoning` effort. Context windows come from the bundled catalog
-with Codex-suffix fallback, so `CTX` shows remaining capacity instead of
+Responses `reasoning` effort. Account catalog context windows take precedence over bundled limits
+and Codex-suffix estimates, so `CTX` shows remaining capacity instead of
 `unknown`.
 
 ## Vision

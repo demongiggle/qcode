@@ -61,7 +61,7 @@ func TestNonResponsesRoutesIgnoreResponsesOptions(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(test.stream))}, nil
 			})
 			var httpClient HTTPDoer = client
-			if test.kind == "opencode-go" {
+			if test.kind == "opencode-go" || test.kind == "gemini" {
 				httpClient = legacyCatalogClient(client)
 			}
 			provider, err := New(test.kind, Config{BaseURL: test.endpoint, APIKey: "test-key", HTTP: httpClient})

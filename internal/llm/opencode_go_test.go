@@ -467,7 +467,7 @@ func TestOpenCodeGoCatalogRefresh(t *testing.T) {
 	}
 	provider := p.(*openAIProvider)
 	ctx := context.Background()
-	if route, err := provider.resolveOpenCodeRoute(ctx, "new-model"); route != "responses" || err != nil {
+	if route, err := provider.resolveModelRoute(ctx, "new-model"); route != "responses" || err != nil {
 		t.Fatalf("first lookup = %q, %v", route, err)
 	}
 	catalog = `{"data":[{"id":"new-model","api":{"messages":{}}}]}`
@@ -475,8 +475,8 @@ func TestOpenCodeGoCatalogRefresh(t *testing.T) {
 		t.Fatalf("refreshed route = %q, %v", provider.ModelRoute("new-model"), err)
 	}
 	catalog = "unavailable"
-	provider.routes.Store(&openCodeRoutes{models: provider.routes.Load().models})
-	if route, err := provider.resolveOpenCodeRoute(ctx, "new-model"); route != "messages" || err != nil {
+	provider.routes.Store(&modelCatalog{models: provider.routes.Load().models})
+	if route, err := provider.resolveModelRoute(ctx, "new-model"); route != "messages" || err != nil {
 		t.Fatalf("lookup during outage = %q, %v", route, err)
 	}
 }
@@ -493,7 +493,7 @@ func TestOpenCodeGoDiscoveryFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; i < 2; i++ {
-				route, err := p.(*openAIProvider).resolveOpenCodeRoute(context.Background(), "muse-spark-1.3-contributor")
+				route, err := p.(*openAIProvider).resolveModelRoute(context.Background(), "muse-spark-1.3-contributor")
 				if baseURL == openCodeGoBaseURL {
 					if err == nil || !strings.Contains(err.Error(), "404 Not Found") || route != "" {
 						t.Fatalf("official route = %q, err = %v", route, err)

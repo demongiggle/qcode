@@ -49,6 +49,7 @@ type chatGPTProvider struct {
 	registerSecrets func(...string)
 	thinkingMu      sync.RWMutex
 	thinkingModels  map[string]ThinkingCapability
+	contextWindows  map[string]int
 	configUpdate    configUpdateFallback
 	legacyMu        sync.Mutex
 	legacySessionID string
@@ -83,14 +84,20 @@ func (p *chatGPTProvider) ThinkingCapability(model string) ThinkingCapability {
 	return capability
 }
 
-// ContextWindow reports the active ChatGPT model's context capacity, or zero
-// when unknown. Exact chatgpt entries win; otherwise the openai catalog is
+// ContextWindow prefers live account limits and then bundled ChatGPT limits.
+// When neither is available the OpenAI catalog is
 // consulted for the same ID and for the base model behind Codex suffixes
 // (gpt-5.6-codex -> gpt-5.6), so new Codex slugs inherit the matching API
 // window instead of showing CTX unknown. Unlisted Codex slugs fall back to a
 // conservative 400k estimate (the Codex product total); unlisted spark
 // snapshots fall back to 128k.
 func (p *chatGPTProvider) ContextWindow(_ context.Context, model string) (int, error) {
+	p.thinkingMu.RLock()
+	limit := p.contextWindows[model]
+	p.thinkingMu.RUnlock()
+	if limit > 0 {
+		return limit, nil
+	}
 	var catalog map[string]map[string]int
 	if err := json.Unmarshal(contextCatalog, &catalog); err != nil {
 		return 0, err
@@ -251,7 +258,8 @@ func (p *chatGPTProvider) fetchModels(ctx context.Context, creds chatgptoauth.To
 	if err != nil {
 		return nil, err
 	}
-	models, err := decodeChatGPTModels(data)
+	windows := make(map[string]int)
+	models, err := decodeChatGPTCatalog(data, windows)
 	if err != nil {
 		return nil, err
 	}
@@ -261,16 +269,21 @@ func (p *chatGPTProvider) fetchModels(ctx context.Context, creds chatgptoauth.To
 	}
 	p.thinkingMu.Lock()
 	p.thinkingModels = metadata
+	p.contextWindows = windows
 	p.thinkingMu.Unlock()
 	return models, nil
 }
 
 func decodeChatGPTModels(data []byte) ([]string, error) {
+	return decodeChatGPTCatalog(data, nil)
+}
+func decodeChatGPTCatalog(data []byte, windows map[string]int) ([]string, error) {
 	var codex struct {
 		Models []struct {
-			Slug       string `json:"slug"`
-			ID         string `json:"id"`
-			Visibility string `json:"visibility"`
+			Slug          string `json:"slug"`
+			ID            string `json:"id"`
+			Visibility    string `json:"visibility"`
+			ContextWindow int    `json:"context_window"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(data, &codex); err == nil && len(codex.Models) > 0 {
@@ -287,6 +300,9 @@ func decodeChatGPTModels(data []byte) ([]string, error) {
 				id = m.ID
 			}
 			if id != "" {
+				if windows != nil && m.ContextWindow > 0 {
+					windows[id] = m.ContextWindow
+				}
 				models = append(models, id)
 			}
 		}

@@ -20,15 +20,15 @@ const (
 	maxModelMetaCacheSize    = 4 << 20
 )
 
-// ProviderModelOptions contains the selector controls Models.dev describes
-// for one model. Only effort and toggle controls are currently understood.
+// ProviderModelOptions holds the context limit and thinking controls for one model.
 type ProviderModelOptions struct {
-	Effort []string `json:"effort,omitempty"`
-	Toggle bool     `json:"toggle,omitempty"`
+	Context int      `json:"context,omitempty"`
+	Effort  []string `json:"effort,omitempty"`
+	Toggle  bool     `json:"toggle,omitempty"`
 }
 
 // ProviderModelMeta is a versioned snapshot of one Models.dev provider's
-// reasoning options. Request formats stay local to qcode's provider adapters.
+// model metadata. Request formats stay local to qcode's provider adapters.
 type ProviderModelMeta struct {
 	Version   int                             `json:"version"`
 	Provider  string                          `json:"provider"`
@@ -111,12 +111,15 @@ func ParseProviderModelMeta(data []byte, providerID string) (*ProviderModelMeta,
 			return nil, fmt.Errorf("decode Models.dev model %q: expected model object", modelID)
 		}
 		var model struct {
+			Limit struct {
+				Context int `json:"context"`
+			} `json:"limit"`
 			ReasoningOptions []json.RawMessage `json:"reasoning_options"`
 		}
 		if err := json.Unmarshal(data, &model); err != nil {
 			return nil, fmt.Errorf("decode Models.dev model %q: %w", modelID, err)
 		}
-		options := ProviderModelOptions{}
+		options := ProviderModelOptions{Context: model.Limit.Context}
 		for _, raw := range model.ReasoningOptions {
 			var option struct {
 				Type   string          `json:"type"`
@@ -146,7 +149,7 @@ func ParseProviderModelMeta(data []byte, providerID string) (*ProviderModelMeta,
 	return meta, nil
 }
 
-// LoadProviderModelMeta reuses a valid cache without network access. If there
+// LoadProviderModelMeta refreshes snapshots older than a day, retaining stale data on failure. If there
 // is no valid cache, it fetches and stores a new snapshot. On failure, an empty
 // snapshot and the error are returned so callers can continue without choices.
 func LoadProviderModelMeta(ctx context.Context, cachePath, provider string, client HTTPDoer) (*ProviderModelMeta, error) {
@@ -161,6 +164,13 @@ func LoadProviderModelMeta(ctx context.Context, cachePath, provider string, clie
 		}
 	}
 	if cached, err := readProviderModelMeta(cachePath, provider); err == nil {
+		if fetched, err := time.Parse(time.RFC3339, cached.FetchedAt); err == nil && time.Since(fetched) > 24*time.Hour {
+			refreshCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			if updated, err := RefreshProviderModelMeta(refreshCtx, cachePath, provider, client); err == nil {
+				return updated, nil
+			}
+		}
 		return cached, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		// Invalid or unreadable cache data is treated as a cache miss. A failed

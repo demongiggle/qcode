@@ -107,8 +107,8 @@ func TestGeminiMetadataConstrainsThinkingChoices(t *testing.T) {
 	if _, err := p.Complete(context.Background(), Request{Model: "gemini-3-pro-preview", Thinking: "xhigh"}, nil); err == nil {
 		t.Fatal("undocumented Gemini 3 effort was accepted")
 	}
-	if got := p.(ThinkingProvider).ThinkingCapability("unrecognized-model"); got.Supported || len(got.Levels) != 0 {
-		t.Fatalf("metadata created capabilities for an unknown model: %+v", got)
+	if got := p.(ThinkingProvider).ThinkingCapability("unrecognized-model"); !got.Supported || !reflect.DeepEqual(got.Levels, []string{"xhigh", "max"}) {
+		t.Fatalf("missing advertised choices for a new model: %+v", got)
 	}
 	one := p.(ThinkingProvider).ThinkingCapability("gemini-2.5-pro")
 	if !one.AlwaysOn || one.Adjustable || !reflect.DeepEqual(one.Levels, []string{"high"}) {
@@ -297,7 +297,7 @@ func TestGeminiThoughtSignatureStreamAndReplay(t *testing.T) {
 		fc := part["functionCall"].(map[string]any)
 		if fc["name"] != wantCalls[index].Name {
 			t.Errorf("call %d name = %v", index, fc["name"])
-			}
+		}
 	}
 	userContent := contents[1].(map[string]any)
 	if userContent["role"] != "user" {
@@ -315,7 +315,7 @@ func TestGeminiThoughtSignatureStreamAndReplay(t *testing.T) {
 		resp := fr["response"].(map[string]any)
 		if resp["output"] != want.Content {
 			t.Errorf("tool result %d output = %#v, want %+v", i, resp["output"], want.Content)
-			}
+		}
 	}
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)
@@ -395,7 +395,7 @@ var _ = json.RawMessage(nil)
 func TestGeminiNativeUsageMapsCachedContentAndThoughts(t *testing.T) {
 	var body map[string]any
 	var seenURL string
-	stream := "data: "+`{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":320,"thoughtsTokenCount":20,"cachedContentTokenCount":800,"totalTokenCount":2040}}`+"\n\n"
+	stream := "data: " + `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":320,"thoughtsTokenCount":20,"cachedContentTokenCount":800,"totalTokenCount":2040}}` + "\n\n"
 	p, err := newGemini(Config{HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
 		seenURL = r.URL.String()
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -446,8 +446,11 @@ func TestGeminiNativeUsageMapsCachedContentAndThoughts(t *testing.T) {
 func TestGeminiCompatProxyKeepsOpenAIWire(t *testing.T) {
 	var body map[string]any
 	var seenURL string
-	stream := "data: "+`{"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`+"\n\n" + "data: [DONE]\n\n"
+	stream := "data: " + `{"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}` + "\n\n" + "data: [DONE]\n\n"
 	p, err := newGemini(Config{BaseURL: "https://proxy.example/v1", HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return response(http.StatusOK, `{"data":[]}`), nil
+		}
 		seenURL = r.URL.String()
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
@@ -471,4 +474,3 @@ func TestGeminiCompatProxyKeepsOpenAIWire(t *testing.T) {
 		t.Fatalf("content = %q", got.Message.Content)
 	}
 }
-

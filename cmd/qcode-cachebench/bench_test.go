@@ -23,6 +23,10 @@ func openAISSEServer(t *testing.T, usages []string, onRequest func(r *http.Reque
 	t.Helper()
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
 		calls++
 		raw, _ := io.ReadAll(r.Body)
 		if onRequest != nil {

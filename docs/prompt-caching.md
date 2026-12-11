@@ -31,17 +31,17 @@ qcode registers six providers (`internal/llm/types.go` registry via
 
 | Registered name | Default endpoint | Wire protocols used by `Complete` |
 | --- | --- | --- |
-| `openai` | `https://api.openai.com/v1` | Shared Responses only |
+| `openai` | `https://api.openai.com/v1` | Responses by default, with protocol discovery for custom endpoints |
 | `chatgpt` | `https://api.openai.com/v1` (SIWC Responses contract) | Shared Responses only |
 | `opencode-go` | `https://opencode.ai/zen/go/v1` | Chat Completions, shared Responses, or Anthropic Messages, selected via the model catalog |
 | `ollama` | `http://127.0.0.1:11434` | Ollama `/api/chat` only |
 | `ollama-cloud` | `https://ollama.com` | Ollama `/api/chat` only |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Native `streamGenerateContent` for the official endpoint; OpenAI-compatible Chat Completions for proxies |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Native `streamGenerateContent` for the official endpoint; catalog discovery for proxies |
 
 Anthropic Messages and OpenAI Responses are **protocols**, not separately
 registered providers. Responses is reachable three ways: through the
 `opencode-go` model catalog (Section 2), through `chatgpt` (Responses only), and
-through `openai` (Responses only). Do not describe them as providers in
+through `openai` (Responses by default). Do not describe them as providers in
 user-facing text, flags, or accounting labels.
 
 Related protocol-sharing facts (verified gateway):
@@ -62,33 +62,29 @@ Related protocol-sharing facts (verified gateway):
 
 ## 2. `Complete` routing matrix
 
-Every branch of `Complete` routing is listed. Conditions are evaluated in
-this order (verified gateway, `internal/llm/openai.go`,
-`internal/llm/opencode_go.go`, `internal/llm/chatgpt.go`,
-`internal/llm/ollama.go`):
+The provider and its model catalog select the request path. See
+`internal/llm/model_routes.go` and [provider discovery](providers.md).
 
 | # | Condition | Request path | Parser |
 | --- | --- | --- | --- |
-| 1 | provider `openai` (any model, any `base_url`) | `POST {base}/responses` | `parseResponsesStream` |
+| 1 | `openai` default or Responses selected by a proxy | `POST {base}/responses` | `parseResponsesStream` |
 | 2 | provider `opencode-go`, catalog selects Responses | `POST {base}/responses` | `parseResponsesStream` |
-| 3 | provider `opencode-go`, catalog selects Messages | `POST {base}/messages` | `parseAnthropicStream` |
-| 4 | provider `opencode-go`, catalog selects Chat Completions or its text translation | `POST {base}/chat/completions` | `parseOpenAIStream` |
+| 3 | OpenCode Go or a proxy selects Messages | `POST {base}/messages` | `parseAnthropicStream` |
+| 4 | OpenCode Go or a proxy selects Chat Completions | `POST {base}/chat/completions` | `parseOpenAIStream` |
 | 5 | provider `chatgpt` (any non-empty model) | `POST {base}/responses` | `parseResponsesStream` |
-| 6 | provider `ollama` (any model) | `POST {base}/api/chat` | inline NDJSON scan in `Complete` |
+| 6 | `ollama` or `ollama-cloud` | `POST {base}/api/chat` | NDJSON stream |
+| 7 | native Gemini | `POST {base}/models/{model}:streamGenerateContent` | `parseGeminiNativeStream` |
 
 OpenCode Go advertises protocols in each model's `api` object at
-`GET {base}/models`. qcode selects Responses, Chat Completions, then
+`GET {base}/models`. qcode honors a supported `recommended_api`, then considers
+Responses, Chat Completions, and
 Messages, in that order of preference. Text models with another native
 protocol use the gateway's Chat Completions translation. For older catalogs
 that omit protocol metadata, qcode uses its legacy routing defaults.
 
 ## 3. Per-route reference
 
-### 3.1 OpenAI-compatible Chat Completions (OpenCode Go and Gemini proxies; not the `openai` provider)
-
-The `openai` provider no longer speaks Chat Completions; see 3.1a. This
-section describes the shared Chat route used by `opencode-go` and by
-Gemini's OpenAI-compatible proxy.
+### 3.1 OpenAI-compatible Chat Completions
 
 - **Endpoint / override handling (verified gateway):** `POST
   {base}/chat/completions` with `base` defaulting per provider
@@ -143,8 +139,8 @@ Gemini's OpenAI-compatible proxy.
 - **Endpoint / override handling (verified gateway):** `POST
   {base}/responses` with `base` defaulting to `https://api.openai.com/v1`.
   `IsOfficialOpenAIEndpoint` is true only for the empty/`base_url`-unset
-  case and the exact default URL; a custom `base_url` keeps the same
-  Responses route and only changes the host. Streaming, usage accounting
+  case and the exact default URL. Custom endpoints can advertise a route
+  for each model. Streaming, usage accounting
   and cache accounting reuse the shared Responses core
   (`parseResponsesStream`, `responsesUsageWire`, `buildResponsesBody` in
   `internal/llm/responses.go`).
@@ -190,12 +186,11 @@ Gemini's OpenAI-compatible proxy.
 
 ### 3.2 Custom `base_url` (unofficial hosts)
 
-Two cases, both host-only changes:
+Custom endpoints can select different protocols per model.
 
 - **`openai` provider on a custom `base_url`** (branch 1): the request goes
   to `{base}/responses`, same wire shape as 3.1a. Differences from the
-  official endpoint: no Models.dev metadata is loaded (no exact-model
-  thinking choices), `prompt_cache_key` is never sent, and request-only
+  official endpoint: thinking choices come from the custom endpoint, `prompt_cache_key` is never sent, and request-only
   guidance uses a trailing developer message rather than top-level
   `instructions`. Usage decoding is identical to 3.1a.
 - **`opencode-go` / Gemini proxies on the Chat path** (branch 4): same
@@ -378,8 +373,7 @@ Common to both:
   defaulting to `https://generativelanguage.googleapis.com/v1beta`
   (the `.../v1beta/openai` compat default is normalized to this root).
   Auth is `x-goog-api-key`, not `Authorization: Bearer`. Custom `base_url`
-  proxies keep the OpenAI-compat `POST {base}/chat/completions` shim
-  (`internal/llm/openai.go`); only official roots use native. The SDK
+  proxies with native catalogs also use this route. The SDK
   reference (`google-antigravity/antigravity-sdk-python`) connects natively
   via `GeminiAPIEndpoint(api_key)` / `GEMINI_API_KEY` and surfaces
   `UsageMetadata{cached_content_token_count, thoughts_token_count,
@@ -644,7 +638,7 @@ explicit writes.
 
 ## 9. Resolved versus unresolved evidence
 
-Resolved by this document: the four registered providers; the six-branch
+Resolved by this document: the four registered providers; the seven-branch
 routing matrix; model protocol discovery; per-route endpoints, headers,
 usage locations, and missing semantics; sample absent/explicit-zero
 payloads; session-header lifecycle; streaming-always; the frozen control

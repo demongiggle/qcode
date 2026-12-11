@@ -18,7 +18,7 @@ const geminiNativeBaseURL = "https://generativelanguage.googleapis.com/v1beta"
 // isGeminiOfficialBaseURL reports whether baseURL selects Google's managed
 // endpoint (either the OpenAI-compat shim or the native v1beta root).
 // Empty means the built-in default, which is official. Custom proxies
-// keep the OpenAI-compat wire protocol and must not use native.
+// can advertise native models through discovery.
 func isGeminiOfficialBaseURL(baseURL string) bool {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
@@ -32,23 +32,10 @@ func geminiUseNative(p *openAIProvider) bool {
 }
 
 func geminiNativeRoot(baseURL string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if trimmed == "" {
+	if isGeminiOfficialBaseURL(baseURL) {
 		return geminiNativeBaseURL
 	}
-	if strings.HasSuffix(trimmed, "/openai") {
-		trimmed = strings.TrimSuffix(trimmed, "/openai")
-		trimmed = strings.TrimRight(trimmed, "/")
-		if trimmed == "" {
-			return geminiNativeBaseURL
-		}
-	}
-	// Only official roots reach here via geminiUseNative; custom proxies
-	// never call this. Still, fall back safely.
-	if trimmed == geminiBaseURL {
-		return geminiNativeBaseURL
-	}
-	return trimmed
+	return strings.TrimRight(baseURL, "/")
 }
 
 // geminiNativeThinkingConfig maps qcode thinking levels to the native
@@ -247,12 +234,12 @@ func geminiNativeContents(messages []Message) (map[string]any, []any) {
 // All fields are pointers: nil means unreported, pointer-to-zero is an
 // explicit reported zero.
 type geminiNativeUsageWire struct {
-	PromptTokenCount         *int `json:"promptTokenCount"`
-	CandidatesTokenCount     *int `json:"candidatesTokenCount"`
-	ThoughtsTokenCount       *int `json:"thoughtsTokenCount"`
-	CachedContentTokenCount  *int `json:"cachedContentTokenCount"`
-	ToolUsePromptTokenCount  *int `json:"toolUsePromptTokenCount"`
-	TotalTokenCount          *int `json:"totalTokenCount"`
+	PromptTokenCount        *int `json:"promptTokenCount"`
+	CandidatesTokenCount    *int `json:"candidatesTokenCount"`
+	ThoughtsTokenCount      *int `json:"thoughtsTokenCount"`
+	CachedContentTokenCount *int `json:"cachedContentTokenCount"`
+	ToolUsePromptTokenCount *int `json:"toolUsePromptTokenCount"`
+	TotalTokenCount         *int `json:"totalTokenCount"`
 }
 
 func (w *geminiNativeUsageWire) mergeInto(acc *Usage) {
@@ -338,11 +325,11 @@ func (p *openAIProvider) completeGeminiNative(ctx context.Context, input Request
 }
 
 type geminiNativePart struct {
-	Text             string         `json:"text"`
-	Thought          bool           `json:"thought"`
-	ThoughtSignature string         `json:"thoughtSignature"`
+	Text             string `json:"text"`
+	Thought          bool   `json:"thought"`
+	ThoughtSignature string `json:"thoughtSignature"`
 	FunctionCall     *struct {
-		Name string         `json:"name"`
+		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
 	} `json:"functionCall"`
 	FunctionResponse *struct {
@@ -479,10 +466,39 @@ func parseGeminiNativeStream(reader io.Reader, onText StreamCallback) (Response,
 }
 
 func (p *openAIProvider) geminiNativeModels(ctx context.Context) ([]string, error) {
-	root := geminiNativeRoot(p.baseURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/models?pageSize=100", nil)
+	var all catalogPage
+	seen := map[string]bool{}
+	for token := ""; ; {
+		if seen[token] {
+			return nil, fmt.Errorf("repeated Gemini model page token")
+		}
+		seen[token] = true
+		page, err := p.geminiModelPage(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+		all.Models = append(all.Models, page.Models...)
+		all.Data = append(all.Data, page.Data...)
+		if page.Next == "" {
+			break
+		}
+		token = page.Next
+	}
+	if all.Models == nil {
+		all.Models = []catalogEntry{}
+	}
+	return p.installCatalog(all)
+}
+
+func (p *openAIProvider) geminiModelPage(ctx context.Context, token string) (catalogPage, error) {
+	var page catalogPage
+	endpoint := geminiNativeRoot(p.baseURL) + "/models?pageSize=100"
+	if token != "" {
+		endpoint += "&pageToken=" + url.QueryEscape(token)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	if p.userAgent != "" {
 		req.Header.Set("User-Agent", p.userAgent)
@@ -492,51 +508,13 @@ func (p *openAIProvider) geminiNativeModels(ctx context.Context) ([]string, erro
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return page, fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}
-	var payload struct {
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
-		// Compat fallback: some proxies speak OpenAI shape even on native
-		// root; accept it so listing stays robust.
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode provider models: %w", err)
-	}
-	models := make([]string, 0, len(payload.Models)+len(payload.Data))
-	for _, m := range payload.Models {
-		id := normalizeGeminiModelID(m.Name)
-		// Native names look like "models/gemini-..."; bare IDs are
-		// accepted as-is for forward compatibility.
-		if m.Name != "" && id == "" {
-			continue
-		}
-		if id == "" {
-			continue
-		}
-		if isKnownGeminiEmbeddingModel(id) {
-			continue
-		}
-		models = appendUnique(models, id)
-	}
-	for _, m := range payload.Data {
-		if m.ID == "" {
-			continue
-		}
-		id := normalizeGeminiModelID(m.ID)
-		if id == "" || isKnownGeminiEmbeddingModel(id) {
-			continue
-		}
-		models = appendUnique(models, id)
-	}
-	return models, nil
+	err = json.NewDecoder(resp.Body).Decode(&page)
+	return page, err
 }

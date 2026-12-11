@@ -28,7 +28,7 @@ type openAIProvider struct {
 	userAgent    string
 	sessionID    string
 	modelMeta    *ProviderModelMeta
-	routes       atomic.Pointer[openCodeRoutes]
+	routes       atomic.Pointer[modelCatalog]
 	routeRefresh sync.Mutex
 	configUpdate configUpdateFallback
 }
@@ -96,12 +96,10 @@ func (p *openAIProvider) Name() string {
 func (p *openAIProvider) Kind() string { return p.name }
 
 func (p *openAIProvider) Models(ctx context.Context) ([]string, error) {
-	if p.name == "gemini" && geminiUseNative(p) {
+	p.routeRefresh.Lock()
+	defer p.routeRefresh.Unlock()
+	if geminiUseNative(p) {
 		return p.geminiNativeModels(ctx)
-	}
-	if p.name == "opencode-go" {
-		p.routeRefresh.Lock()
-		defer p.routeRefresh.Unlock()
 	}
 	return p.fetchModels(ctx)
 }
@@ -119,6 +117,9 @@ func (p *openAIProvider) fetchModels(ctx context.Context) ([]string, error) {
 	}
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+		if p.name == "gemini" {
+			req.Header.Set("x-goog-api-key", p.apiKey)
+		}
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -129,38 +130,7 @@ func (p *openAIProvider) fetchModels(ctx context.Context) ([]string, error) {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}
-	if p.name == "opencode-go" {
-		return p.readOpenCodeModels(resp.Body)
-	}
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("decode provider models: %w", err)
-	}
-	models := make([]string, 0, len(payload.Data))
-	for _, model := range payload.Data {
-		id := model.ID
-		if id == "" {
-			continue
-		}
-		// Google's OpenAI-compatible model list exposes IDs (often prefixed
-		// with "models/"), not chat/tool capability metadata. Normalize the
-		// prefix and exclude only model IDs documented as embedding-only;
-		// do not infer that every other (including unknown) ID supports tools.
-		if p.name == "gemini" {
-			id = normalizeGeminiModelID(id)
-			if id == "" || isKnownGeminiEmbeddingModel(id) {
-				continue
-			}
-			models = appendUnique(models, id)
-			continue
-		}
-		models = append(models, id)
-	}
-	return models, nil
+	return p.readModelCatalog(resp.Body)
 }
 
 type openAITool struct {
@@ -212,28 +182,65 @@ type openAIMessage struct {
 }
 
 func (p *openAIProvider) Complete(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
+	route, err := p.resolveModelRoute(ctx, input.Model)
+	if err != nil {
+		return Response{}, err
+	}
 	if p.name == "gemini" {
 		if err := p.geminiValidateThinking(input.Model, input.Thinking); err != nil {
 			return Response{}, err
 		}
-		if geminiUseNative(p) {
-			return p.completeGeminiNative(ctx, input, onText)
+	}
+	if p.name == "openai" && route == openCodeGoResponsesRoute {
+		resp, err := p.completeOpenAIResponses(ctx, input, onText)
+		if !p.canTryChat(input, err) {
+			return resp, err
+		}
+		resp, err = p.completeChat(ctx, input, onText)
+		if err == nil {
+			p.rememberChatRoute(input.Model)
+		}
+		return resp, err
+	}
+	switch route {
+	case geminiNativeRoute:
+		return p.completeGeminiNative(ctx, input, onText)
+	case openCodeGoMessagesRoute:
+		if p.name == "openai" {
+			if err := prepareChatHistory(&input); err != nil {
+				return Response{}, err
+			}
+		}
+		return p.completeAnthropicMessages(ctx, input, onText)
+	case openCodeGoResponsesRoute:
+		return p.completeResponses(ctx, input, onText)
+	}
+	return p.completeChat(ctx, input, onText)
+}
+
+// OpenAI agents prepare transient guidance separately from the durable transcript.
+func prepareChatHistory(input *Request) error {
+	opts := input.ResponsesOptions()
+	if opts.PreviousResponseID != "" || opts.ConversationID != "" || opts.StoreResponses {
+		return fmt.Errorf("model %q does not support Responses continuation", input.Model)
+	}
+	input.Messages = append([]Message(nil), input.Messages...)
+	for i := range input.Messages {
+		if input.Messages[i].Role == "developer" {
+			input.Messages[i].Role = "system"
 		}
 	}
-	if p.name == "opencode-go" {
-		route, err := p.resolveOpenCodeRoute(ctx, input.Model)
-		if err != nil {
+	if opts.RequestOnlyInstructions != "" {
+		input.Messages = append(input.Messages, Message{Role: "system", Content: opts.RequestOnlyInstructions})
+	}
+	return nil
+}
+
+func (p *openAIProvider) completeChat(ctx context.Context, input Request, onText StreamCallback) (Response, error) {
+	if p.name == "openai" {
+		if err := prepareChatHistory(&input); err != nil {
 			return Response{}, err
 		}
-		switch route {
-		case openCodeGoResponsesRoute:
-			return p.completeResponses(ctx, input, onText)
-		case openCodeGoMessagesRoute:
-			return p.completeAnthropicMessages(ctx, input, onText)
-		}
-	}
-	if p.name == "openai" {
-		return p.completeOpenAIResponses(ctx, input, onText)
 	}
 	capability := p.thinkingCapabilityForRoute(input.Model, openCodeGoChatRoute)
 	messages := make([]openAIMessage, 0, len(input.Messages))

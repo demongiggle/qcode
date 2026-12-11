@@ -225,7 +225,7 @@ func TestChatGPTModelsDecodesCodexCatalog(t *testing.T) {
 			t.Errorf("url = %q, want SIWC https://api.openai.com/v1/models", r.URL.String())
 		}
 		return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header),
-			Body: io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-5.6-codex","visibility":"list"},{"slug":"gpt-5.5-codex","visibility":"list"}]}`))}, nil
+			Body: io.NopCloser(strings.NewReader(`{"models":[{"slug":"gpt-5.6-codex","context_window":123456,"visibility":"list"},{"slug":"gpt-5.5-codex","visibility":"list"}]}`))}, nil
 	})
 	provider, err := newChatGPT(Config{HTTP: client, ChatGPTOAuthPath: path})
 	if err != nil {
@@ -238,6 +238,9 @@ func TestChatGPTModelsDecodesCodexCatalog(t *testing.T) {
 	models, err := lister.Models(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if limit, err := provider.(ContextWindowProvider).ContextWindow(context.Background(), "gpt-5.6-codex"); err != nil || limit != 123456 {
+		t.Fatalf("catalog window = %d, %v", limit, err)
 	}
 	if len(models) != 2 || models[0] != "gpt-5.6-codex" || models[1] != "gpt-5.5-codex" {
 		t.Fatalf("models = %v", models)

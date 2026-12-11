@@ -123,6 +123,14 @@ func thinkingAllowed(capability llm.ThinkingCapability, level string) bool {
 	return false
 }
 
+func discoverModel(ctx context.Context, provider llm.Provider, model string) {
+	if discovery, ok := provider.(interface {
+		DiscoverModel(context.Context, string) error
+	}); ok {
+		_ = discovery.DiscoverModel(ctx, model)
+	}
+}
+
 // ensureThinking automatically refreshes stale thinking metadata when an
 // explicitly requested level is rejected for the selected model. This covers
 // new models (for example gpt-6.2-sol) that the local cache or bundled
@@ -153,6 +161,7 @@ func (b *providerBuilder) ensureThinking(ctx context.Context, name string, endpo
 		metadata.RefreshModelMetadata(ctx, model)
 		return
 	}
+	discoverModel(ctx, prepared.Provider, model)
 	if thinkingAllowed(thinkingProvider.ThinkingCapability(model), thinking) {
 		return
 	}
@@ -202,6 +211,7 @@ func (b *providerBuilder) ensureThinking(ctx context.Context, name string, endpo
 	if reprepErr != nil {
 		return
 	}
+	discoverModel(ctx, reprepared.Provider, model)
 	if tp, ok := reprepared.Provider.(llm.ThinkingProvider); !ok || !thinkingAllowed(tp.ThinkingCapability(model), thinking) {
 		return
 	}

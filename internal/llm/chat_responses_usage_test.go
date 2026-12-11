@@ -656,7 +656,7 @@ func TestChatResponsesUsageRouteDispatch(t *testing.T) {
 			io.WriteString(w, responsesBody)
 		}))
 		defer server.Close()
-		provider, err := newOpenAI(Config{BaseURL: server.URL, APIKey: "secret", HTTP: server.Client()})
+		provider, err := newOpenAI(Config{BaseURL: server.URL, APIKey: "secret", HTTP: legacyCatalogClient(server.Client())})
 		if err != nil {
 			t.Fatal(err)
 		}
