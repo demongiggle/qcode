@@ -14,7 +14,74 @@ import (
 	"strings"
 )
 
-type responsesPartialCall struct{ id, name, arguments string }
+type responsesPartialCall struct {
+	index            int
+	itemID, id, name string
+	streamed, final  string
+	replayed         bool
+}
+
+// Some gateways omit output_index on deltas or renumber the final output.
+// Prefer stable identities and only fall back to a compatible slot.
+type responsesCalls []*responsesPartialCall
+
+func (calls *responsesCalls) resolve(index int, itemID, callID string) *responsesPartialCall {
+	var match *responsesPartialCall
+	for _, part := range *calls {
+		if (itemID != "" && part.itemID == itemID) || (callID != "" && part.id == callID) {
+			match = part
+			break
+		}
+		// A gateway can omit both identifiers on a delta for a lone call.
+		sameSlot := part.index == index || (len(*calls) == 1 && (index < 0 || part.index < 0))
+		if sameSlot && (itemID == "" || part.itemID == "") && (callID == "" || part.id == "") {
+			match = part
+		}
+	}
+	if match == nil {
+		match = &responsesPartialCall{index: index}
+		*calls = append(*calls, match)
+	}
+	if match.index < 0 && index >= 0 {
+		match.index = index
+	}
+	if itemID != "" {
+		match.itemID = itemID
+	}
+	if callID != "" {
+		match.id = callID
+	}
+	return match
+}
+
+func emptyResponsesArgs(args string) bool {
+	args = strings.TrimSpace(args)
+	return len(args) >= 2 && args[0] == '{' && args[len(args)-1] == '}' && strings.TrimSpace(args[1:len(args)-1]) == ""
+}
+
+// A valid completed snapshot supersedes deltas. Gateways sometimes send an
+// empty object as a placeholder, including on the last event.
+func (p *responsesPartialCall) snapshot(args string) {
+	if strings.TrimSpace(args) == "" {
+		return
+	}
+	// Keep an invalid snapshot only when it is the sole evidence, so
+	// finalization reports the malformed call instead of executing {}.
+	if (!json.Valid([]byte(args)) || emptyResponsesArgs(args)) && (p.final != "" || p.streamed != "") {
+		return
+	}
+	p.final = args
+}
+
+func (p *responsesPartialCall) arguments() string {
+	if p.final != "" {
+		return p.final
+	}
+	if strings.TrimSpace(p.streamed) == "" {
+		return "{}"
+	}
+	return p.streamed
+}
 
 type responsesContentIndex struct{ output, content int }
 
@@ -599,35 +666,41 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 	var responseID, createdID string
 	var diagnostics *ResponsesCacheDiagnostics
 	completed := false
-	partials := map[int]*responsesPartialCall{}
+	var partials responsesCalls
+	var argumentsErr error
 	refusalBytes := map[responsesContentIndex]int{}
 	finalize := func() Response {
 		if len(completedOutput) > 0 {
-			// Preserve output items for replay; ignore marshal errors.
-			if details, err := json.Marshal(completedOutput); err == nil {
-				result.ReasoningDetails = details
-			}
 			streamed := len(result.Content)
-			responsesCompletedOutput(&result, completedOutput, partials, refusalBytes)
+			responsesCompletedOutput(&result, completedOutput, &partials, refusalBytes)
 			if onText != nil && len(result.Content) > streamed {
 				onText(StreamEvent{Kind: StreamOutput, Text: result.Content[streamed:]})
 			}
 		}
-		indexes := make([]int, 0, len(partials))
-		for index := range partials {
-			indexes = append(indexes, index)
-		}
-		sort.Ints(indexes)
-		for _, index := range indexes {
-			part := partials[index]
+		sort.SliceStable(partials, func(i, j int) bool { return partials[i].index < partials[j].index })
+		for _, part := range partials {
 			if part.name == "" {
 				continue
 			}
-			arguments := json.RawMessage(part.arguments)
+			arguments := json.RawMessage(part.arguments())
 			if !json.Valid(arguments) {
-				arguments = json.RawMessage(`{}`)
+				argumentsErr = fmt.Errorf("Responses: invalid arguments for tool %q", part.name)
+				continue
 			}
 			result.ToolCalls = append(result.ToolCalls, ToolCall{ID: part.id, Name: part.name, Arguments: arguments})
+			if len(completedOutput) > 0 && !part.replayed {
+				// A sparse completed snapshot can omit a streamed call. Keep it
+				// paired with its tool result when replaying the raw output.
+				item := map[string]string{"type": "function_call", "call_id": part.id, "name": part.name, "arguments": string(arguments)}
+				if part.itemID != "" {
+					item["id"] = part.itemID
+				}
+				raw, _ := json.Marshal(item)
+				completedOutput = append(completedOutput, raw)
+			}
+		}
+		if len(completedOutput) > 0 {
+			result.ReasoningDetails, _ = json.Marshal(completedOutput)
 		}
 		return Response{Message: result, Usage: NormalizeUsage(accumulated), ResponseID: responseID, CacheDiagnostics: diagnostics}
 	}
@@ -651,9 +724,12 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 			Text         string `json:"text"`
 			Refusal      string `json:"refusal"`
 			Arguments    string `json:"arguments"`
-			OutputIndex  int    `json:"output_index"`
+			ItemID       string `json:"item_id"`
+			CallID       string `json:"call_id"`
+			OutputIndex  *int   `json:"output_index"`
 			ContentIndex int    `json:"content_index"`
 			Item         struct {
+				ID        string `json:"id"`
 				Type      string `json:"type"`
 				CallID    string `json:"call_id"`
 				Name      string `json:"name"`
@@ -743,6 +819,11 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 			partial := finalize()
 			return partial, &ResponsesIncompleteError{Reason: reason, Response: partial}
 		}
+		// An absent output index does not identify slot zero.
+		outputIndex := -1
+		if event.OutputIndex != nil {
+			outputIndex = *event.OutputIndex
+		}
 		switch event.Type {
 		case "response.created":
 			// Some streams identify the response only when it opens. The
@@ -762,7 +843,7 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 				}
 			}
 		case "response.refusal.delta", "response.refusal.done":
-			index := responsesContentIndex{event.OutputIndex, event.ContentIndex}
+			index := responsesContentIndex{max(outputIndex, 0), event.ContentIndex}
 			text := event.Delta
 			if event.Type == "response.refusal.done" && len(event.Refusal) > refusalBytes[index] {
 				text = event.Refusal[refusalBytes[index]:]
@@ -783,50 +864,27 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 			if event.Text != "" && result.Thinking == "" {
 				result.Thinking = event.Text
 			}
-		case "response.output_item.added":
+		case "response.output_item.added", "response.output_item.done":
 			if event.Item.Type == "function_call" {
-				partials[event.OutputIndex] = &responsesPartialCall{id: event.Item.CallID, name: event.Item.Name, arguments: event.Item.Arguments}
-			}
-		case "response.output_item.done":
-			// Done repeats the completed item; fill any gaps the delta path missed.
-			if event.Item.Type == "function_call" {
-				part := partials[event.OutputIndex]
-				if part == nil {
-					part = &responsesPartialCall{}
-					partials[event.OutputIndex] = part
-				}
-				if part.id == "" {
-					part.id = event.Item.CallID
-				}
-				if part.name == "" {
+				part := partials.resolve(outputIndex, event.Item.ID, event.Item.CallID)
+				if event.Item.Name != "" {
 					part.name = event.Item.Name
 				}
-				if part.arguments == "" {
-					part.arguments = event.Item.Arguments
+				if event.Type == "response.output_item.done" {
+					part.snapshot(event.Item.Arguments)
+				} else if part.streamed == "" && !emptyResponsesArgs(event.Item.Arguments) {
+					part.streamed = event.Item.Arguments
 				}
 			}
 		case "response.function_call_arguments.delta":
-			part := partials[event.OutputIndex]
-			if part == nil {
-				part = &responsesPartialCall{}
-				partials[event.OutputIndex] = part
-			}
-			part.arguments += event.Delta
+			part := partials.resolve(outputIndex, event.ItemID, event.CallID)
+			part.streamed += event.Delta
 		case "response.function_call_arguments.done":
-			doneArgs := event.Arguments
-			if doneArgs == "" {
-				doneArgs = event.Text
+			args := event.Arguments
+			if args == "" {
+				args = event.Text
 			}
-			if doneArgs != "" {
-				part := partials[event.OutputIndex]
-				if part == nil {
-					part = &responsesPartialCall{}
-					partials[event.OutputIndex] = part
-				}
-				if part.arguments == "" {
-					part.arguments = doneArgs
-				}
-			}
+			partials.resolve(outputIndex, event.ItemID, event.CallID).snapshot(args)
 		case "response.completed":
 			completed = true
 			completedOutput = event.Response.Output
@@ -874,13 +932,15 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 	if !completed {
 		return finalize(), fmt.Errorf("Responses stream ended before completion: %w", io.ErrUnexpectedEOF)
 	}
-	return finalize(), nil
+	resp := finalize()
+	return resp, argumentsErr
 }
 
-func responsesCompletedOutput(result *Message, output []json.RawMessage, partials map[int]*responsesPartialCall, refusalBytes map[responsesContentIndex]int) {
+func responsesCompletedOutput(result *Message, output []json.RawMessage, partials *responsesCalls, refusalBytes map[responsesContentIndex]int) {
 	fillText := result.Content == ""
 	for index, raw := range output {
 		var item struct {
+			ID        string `json:"id"`
 			Type      string `json:"type"`
 			CallID    string `json:"call_id"`
 			Name      string `json:"name"`
@@ -895,19 +955,22 @@ func responsesCompletedOutput(result *Message, output []json.RawMessage, partial
 			continue
 		}
 		if item.Type == "function_call" {
-			part := partials[index]
-			if part == nil {
-				part = &responsesPartialCall{}
-				partials[index] = part
-			}
-			if part.id == "" {
-				part.id = item.CallID
-			}
-			if part.name == "" {
+			part := partials.resolve(index, item.ID, item.CallID)
+			if item.Name != "" {
 				part.name = item.Name
 			}
-			if part.arguments == "" {
-				part.arguments = item.Arguments
+			part.snapshot(item.Arguments)
+			part.replayed = true
+			if args := part.arguments(); args != item.Arguments || item.CallID != part.id || item.Name != part.name {
+				// Preserve provider-specific fields (including the item id) while
+				// ensuring the replay describes the call actually executed.
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(raw, &fields) == nil {
+					fields["arguments"], _ = json.Marshal(args)
+					fields["call_id"], _ = json.Marshal(part.id)
+					fields["name"], _ = json.Marshal(part.name)
+					output[index], _ = json.Marshal(fields)
+				}
 			}
 			continue
 		}

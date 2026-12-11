@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"qcode/internal/llm"
@@ -22,6 +23,8 @@ type promptRun struct {
 	injectionApprovedForRun bool
 	recoveryInstruction     string
 	planningQuestionsActive bool
+	clarificationPending    bool
+	retriedProseQuestion    bool
 	replanning              []*session.SteeringInput
 }
 
@@ -130,6 +133,8 @@ func (r *promptRun) applySteer(item *session.SteeringInput) {
 	r.identicalToolCalls = map[string]int{}
 	r.recoveryInstruction = ""
 	r.planningQuestionsActive = false
+	r.clarificationPending = false
+	r.retriedProseQuestion = false
 	if contextual, ok := a.tools.(interface{ TaskContext(string) string }); ok {
 		a.taskContext = contextual.TaskContext(item.Text)
 	}
@@ -161,12 +166,24 @@ func (r *promptRun) runTurns(ctx context.Context) error {
 		}
 		var final string
 		if len(msg.ToolCalls) == 0 {
-			if r.planningQuestionsActive && (a.PlanMode() || a.SkillPlanMode()) {
-				r.recoveryInstruction = prompt.PlanningQuestionContinuation
-				continue
+			if a.PlanMode() || a.SkillPlanMode() {
+				r.clarificationPending = false
+				if endsInPlanningQuestion(msg.Content) && a.planningQuestionRounds < maxPlanningQuestionRounds {
+					if r.retriedProseQuestion {
+						return fmt.Errorf("the model repeated a planning question without opening the questionnaire")
+					}
+					r.retriedProseQuestion = true
+					r.recoveryInstruction = prompt.PlanningQuestionRetry
+					continue
+				}
+				if r.planningQuestionsActive {
+					r.recoveryInstruction = prompt.PlanningQuestionContinuation
+					continue
+				}
 			}
 			final = msg.Content
 		} else {
+			r.retriedProseQuestion = false
 			turn, err := r.executeTools(ctx, msg)
 			if err != nil {
 				return err
@@ -191,6 +208,24 @@ func (r *promptRun) runTurns(ctx context.Context) error {
 		return nil
 	}
 	return fmt.Errorf("Reached the maximum of %d model steps. You can say \"continue\" to keep working, or use /maxsteps <NUM> to increase the limit.", a.MaxSteps())
+}
+
+var planningChoiceLine = regexp.MustCompile(`^(?:[-*+] |(?:[0-9]+|[A-Za-z])[.)] )`)
+
+// Check the closing question, including one followed by a list of choices.
+// Questions quoted earlier in an informational answer should not reopen it.
+func endsInPlanningQuestion(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimRight(strings.TrimSpace(lines[i]), "*_")
+		if strings.HasSuffix(line, "?") || strings.HasSuffix(line, "？") || strings.HasSuffix(line, "؟") {
+			return true
+		}
+		if line != "" && !planningChoiceLine.MatchString(line) {
+			break
+		}
+	}
+	return false
 }
 
 func (r *promptRun) prepareTurn(ctx context.Context) preparedRequest {

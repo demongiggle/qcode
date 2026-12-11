@@ -124,7 +124,7 @@ func TestPlanningQuestionBatchDefersActionsUntilRepliesAreProcessed(t *testing.T
 	for _, mode := range []ExecutionMode{ModePlan, ModeSkillPlan} {
 		t.Run(string(mode), func(t *testing.T) {
 			ask := planningQuestionMessage()
-			ask.ToolCalls[0].Arguments = json.RawMessage(`{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]},{"question":"Which directory?"}]}`)
+			ask.ToolCalls[0].Arguments = json.RawMessage(`{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]},{"question":"Which directory?","options":[]}]}`)
 			ask.ToolCalls = append(ask.ToolCalls,
 				llm.ToolCall{ID: "read", Name: "read", Arguments: json.RawMessage(`{"path":"unrelated.go"}`)},
 				planningSubmissionMessage(mode).ToolCalls[0],
@@ -344,5 +344,89 @@ func TestPlanningQuestionRoundLimitAndBudgetNotices(t *testing.T) {
 				t.Fatalf("planning round budget did not reset on new Run: asked=%d", asked)
 			}
 		})
+	}
+}
+
+func TestPlanningRepairsProseAndMalformedQuestions(t *testing.T) {
+	for _, first := range []llm.Message{
+		{Role: "assistant", Content: "Which store should the plan target?"},
+		{Role: "assistant", Content: "要用哪個資料庫？"},
+		{Role: "assistant", Content: "Which store?\n\n1. SQLite\n2. Postgres"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{Name: "ask_questions", ID: "bad", Arguments: json.RawMessage(`{"questions":[{"question":"Which store? Which directory?","choices":["SQLite","Postgres"]}]}`)}}},
+	} {
+		if len(first.ToolCalls) > 0 {
+			// A plan batched after a malformed question must wait for its retry.
+			first.ToolCalls = append(first.ToolCalls, planningSubmissionMessage(ModePlan).ToolCalls[0])
+		}
+		provider := &planningDialogueProvider{messages: []llm.Message{first, planningQuestionMessage(), planningSubmissionMessage(ModePlan)}}
+		var activity bytes.Buffer
+		a := New(provider, "model", &modeTestToolset{}, trace.New(&activity, false), io.Discard, 4)
+		a.SetPlanMode(true)
+		shown := 0
+		a.SetQuestioner(func(_ context.Context, qs []Question) ([]string, error) {
+			shown++
+			if len(qs) != 1 || len(qs[0].Options) != 2 {
+				t.Fatalf("questionnaire = %+v", qs)
+			}
+			return []string{"SQLite"}, nil
+		})
+		if err := a.Run(context.Background(), "Plan storage"); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := a.LatestPlan(); !ok || shown != 1 || len(provider.requests) != 3 || a.planningQuestionRounds != 1 {
+			t.Fatalf("plan=%v shown=%d rounds=%d requests=%d", ok, shown, a.planningQuestionRounds, len(provider.requests))
+		}
+		if !strings.Contains(activity.String(), "SQLite") || strings.Contains(activity.String(), "Continue with the user message") {
+			t.Fatalf("activity preview = %s", activity.String())
+		}
+	}
+}
+
+func TestPlanningFollowupWithPreamble(t *testing.T) {
+	followup := planningQuestionWithText("export", "Which export format?")
+	followup.Content = "One more decision about exports."
+	for _, tc := range []struct {
+		name, reply string
+		wantTurns   int
+	}{
+		{"selected option", "SQLite", 3},
+		{"custom clarification", "Explain the alternatives", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := []llm.Message{planningQuestionMessage(), followup}
+			if tc.wantTurns == 4 {
+				messages = append(messages, followup)
+			}
+			provider := &planningDialogueProvider{messages: append(messages, planningSubmissionMessage(ModePlan))}
+			a := New(provider, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 5)
+			a.SetPlanMode(true)
+			shown := 0
+			a.SetQuestioner(func(_ context.Context, qs []Question) ([]string, error) {
+				shown++
+				if shown == 1 {
+					return []string{tc.reply}, nil
+				}
+				if qs[0].Text != "Which export format?" {
+					t.Fatalf("unexpected followup %+v", qs)
+				}
+				return []string{"A"}, nil
+			})
+			if err := a.Run(context.Background(), "Plan storage and export"); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := a.LatestPlan(); !ok || len(provider.requests) != tc.wantTurns || shown != 2 {
+				t.Fatalf("plan=%v turns=%d shown=%d", ok, len(provider.requests), shown)
+			}
+		})
+	}
+}
+
+func TestPlanningRepeatedProseQuestionStopsAfterRetry(t *testing.T) {
+	provider := &planningDialogueProvider{messages: []llm.Message{{Role: "assistant", Content: "Which store?"}}}
+	a := New(provider, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 8)
+	a.SetPlanMode(true)
+	err := a.Run(context.Background(), "Plan storage")
+	if err == nil || !strings.Contains(err.Error(), "without opening the questionnaire") || len(provider.requests) != 2 {
+		t.Fatalf("requests=%d err=%v", len(provider.requests), err)
 	}
 }

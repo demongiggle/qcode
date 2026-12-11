@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -366,9 +367,11 @@ func proposeSkillSchema() llm.Tool {
 
 func askQuestionsSchema(limit ...int) llm.Tool {
 	maxItems := 8
+	required := []string{"question", "options"}
 	description := prompt.AskQuestionsTool
 	if len(limit) > 0 {
 		maxItems = limit[0]
+		required = []string{"question"}
 		description = prompt.InteractiveQuestionsTool
 	}
 	question := map[string]any{
@@ -378,13 +381,12 @@ func askQuestionsSchema(limit ...int) llm.Tool {
 			"question": map[string]any{"type": "string", "description": prompt.QuestionTextParameter},
 			"options": map[string]any{
 				"type":        "array",
-				"minItems":    2,
 				"maxItems":    6,
 				"items":       map[string]any{"type": "string"},
 				"description": prompt.QuestionOptionsParameter,
 			},
 		},
-		"required": []string{"question"},
+		"required": required,
 	}
 	return llm.Tool{Name: "ask_questions", Description: description, Parameters: map[string]any{
 		"type":                 "object",
@@ -436,6 +438,9 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 		if questions[i].Text == "" {
 			return llm.ToolResult{}, fmt.Errorf("question %d must not be empty", i+1)
 		}
+		if !normal && item.Options == nil {
+			return llm.ToolResult{}, fmt.Errorf("question %d requires an options array: put each decision in a separate question with 2-6 choices, or use [] for an open-ended answer", i+1)
+		}
 		for _, rawOption := range item.Options {
 			option, description, err := parseQuestionOption(rawOption)
 			if err != nil {
@@ -474,14 +479,22 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 	} else {
 		a.planningQuestionRounds++
 	}
+	customReply := false
+	for i, q := range questions {
+		if !slices.Contains(q.Options, answers[i]) {
+			customReply = true
+			break
+		}
+	}
 	answerText := formatQuestionAnswers(questions, answers)
 	userAnswer := answerText
 	if len(questions) == 1 {
 		userAnswer = fmt.Sprintf("In response to %q: %s", questions[0].Text, answers[0])
 	}
 	return llm.ToolResult{
-		Output:     answerText + "\n\nContinue with the user message that follows.",
-		UserAnswer: userAnswer,
+		Output:           answerText,
+		UserAnswer:       userAnswer,
+		CustomUserAnswer: customReply,
 	}, nil
 }
 

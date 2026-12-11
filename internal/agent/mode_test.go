@@ -168,7 +168,7 @@ func TestQuestionsKeepOptionsAcrossModes(t *testing.T) {
 			},
 			{
 				name:      "free text",
-				arguments: `{"questions":[{"question":"What directory should the skill use?"}]}`,
+				arguments: `{"questions":[{"question":"What directory should the skill use?","options":[]}]}`,
 				answer:    "docs/releases",
 			},
 		} {

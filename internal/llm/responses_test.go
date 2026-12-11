@@ -223,3 +223,96 @@ func TestResponsesStreamReturnsErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesQuestionArgumentsMatchReplay(t *testing.T) {
+	const full = `{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]}]}`
+	const partial = `{"questions":[{"question":"Which store?"}]}`
+	for _, test := range []struct {
+		name, added, delta, argsDone, itemDone, completed, want string
+	}{
+		{"completed corrects valid delta", "", partial, partial, partial, full, full},
+		{"argument done repairs truncation", "", `{"questions":[`, full, "", "", full},
+		{"item done repairs truncation", "", `{"questions":[`, "", full, "", full},
+		{"opening placeholder before delta", "{}", full, "", "", "", full},
+		{"terminal placeholders preserve choices", "", full, "{}", "{ }", "{}", full},
+		{"invalid terminal snapshot preserves delta", "", full, "", "", "{", full},
+		{"completed only", "", "", "", "", full, full},
+		{"no argument tool", "", "", "", "", "{}", "{}"},
+		{"irreparable delta", "", `{"questions":[`, "", "", "", ""},
+		{"irreparable completed", "", "", "", "", "{", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := func(args string) map[string]string {
+				return map[string]string{"type": "function_call", "id": "item1", "call_id": "call1", "name": "ask_questions", "arguments": args, "status": "completed"}
+			}
+			var stream strings.Builder
+			emit := func(event map[string]any) {
+				b, err := json.Marshal(event)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stream.WriteString("data: " + string(b) + "\n\n")
+			}
+			emit(map[string]any{"type": "response.output_item.added", "item": item(test.added)})
+			emit(map[string]any{"type": "response.function_call_arguments.delta", "delta": test.delta})
+			emit(map[string]any{"type": "response.function_call_arguments.done", "arguments": test.argsDone})
+			emit(map[string]any{"type": "response.output_item.done", "item": item(test.itemDone)})
+			emit(map[string]any{"type": "response.completed", "response": map[string]any{"output": []any{item(test.completed)}}})
+			response, err := parseResponsesStream(strings.NewReader(stream.String()), nil)
+			if test.want == "" {
+				if err == nil || len(response.Message.ToolCalls) != 0 {
+					t.Fatalf("malformed call: %+v, %v", response, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := response.Message.ToolCalls
+			if len(calls) != 1 || string(calls[0].Arguments) != test.want {
+				t.Fatalf("executed calls = %+v, want %s", calls, test.want)
+			}
+			replay := responsesInput([]Message{response.Message})
+			var replayed map[string]string
+			if len(replay) != 1 {
+				t.Fatalf("replay = %+v", replay)
+			}
+			if err := json.Unmarshal(replay[0].(json.RawMessage), &replayed); err != nil {
+				t.Fatal(err)
+			}
+			if replayed["arguments"] != test.want || replayed["call_id"] != calls[0].ID || replayed["id"] != "item1" || replayed["status"] != "completed" {
+				t.Fatalf("replayed call = %+v, want arguments %s", replayed, test.want)
+			}
+		})
+	}
+}
+
+func TestResponsesParallelCallsWithSparseCompletedOutput(t *testing.T) {
+	stream := chatStream(
+		`data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"itemA","call_id":"a","name":"read"}}`,
+		`data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"itemB","call_id":"b","name":"read"}}`,
+		`data: {"type":"response.function_call_arguments.delta","item_id":"itemB","delta":"{\"path\":\"B\"}"}`,
+		`data: {"type":"response.function_call_arguments.delta","item_id":"itemA","delta":"{\"path\":\"A\"}"}`,
+		`data: {"type":"response.completed","response":{"output":[{"type":"reasoning","encrypted_content":"opaque"},{"type":"function_call","call_id":"a","name":"read","arguments":"{}"}]}}`,
+	)
+	res, err := parseResponsesStream(strings.NewReader(stream), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := res.Message.ToolCalls
+	if len(calls) != 2 || calls[0].ID != "a" || string(calls[0].Arguments) != `{"path":"A"}` || calls[1].ID != "b" || string(calls[1].Arguments) != `{"path":"B"}` {
+		t.Fatalf("calls = %+v", calls)
+	}
+	var replay []map[string]string
+	if err := json.Unmarshal(res.Message.ReasoningDetails, &replay); err != nil {
+		t.Fatal(err)
+	}
+	if len(replay) != 3 || replay[0]["encrypted_content"] != "opaque" || replay[2]["id"] != "itemB" {
+		t.Fatalf("replay = %+v", replay)
+	}
+	for i, call := range calls {
+		if replay[i+1]["arguments"] != string(call.Arguments) || replay[i+1]["call_id"] != call.ID {
+			t.Fatalf("replay = %+v", replay)
+		}
+	}
+}

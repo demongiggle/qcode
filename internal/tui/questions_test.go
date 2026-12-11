@@ -808,3 +808,10 @@ func TestQuestionnaireReviewConfirmAndReviseInputs(t *testing.T) {
 		t.Fatal("questionnaire did not submit after y confirmation")
 	}
 }
+
+func TestFreeTextQuestionHint(t *testing.T) {
+	text := formatQuestion(question.Question{Text: "Which directory?", AllowCustom: true}, 0, 1, 100)
+	if !strings.Contains(text, "Type your answer.") || strings.Contains(text, "option") {
+		t.Fatalf("free-text prompt = %q", text)
+	}
+}

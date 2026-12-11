@@ -30,9 +30,9 @@ details, routine edge cases, or standard validation steps: pick sensible
 defaults for those and state your assumptions in the plan summary.
 
 Bundle related questions into 1-2 focused rounds (at most 3 rounds per request)
-with concrete choices (2-6 options) where alternatives exist; omit options only
-for open-ended answers such as paths, names, or detailed descriptions. Ask a
-follow-up round only when an answer leaves a genuinely blocking ambiguity.
+with one decision per questions array entry. Give the user 2-6 choices where
+alternatives exist. Use an empty options array for open-ended answers such as
+paths or names. Ask again only if a blocking ambiguity remains.
 
 Once the core spec is clear—or when the 3-round question budget is reached—
 submit one complete implementation plan with the propose_plan tool. The plan
@@ -46,13 +46,13 @@ or could not answer.` + PlanningQuestionContinuation
 // can read the answer before deciding.
 const PlanningQuestionContinuation = `
 
-After ask_questions returns, continue the same planning request. A user's
-reply may ask a question instead of resolving the decision. Answer that
+Present blocking questions through ask_questions. Plain text is appropriate for a
+standalone informational answer. Continue the same planning request after
+ask_questions returns. A reply may ask for clarification. Answer that
 question first in a text-only response with no tool calls, so the user can
 read it before deciding. Only on a later turn, use ask_questions again for
 any decision still needed; you may re-ask the original question with
-clearer choices. Never return explanation text and an ask_questions call in
-the same turn. Do not infer a choice or approval from a request for
+clearer choices. Do not infer a choice or approval from a request for
 clarification. An explanation alone does not complete the planning request:
 continue until you submit the complete plan with propose_plan, or the
 complete skill draft with propose_skill in Skill Plan mode.`
@@ -81,6 +81,10 @@ or run shell commands. After saving a draft, qcode asks whether to create it
 now or stay in Skill Plan mode to review or refine it. Never create files
 yourself; wait for the user's explicit approval through that prompt or
 /skillplan create.` + PlanningQuestionContinuation
+
+const PlanningQuestionRetry = `
+
+Present the decision from your last message with ask_questions. Put each question in its own entry and include the options for that decision. If the user only requested information and no decision is needed, finish with the answer.`
 
 const InteractiveModeSuffix = `
 
@@ -364,8 +368,8 @@ const (
 	SkillDraftNameParameter  = "Valid skill directory name: 1-64 lowercase letters, digits, hyphens, or underscores"
 	SkillLocationParameter   = "Supported skill root where the skill should be created"
 	SkillContentParameter    = "Complete UTF-8 SKILL.md content, including a concise description near the top and all required instructions"
-	QuestionTextParameter    = "A focused design question for the user"
-	QuestionOptionsParameter = "Provide 2-6 mutually exclusive choices as plain strings when there are concrete alternatives, including yes/no decisions. Keep choices in this options array rather than only in the question text. Omit only for an open-ended answer such as a path, name, or detailed description; users can always type a custom answer."
+	QuestionTextParameter    = "Ask one focused question in user-facing language. Put each decision in its own questions array entry and keep tool instructions out of the question"
+	QuestionOptionsParameter = "Provide 2-6 mutually exclusive choices as plain strings when there are concrete alternatives, including yes/no decisions. Keep choices in this options array rather than only in the question text. Use an empty array for an open-ended answer such as a path, name, or detailed description; users can always type a custom answer."
 	TodoIDParameter          = "Stable item reference: 1-32 lowercase letters, digits, hyphens, or underscores"
 	TodoTitleParameter       = "Short checklist title, at most 120 characters"
 	TodoStatusParameter      = "New lifecycle state for the item: todo, doing, or done"

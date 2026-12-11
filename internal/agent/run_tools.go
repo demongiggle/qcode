@@ -25,14 +25,10 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 	a := r.agent
 	var turn toolTurn
 	a.pendingImages = nil
-	// In planning flows a clarification answer and its re-ask must use
-	// separate turns. If the model returns both visible text and a
-	// questionnaire in one turn after a reply, the questionnaire would
-	// pop up immediately (e.g. a "let me answer, then re-confirm" teaser
-	// followed at once by the unanswered question) before the user has
-	// read the real answer. Defer the questionnaire so the text is shown
-	// first and the re-ask happens on the next turn.
-	deferPlanningAsk := r.planningQuestionsActive && (a.PlanMode() || a.SkillPlanMode()) && strings.TrimSpace(msg.Content) != ""
+	planning := a.PlanMode() || a.SkillPlanMode()
+	// A custom reply may need a separate explanation before a re-ask.
+	deferPlanningAsk := r.clarificationPending && planning && strings.TrimSpace(msg.Content) != ""
+	asked := false
 	for _, call := range msg.ToolCalls {
 		if turn.nextSteer == nil {
 			turn.nextSteer = r.input.take(false)
@@ -44,11 +40,17 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 		if err := ctx.Err(); err != nil {
 			return turn, err
 		}
-		if deferPlanningAsk && call.Name == "ask_questions" {
-			if err := r.deferQuestionnaire(ctx, call); err != nil {
-				return turn, err
-			}
+		if asked {
+			a.messages = append(a.messages, llm.Message{Role: "tool", Content: "Action deferred until the questionnaire result has been processed.", Name: call.Name, ToolCallID: call.ID})
+			a.publishContext()
 			continue
+		}
+		if planning && call.Name == "ask_questions" {
+			asked = true
+			if deferPlanningAsk {
+				r.deferQuestionnaire(call)
+				continue
+			}
 		}
 		if err := r.executeTool(ctx, call, &turn); err != nil {
 			return turn, err
@@ -73,21 +75,13 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 	return turn, nil
 }
 
-func (r *promptRun) deferQuestionnaire(ctx context.Context, call llm.ToolCall) error {
-	a := r.agent
-	activityDetails, activity, toolSpan := a.startToolActivity(call)
-	toolErr := errors.New("Questionnaire deferred: explanation text was returned in the same turn. The visible text is shown first; re-ask any unresolved decision on the next turn with ask_questions and no accompanying text")
-	toolSpan.End(toolErr)
-	activity.EndWithOutput(toolErr, "")
-	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: activityDetails.Completed, Success: false})
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	a.messages = append(a.messages, llm.Message{Role: "tool", Content: "ERROR: " + toolErr.Error(), Name: call.Name, ToolCallID: call.ID})
-	a.publishContext()
-	r.input.setToolCall("")
-	r.recoveryInstruction = prompt.PlanningQuestionContinuation + "\n\nReturn the full answer as text-only first; call ask_questions again only on the next turn."
-	return nil
+func (r *promptRun) deferQuestionnaire(call llm.ToolCall) {
+	// Defer at most once per custom reply, even if the provider always includes
+	// a preamble. Pair the skipped call in history without printing model instructions.
+	r.clarificationPending = false
+	r.agent.messages = append(r.agent.messages, llm.Message{Role: "tool", Content: "Questionnaire deferred. Answer the user's clarification before asking again.", Name: call.Name, ToolCallID: call.ID})
+	r.agent.publishContext()
+	r.recoveryInstruction = prompt.PlanningQuestionContinuation
 }
 
 func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *toolTurn) error {
@@ -183,6 +177,7 @@ func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult
 	a.messages = append(a.messages, llm.Message{Role: "tool", Content: trust.Wrap(call.Name, result), Origin: call.Name, Untrusted: true, Name: call.Name, ToolCallID: call.ID})
 	if toolErr == nil && execution.UserAnswer != "" {
 		turn.userAnswer = execution.UserAnswer
+		r.clarificationPending = execution.CustomUserAnswer
 	}
 	if toolErr == nil && execution.EndTurn {
 		turn.endTurn = true

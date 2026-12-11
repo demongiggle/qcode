@@ -296,10 +296,12 @@ type ToolResult struct {
 	Output string
 	// UserAnswer is direct input collected by an interactive tool. The agent
 	// records it as a user message after satisfying the tool-call protocol.
-	UserAnswer   string
-	Diff         string
-	Images       []Image
-	ChangedFiles []string
+	UserAnswer string
+	// CustomUserAnswer indicates a free-text reply that may ask for clarification.
+	CustomUserAnswer bool
+	Diff             string
+	Images           []Image
+	ChangedFiles     []string
 	// EndTurn tells the agent loop that the tool completed the user's request
 	// for this model turn. It is used by fire-and-forget orchestration tools so
 	// the model cannot immediately start polling the background task.

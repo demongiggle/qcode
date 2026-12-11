@@ -618,7 +618,9 @@ func formatQuestionWithAnswer(item question.Question, index, total, width int, f
 		fmt.Fprintln(&output, wrapANSI("Current answer: "+sanitizeDiffLine(current, "<ESC>"), width, "   "))
 	}
 	var hint string
-	if len(item.Options) == 0 || item.AllowCustom {
+	if len(item.Options) == 0 {
+		hint = "Type your answer. "
+	} else if item.AllowCustom {
 		hint = "Choose an option or type your own answer. "
 	} else {
 		hint = "Choose one of the listed options. "
