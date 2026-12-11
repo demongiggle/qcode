@@ -120,6 +120,10 @@ var openCodeGoThinkingCatalog = map[string]ThinkingCapability{
 }
 
 func (p *openAIProvider) ThinkingCapability(model string) ThinkingCapability {
+	return p.thinkingCapabilityForRoute(model, p.ModelRoute(model))
+}
+
+func (p *openAIProvider) thinkingCapabilityForRoute(model, route string) ThinkingCapability {
 	if p.name == "gemini" {
 		return p.geminiThinkingCapability(model)
 	}
@@ -145,11 +149,17 @@ func (p *openAIProvider) ThinkingCapability(model string) ThinkingCapability {
 		}
 		return capability
 	}
-	if p.name != "opencode-go" || p.baseURL != openCodeGoBaseURL {
+	if p.name != "opencode-go" || !IsOfficialOpenCodeGoEndpoint(p.baseURL) {
 		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
 	}
 	capability, ok := openCodeGoThinkingCatalog[model]
-	if !ok {
+	// A catalog refresh may move an existing model to another protocol.
+	// Use the model-specific adapter only on the wire format it supports.
+	adapterRoute := openCodeGoChatRoute
+	if capability.RequestFormat == ThinkingRequestResponsesReasoning {
+		adapterRoute = openCodeGoResponsesRoute
+	}
+	if !ok || route != adapterRoute {
 		return ThinkingCapability{RequestFormat: ThinkingRequestNone, ReplayFormat: ThinkingReplayNone}
 	}
 	if p.modelMeta != nil && p.modelMeta.Provider == "opencode-go" {

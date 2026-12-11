@@ -927,7 +927,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 		}
 		break
 	}
-	oldModel, provider, applied := u.commitModelSelection(ctx, target, runner, selected, level)
+	oldModel, applied := u.commitModelSelection(ctx, target, runner, selected, level)
 	if !applied {
 		return
 	}
@@ -936,7 +936,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + level
 	}
 	u.view.PrintSystemMessage(message + reset)
-	if llm.ProviderRouteChanged(u.providerKind(provider), oldModel, selected) {
+	if llm.ProviderRouteChanged(runner, oldModel, selected) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }
@@ -1003,12 +1003,12 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 			return
 		}
 	}
-	oldModel, provider, applied := u.commitModelSelection(fetchCtx, target, runner, fields[1], level)
+	oldModel, applied := u.commitModelSelection(fetchCtx, target, runner, fields[1], level)
 	if !applied {
 		return
 	}
 	u.view.PrintSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
-	if llm.ProviderRouteChanged(u.providerKind(provider), oldModel, fields[1]) {
+	if llm.ProviderRouteChanged(runner, oldModel, fields[1]) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
 }

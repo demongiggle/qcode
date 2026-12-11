@@ -40,10 +40,13 @@ type Message struct {
 	// model requires it on a later tool-call turn. Thinking remains the
 	// normalized, displayable stream; this field is intentionally opaque.
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
-	Name             string          `json:"name,omitempty"`
-	ToolCallID       string          `json:"tool_call_id,omitempty"`
-	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
-	Images           []Image         `json:"-"`
+	// ReplayProtocol records which wire format produced the opaque details.
+	// Older checkpoints have no tag and are recognized by their item types.
+	ReplayProtocol string     `json:"replay_protocol,omitempty"`
+	Name           string     `json:"name,omitempty"`
+	ToolCallID     string     `json:"tool_call_id,omitempty"`
+	ToolCalls      []ToolCall `json:"tool_calls,omitempty"`
+	Images         []Image    `json:"-"`
 }
 
 type Tool struct {

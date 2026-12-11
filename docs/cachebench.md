@@ -86,9 +86,8 @@ rejected by reporting failures, not by filtering them.
 - Model output is nondeterministic: output-token counts and latencies vary
   run to run. Compare repeated-turn deltas across the full `--repetitions`
   set, not single samples.
-- Routing follows `llm.OpenCodeGoRoute` for `opencode-go` models; protocol
-  labels record the route taken without implying capability. A custom
-  `--base-url` keeps the same route on a different host.
+- For `opencode-go`, the protocol label reflects the route selected from
+  the configured endpoint's model catalog, including when using `--base-url`.
 - Retention and cross-run contamination are provider-side unknowns: prompt
   caches may persist across runs, variants, or repetitions. Space live runs
   apart, use distinct `--variant` labels, and record the `--git-revision`.

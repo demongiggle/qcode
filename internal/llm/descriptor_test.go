@@ -22,7 +22,7 @@ func TestProviderRouteChanged(t *testing.T) {
 		{"openai", "gpt-5", "gpt-5-mini", false},
 	}
 	for _, test := range tests {
-		if got := ProviderRouteChanged(test.provider, test.oldModel, test.newModel); got != test.want {
+		if got := ProviderRouteChanged(&openAIProvider{name: test.provider}, test.oldModel, test.newModel); got != test.want {
 			t.Errorf("ProviderRouteChanged(%q,%q,%q) = %v, want %v", test.provider, test.oldModel, test.newModel, got, test.want)
 		}
 	}

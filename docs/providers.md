@@ -257,7 +257,17 @@ export QCODE_API_KEY=...
 qcode --provider opencode-go --model kimi-k3
 ```
 
-The OpenCode Go API base URL defaults to `https://opencode.ai/zen/go/v1` and can be overridden with `--base-url`. qcode routes models through the API protocol OpenCode Go assigns to them: OpenAI-compatible Chat Completions, Anthropic Messages, or OpenAI Responses. This makes Muse Spark, GPT Luna, and Grok Responses models available alongside Chat Completions and Qwen/MiniMax Messages models.
+The OpenCode Go API base URL defaults to `https://opencode.ai/zen/go/v1` and
+can be overridden with `--base-url`. qcode reads `GET {base}/models` before
+the first completion and matches the exact model ID to its advertised `api`
+protocols. If several are available, it prefers Responses, then Chat
+Completions, then Anthropic Messages. For other text protocols it uses the
+gateway's Chat Completions translation.
+
+qcode caches the catalog for one hour per provider instance. Listing models
+refreshes it immediately. A temporary discovery failure can reuse a previous
+route. Custom proxies without a catalog, ID-only entries, and unlisted IDs
+use the legacy routing defaults.
 
 For the per-route evidence behind usage accounting and prompt-cache
 capabilities (endpoints, usage fields, streaming locations, and unknowns),

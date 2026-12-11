@@ -57,7 +57,6 @@ type reportedCost struct {
 type benchRunner struct {
 	scenarios []scenario
 	opts      options
-	protocol  string
 
 	newProvider func() (llm.Provider, error)
 	now         func() time.Time
@@ -70,7 +69,7 @@ func turnLabel(turn int) string {
 	return "warm"
 }
 
-func protocolFor(provider, model string) string {
+func protocolFor(provider, route string) string {
 	switch provider {
 	case "openai":
 		return "responses"
@@ -79,13 +78,15 @@ func protocolFor(provider, model string) string {
 	case "ollama":
 		return "ollama_chat"
 	case "opencode-go":
-		switch llm.OpenCodeGoRoute(model) {
+		switch route {
 		case "responses":
 			return "responses"
 		case "messages":
 			return "anthropic_messages"
-		default:
+		case "chat/completions":
 			return "chat_completions"
+		default:
+			return "unknown"
 		}
 	default:
 		return "unknown"
@@ -155,7 +156,6 @@ func (r *benchRunner) executeOnce(ctx context.Context, provider llm.Provider, sc
 		TurnLabel:     turnLabel(turn),
 		Provider:      r.opts.provider,
 		Model:         r.opts.model,
-		Protocol:      r.protocol,
 		ElapsedMs:     0,
 		Status:        "ok",
 		Usage:         nil,
@@ -174,6 +174,7 @@ func (r *benchRunner) executeOnce(ctx context.Context, provider llm.Provider, sc
 	start := r.now()
 	resp, err := provider.Complete(callCtx, req, nil)
 	elapsed := r.now().Sub(start)
+	s.Protocol = protocolFor(r.opts.provider, llm.ModelRouteFor(provider, req.Model))
 	s.ElapsedMs = float64(elapsed) / float64(time.Millisecond)
 	if err != nil {
 		s.Status = "error"

@@ -12,6 +12,22 @@ import (
 
 var uuidV4Pattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
+// Wire-format tests supply an ID-only catalog, as a legacy proxy would.
+// Catalog discovery and refresh are covered separately with full API metadata.
+func legacyCatalogClient(client HTTPDoer) HTTPDoer {
+	return doerFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[]}`))}, nil
+		}
+		return client.Do(req)
+	})
+}
+
+func newOpenCodeGoWireFixture(cfg Config) (Provider, error) {
+	cfg.HTTP = legacyCatalogClient(cfg.HTTP)
+	return newOpenCodeGo(cfg)
+}
+
 func TestOpenCodeGoUsesDedicatedEndpointAndIdentity(t *testing.T) {
 	client := doerFunc(func(request *http.Request) (*http.Response, error) {
 		if got := request.URL.String(); got != openCodeGoBaseURL+"/chat/completions" {
@@ -33,7 +49,7 @@ func TestOpenCodeGoUsesDedicatedEndpointAndIdentity(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
 		}, nil
 	})
-	provider, err := newOpenCodeGo(Config{APIKey: "go-secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{APIKey: "go-secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +97,7 @@ func TestOpenCodeGoThinkingUsesOnlyModelValidEncoding(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n"))}, nil
 			})
-			provider, err := newOpenCodeGo(Config{HTTP: client})
+			provider, err := newOpenCodeGoWireFixture(Config{HTTP: client})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +145,7 @@ func TestOpenCodeGoReplaysReasoningContentOnToolContinuation(t *testing.T) {
 		stream := "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"check first\"}}]}\n\ndata: [DONE]\n\n"
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(stream))}, nil
 	})
-	provider, err := newOpenCodeGo(Config{
+	provider, err := newOpenCodeGoWireFixture(Config{
 		HTTP: client,
 		ModelMeta: &ProviderModelMeta{
 			Version:  ProviderModelMetaVersion,
@@ -240,8 +256,8 @@ func TestOpenCodeGoListsAndAcceptsResponsesModels(t *testing.T) {
 		t.Fatalf("models = %v", models)
 	}
 	for _, model := range []string{"gpt-5.6-luna", "grok-4.6", "muse-spark-1.2-contributor", "muse-spark-1.3-contributor"} {
-		if openCodeGoModelRoutes[model] != openCodeGoResponsesRoute {
-			t.Errorf("route for %q = %q", model, openCodeGoModelRoutes[model])
+		if legacyOpenCodeModelRoutes[model] != openCodeGoResponsesRoute {
+			t.Errorf("route for %q = %q", model, legacyOpenCodeModelRoutes[model])
 		}
 		if err := provider.(ModelValidator).ValidateModel(model); err != nil {
 			t.Errorf("%s validation error = %v", model, err)
@@ -293,7 +309,7 @@ func TestOpenCodeGoUsesAnthropicMessagesForQwen(t *testing.T) {
 		}, "\n") + "\n\n"
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(stream))}, nil
 	})
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://go.test/v1", APIKey: "go-secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://go.test/v1", APIKey: "go-secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,14 +367,14 @@ func TestOpenCodeGoResponsesThinkingCatalog(t *testing.T) {
 }
 
 func TestOpenCodeGoRouteMatchesCompleteRouting(t *testing.T) {
-	if OpenCodeGoRoute("minimax-m3") != openCodeGoMessagesRoute {
-		t.Errorf("minimax-m3 route = %q", OpenCodeGoRoute("minimax-m3"))
+	if legacyOpenCodeRoute("minimax-m3") != openCodeGoMessagesRoute {
+		t.Errorf("minimax-m3 route = %q", legacyOpenCodeRoute("minimax-m3"))
 	}
-	if OpenCodeGoRoute("muse-spark-1.3-contributor") != openCodeGoResponsesRoute {
-		t.Errorf("muse route = %q", OpenCodeGoRoute("muse-spark-1.3-contributor"))
+	if legacyOpenCodeRoute("muse-spark-1.3-contributor") != openCodeGoResponsesRoute {
+		t.Errorf("muse route = %q", legacyOpenCodeRoute("muse-spark-1.3-contributor"))
 	}
-	if OpenCodeGoRoute("unknown-future-model") != openCodeGoChatRoute {
-		t.Errorf("unknown route = %q", OpenCodeGoRoute("unknown-future-model"))
+	if legacyOpenCodeRoute("unknown-future-model") != openCodeGoChatRoute {
+		t.Errorf("unknown route = %q", legacyOpenCodeRoute("unknown-future-model"))
 	}
 }
 
@@ -367,5 +383,125 @@ func TestOpenCodeGoMissingMetadataKeepsKnownModelChoices(t *testing.T) {
 	capability := p.ThinkingCapability("gpt-6.1-sol")
 	if !containsChoice(capability.Levels, "xhigh") {
 		t.Fatalf("missing xhigh: %+v", capability)
+	}
+}
+
+func TestOpenCodeGoDiscoversCompletionProtocol(t *testing.T) {
+	const catalog = `{"data":[
+		{"id":"muse-ember-1.1-free","api":{"responses":{"base_url":"https://unused.example"}}},
+		{"id":"muse-spark-1.3-contributor","api":{"chat-completions":{}}},
+		{"id":"new-messages","api":{"messages":{}}},
+		{"id":"multi","api":{"messages":{},"responses":{},"chat-completions":{}}},
+		{"id":"translate","api":{"generate-content":{}},"modalities":{"output":["text"]}},
+		{"id":"old-proxy-model"},
+		{"id":"vectors","api":{"embeddings":{}},"modalities":{"output":["embedding"]}}
+	]}`
+	var gets int
+	var path string
+	client := doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "go.test" || !uuidV4Pattern.MatchString(r.Header.Get("x-opencode-session")) {
+			t.Fatalf("unexpected endpoint or session on %s", r.URL)
+		}
+		body := ""
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			gets++
+			body = catalog
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/"+path:
+			switch path {
+			case "responses":
+				body = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n"
+			case "messages":
+				body = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+			default:
+				body = "data: [DONE]\n\n"
+			}
+		default:
+			t.Fatalf("unexpected request %s %s (expected protocol %q)", r.Method, r.URL, path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	p, err := newOpenCodeGo(Config{InstanceName: "work", BaseURL: "https://go.test/v1", HTTP: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ model, protocol string }{
+		{"muse-ember-1.1-free", "responses"},
+		{"muse-ember-1.1-free", "responses"},
+		{"muse-spark-1.3-contributor", "chat/completions"},
+		{"new-messages", "messages"},
+		{"multi", "responses"},
+		{"translate", "chat/completions"},
+		{"old-proxy-model", "chat/completions"},
+	} {
+		path = test.protocol
+		if _, err := p.Complete(context.Background(), Request{Model: test.model}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := ModelRouteFor(p, test.model); got != path {
+			t.Errorf("route for %s = %q, want %q", test.model, got, path)
+		}
+	}
+	if _, err := p.Complete(context.Background(), Request{Model: "vectors"}, nil); err == nil {
+		t.Fatal("embedding-only model accepted")
+	}
+	if gets != 1 {
+		t.Fatalf("catalog fetched %d times", gets)
+	}
+	models, err := p.(ModelLister).Models(context.Background())
+	if err != nil || len(models) != 6 || gets != 2 {
+		t.Fatalf("list = %v, err = %v, catalog requests = %d", models, err, gets)
+	}
+}
+
+func TestOpenCodeGoCatalogRefresh(t *testing.T) {
+	catalog := `{"data":[{"id":"new-model","api":{"responses":{}}}]}`
+	p, err := newOpenCodeGo(Config{HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/zen/go/v1/models" {
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(catalog))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := p.(*openAIProvider)
+	ctx := context.Background()
+	if route, err := provider.resolveOpenCodeRoute(ctx, "new-model"); route != "responses" || err != nil {
+		t.Fatalf("first lookup = %q, %v", route, err)
+	}
+	catalog = `{"data":[{"id":"new-model","api":{"messages":{}}}]}`
+	if _, err := provider.Models(ctx); err != nil || provider.ModelRoute("new-model") != "messages" {
+		t.Fatalf("refreshed route = %q, %v", provider.ModelRoute("new-model"), err)
+	}
+	catalog = "unavailable"
+	provider.routes.Store(&openCodeRoutes{models: provider.routes.Load().models})
+	if route, err := provider.resolveOpenCodeRoute(ctx, "new-model"); route != "messages" || err != nil {
+		t.Fatalf("lookup during outage = %q, %v", route, err)
+	}
+}
+
+func TestOpenCodeGoDiscoveryFailure(t *testing.T) {
+	for _, baseURL := range []string{openCodeGoBaseURL, "https://proxy.test/v1"} {
+		t.Run(baseURL, func(t *testing.T) {
+			attempts := 0
+			p, err := newOpenCodeGo(Config{BaseURL: baseURL, HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Body: http.NoBody}, nil
+			})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				route, err := p.(*openAIProvider).resolveOpenCodeRoute(context.Background(), "muse-spark-1.3-contributor")
+				if baseURL == openCodeGoBaseURL {
+					if err == nil || !strings.Contains(err.Error(), "404 Not Found") || route != "" {
+						t.Fatalf("official route = %q, err = %v", route, err)
+					}
+				} else if err != nil || route != "responses" || attempts != 1 {
+					t.Fatalf("legacy proxy route = %q, err = %v, attempts = %d", route, err, attempts)
+				}
+			}
+		})
 	}
 }

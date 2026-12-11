@@ -227,7 +227,6 @@ func runLive(ctx context.Context, cfg config.Config, scens []scenario, opts opti
 	runner := &benchRunner{
 		scenarios: scens,
 		opts:      opts,
-		protocol:  protocolFor(opts.provider, opts.model),
 		newProvider: func() (llm.Provider, error) {
 			return newProvider()
 		},

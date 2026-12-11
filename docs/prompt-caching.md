@@ -33,14 +33,14 @@ qcode registers six providers (`internal/llm/types.go` registry via
 | --- | --- | --- |
 | `openai` | `https://api.openai.com/v1` | Shared Responses only |
 | `chatgpt` | `https://api.openai.com/v1` (SIWC Responses contract) | Shared Responses only |
-| `opencode-go` | `https://opencode.ai/zen/go/v1` | Chat Completions (default), shared Responses (selected models), Anthropic Messages (selected models) |
+| `opencode-go` | `https://opencode.ai/zen/go/v1` | Chat Completions, shared Responses, or Anthropic Messages, selected via the model catalog |
 | `ollama` | `http://127.0.0.1:11434` | Ollama `/api/chat` only |
 | `ollama-cloud` | `https://ollama.com` | Ollama `/api/chat` only |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | Native `streamGenerateContent` for the official endpoint; OpenAI-compatible Chat Completions for proxies |
 
 Anthropic Messages and OpenAI Responses are **protocols**, not separately
 registered providers. Responses is reachable three ways: through the
-`opencode-go` route map (Section 3), through `chatgpt` (Responses only), and
+`opencode-go` model catalog (Section 2), through `chatgpt` (Responses only), and
 through `openai` (Responses only). Do not describe them as providers in
 user-facing text, flags, or accounting labels.
 
@@ -70,44 +70,25 @@ this order (verified gateway, `internal/llm/openai.go`,
 | # | Condition | Request path | Parser |
 | --- | --- | --- | --- |
 | 1 | provider `openai` (any model, any `base_url`) | `POST {base}/responses` | `parseResponsesStream` |
-| 2 | provider `opencode-go`, model in Responses route map | `POST {base}/responses` | `parseResponsesStream` |
-| 3 | provider `opencode-go`, model in Messages route map | `POST {base}/messages` | `parseAnthropicStream` |
-| 4 | provider `opencode-go`, any other model (including unknown IDs) | `POST {base}/chat/completions` | `parseOpenAIStream` |
+| 2 | provider `opencode-go`, catalog selects Responses | `POST {base}/responses` | `parseResponsesStream` |
+| 3 | provider `opencode-go`, catalog selects Messages | `POST {base}/messages` | `parseAnthropicStream` |
+| 4 | provider `opencode-go`, catalog selects Chat Completions or its text translation | `POST {base}/chat/completions` | `parseOpenAIStream` |
 | 5 | provider `chatgpt` (any non-empty model) | `POST {base}/responses` | `parseResponsesStream` |
 | 6 | provider `ollama` (any model) | `POST {base}/api/chat` | inline NDJSON scan in `Complete` |
 
-Branch 4 is the documented default: `OpenCodeGoRoute` returns
-`chat/completions` for unknown models, matching `Complete`'s fallthrough
-(verified gateway, `internal/llm/opencode_go.go`).
-
-### Current route-map model IDs
-
-Source: `openCodeGoModelRoutes` in `internal/llm/opencode_go.go` (upstream
-table checked 2026-09-12 per the code comment). Listed here without adding
-models:
-
-Responses route (`openCodeGoResponsesRoute`):
-
-- `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-5.6-luna`, `grok-4.6`
-- `muse-spark-1.2-contributor`, `muse-spark-1.3-contributor`
-
-Messages route (`openCodeGoMessagesRoute`):
-
-- `minimax-m2.5`, `minimax-m2.7`, `minimax-m3`
-- `qwen3.5-plus`, `qwen3.6-plus`, `qwen3.7-max`, `qwen3.7-plus`,
-  `qwen3.8-flash`, `qwen3.8-max`
-
-Any model ID not in this map uses the Chat Completions route on
-`opencode-go` (branch 4). Adding a model ID to either list is a routing
-change and needs its own reviewed route/model evidence.
+OpenCode Go advertises protocols in each model's `api` object at
+`GET {base}/models`. qcode selects Responses, Chat Completions, then
+Messages, in that order of preference. Text models with another native
+protocol use the gateway's Chat Completions translation. For older catalogs
+that omit protocol metadata, qcode uses its legacy routing defaults.
 
 ## 3. Per-route reference
 
-### 3.1 OpenAI-compatible Chat Completions (opencode-go default route and Gemini proxies; not the `openai` provider)
+### 3.1 OpenAI-compatible Chat Completions (OpenCode Go and Gemini proxies; not the `openai` provider)
 
 The `openai` provider no longer speaks Chat Completions; see 3.1a. This
-section still describes the shared Chat route used by `opencode-go` (its
-default) and by Gemini's OpenAI-compatible proxy.
+section describes the shared Chat route used by `opencode-go` and by
+Gemini's OpenAI-compatible proxy.
 
 - **Endpoint / override handling (verified gateway):** `POST
   {base}/chat/completions` with `base` defaulting per provider
@@ -289,7 +270,7 @@ Common to both:
 - **Endpoint / override handling (verified gateway,
   `internal/llm/responses.go`, `internal/llm/opencode_go.go`):** `POST
   {base}/responses` under the default `https://opencode.ai/zen/go/v1` or a
-  `--base-url` override. Routing is by the Section 2 model map; reasoning
+  `--base-url` override. Section 2 describes route discovery. Some reasoning
   Responses models reject `temperature` (Luna returns 400), so the adapter
   never sends it.
 - **Routing headers (verified gateway):** `User-Agent: qcode` (always),
@@ -664,7 +645,7 @@ explicit writes.
 ## 9. Resolved versus unresolved evidence
 
 Resolved by this document: the four registered providers; the six-branch
-routing matrix; current route-map IDs; per-route endpoints, headers,
+routing matrix; model protocol discovery; per-route endpoints, headers,
 usage locations, and missing semantics; sample absent/explicit-zero
 payloads; session-header lifecycle; streaming-always; the frozen control
 policy.

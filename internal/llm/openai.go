@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 const openAIBaseURL = "https://api.openai.com/v1"
@@ -26,6 +28,8 @@ type openAIProvider struct {
 	userAgent    string
 	sessionID    string
 	modelMeta    *ProviderModelMeta
+	routes       atomic.Pointer[openCodeRoutes]
+	routeRefresh sync.Mutex
 	configUpdate configUpdateFallback
 }
 
@@ -95,6 +99,14 @@ func (p *openAIProvider) Models(ctx context.Context) ([]string, error) {
 	if p.name == "gemini" && geminiUseNative(p) {
 		return p.geminiNativeModels(ctx)
 	}
+	if p.name == "opencode-go" {
+		p.routeRefresh.Lock()
+		defer p.routeRefresh.Unlock()
+	}
+	return p.fetchModels(ctx)
+}
+
+func (p *openAIProvider) fetchModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/models", nil)
 	if err != nil {
 		return nil, err
@@ -117,6 +129,9 @@ func (p *openAIProvider) Models(ctx context.Context) ([]string, error) {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}
+	if p.name == "opencode-go" {
+		return p.readOpenCodeModels(resp.Body)
+	}
 	var payload struct {
 		Data []struct {
 			ID string `json:"id"`
@@ -127,10 +142,10 @@ func (p *openAIProvider) Models(ctx context.Context) ([]string, error) {
 	}
 	models := make([]string, 0, len(payload.Data))
 	for _, model := range payload.Data {
-		if model.ID == "" {
+		id := model.ID
+		if id == "" {
 			continue
 		}
-		id := model.ID
 		// Google's OpenAI-compatible model list exposes IDs (often prefixed
 		// with "models/"), not chat/tool capability metadata. Normalize the
 		// prefix and exclude only model IDs documented as embedding-only;
@@ -205,16 +220,22 @@ func (p *openAIProvider) Complete(ctx context.Context, input Request, onText Str
 			return p.completeGeminiNative(ctx, input, onText)
 		}
 	}
-	if p.name == "opencode-go" && openCodeGoModelRoutes[input.Model] == openCodeGoResponsesRoute {
-		return p.completeResponses(ctx, input, onText)
-	}
-	if p.name == "opencode-go" && openCodeGoModelRoutes[input.Model] == openCodeGoMessagesRoute {
-		return p.completeAnthropicMessages(ctx, input, onText)
+	if p.name == "opencode-go" {
+		route, err := p.resolveOpenCodeRoute(ctx, input.Model)
+		if err != nil {
+			return Response{}, err
+		}
+		switch route {
+		case openCodeGoResponsesRoute:
+			return p.completeResponses(ctx, input, onText)
+		case openCodeGoMessagesRoute:
+			return p.completeAnthropicMessages(ctx, input, onText)
+		}
 	}
 	if p.name == "openai" {
 		return p.completeOpenAIResponses(ctx, input, onText)
 	}
-	capability := p.ThinkingCapability(input.Model)
+	capability := p.thinkingCapabilityForRoute(input.Model, openCodeGoChatRoute)
 	messages := make([]openAIMessage, 0, len(input.Messages))
 	for _, message := range input.Messages {
 		converted := openAIMessage{Role: message.Role, Content: openAIContent(message), Name: message.Name, ToolCallID: message.ToolCallID}
@@ -227,7 +248,9 @@ func (p *openAIProvider) Complete(ctx context.Context, input Request, onText Str
 				reasoning := message.Thinking
 				converted.ReasoningContent = &reasoning
 			case ThinkingReplayReasoningDetails:
-				converted.ReasoningDetails = message.ReasoningDetails
+				if message.ReplayProtocol == openCodeGoChatRoute || (message.ReplayProtocol == "" && len(responsesReplayItems(message)) == 0) {
+					converted.ReasoningDetails = message.ReasoningDetails
+				}
 			}
 		}
 		for i, call := range message.ToolCalls {
@@ -460,6 +483,7 @@ func parseOpenAIStream(reader io.Reader, onText StreamCallback) (Response, error
 			result.Thinking += reasoning
 			if len(choice.Delta.ReasoningDetails) > 0 {
 				result.ReasoningDetails = append(json.RawMessage(nil), choice.Delta.ReasoningDetails...)
+				result.ReplayProtocol = openCodeGoChatRoute
 			}
 			if choice.Delta.Content != "" {
 				result.Content += choice.Delta.Content

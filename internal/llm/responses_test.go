@@ -38,7 +38,7 @@ func TestOpenCodeGoResponsesUsesDedicatedRouteAndStreamsToolCall(t *testing.T) {
 		}, "\n") + "\n\n"
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(stream))}, nil
 	})
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://go.test/v1", APIKey: "go-secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://go.test/v1", APIKey: "go-secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestOpenCodeGoResponsesSendsModelValidReasoningEffort(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(responsesStream("ok")))}, nil
 			})
-			provider, err := newOpenCodeGo(Config{HTTP: client})
+			provider, err := newOpenCodeGoWireFixture(Config{HTTP: client})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -314,5 +314,42 @@ func TestResponsesParallelCallsWithSparseCompletedOutput(t *testing.T) {
 		if replay[i+1]["arguments"] != string(call.Arguments) || replay[i+1]["call_id"] != call.ID {
 			t.Fatalf("replay = %+v", replay)
 		}
+	}
+}
+
+func TestResponsesInputReconstructsChatToolHistory(t *testing.T) {
+	for _, test := range []struct{ name, protocol, details string }{
+		{"legacy Ember chat reasoning", "", `[{"type":"reasoning.encrypted","format":"openai-responses-v1","data":"opaque"}]`},
+		{"tagged chat reasoning", openCodeGoChatRoute, `[{"type":"reasoning","id":"chat-provider-id"}]`},
+		{"empty legacy details", "", `[]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			messages := []Message{
+				{Role: "system", Content: "Assist"},
+				{Role: "user", Content: "Inspect"},
+				{Role: "assistant", Content: "Checking", ReplayProtocol: test.protocol, ReasoningDetails: json.RawMessage(test.details),
+					ToolCalls: []ToolCall{{ID: "call-1", Name: "list", Arguments: json.RawMessage(`{"path":"."}`)}}},
+				{Role: "tool", ToolCallID: "call-1", Content: "README.md"},
+			}
+			wire, err := json.Marshal(responsesInput(messages))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var items []struct {
+				Role, Type, Name, Arguments, Output string
+				CallID                              string `json:"call_id"`
+				Content                             []struct{ Type, Text string }
+			}
+			if err := json.Unmarshal(wire, &items); err != nil {
+				t.Fatal(err)
+			}
+			if len(items) != 5 || items[2].Role != "assistant" || len(items[2].Content) != 1 ||
+				items[2].Content[0].Type != "output_text" || items[2].Content[0].Text != "Checking" ||
+				items[3].Type != "function_call" || items[3].Name != "list" || items[3].Arguments != `{"path":"."}` ||
+				items[4].Type != "function_call_output" || items[4].Output != "README.md" ||
+				items[3].CallID != "call-1" || items[4].CallID != items[3].CallID {
+				t.Fatalf("incorrect tool history: %s", wire)
+			}
+		})
 	}
 }

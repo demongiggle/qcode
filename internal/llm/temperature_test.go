@@ -22,7 +22,7 @@ func TestProviderTemperature(t *testing.T) {
 	}{
 		{name: "ollama", factory: newOllama, model: "qwen3.8:27b", path: "/api/chat", nested: true},
 		{name: "openai-responses", factory: newOpenAI, model: "test", path: "/responses"},
-		{name: "opencode-go-chat", factory: newOpenCodeGo, model: "deepseek-v4-flash", path: "/chat/completions"},
+		{name: "opencode-go-chat", factory: newOpenCodeGoWireFixture, model: "deepseek-v4-flash", path: "/chat/completions"},
 		{
 			name: "openai-reasoning", factory: newOpenAI, model: "test-reasoner", path: "/responses", omit: true,
 			metadata: &ProviderModelMeta{
@@ -32,8 +32,8 @@ func TestProviderTemperature(t *testing.T) {
 				},
 			},
 		},
-		{name: "opencode-go-responses", factory: newOpenCodeGo, model: "gpt-5.6-luna", path: "/responses", omit: true},
-		{name: "opencode-go-messages", factory: newOpenCodeGo, model: "qwen3.8-max", path: "/messages", omit: true},
+		{name: "opencode-go-responses", factory: newOpenCodeGoWireFixture, model: "gpt-5.6-luna", path: "/responses", omit: true},
+		{name: "opencode-go-messages", factory: newOpenCodeGoWireFixture, model: "qwen3.8-max", path: "/messages", omit: true},
 		{name: "gemini", factory: newGemini, model: "gemini-4-hydrogen", path: ":streamGenerateContent", omit: true},
 	} {
 		t.Run(adapter.name, func(t *testing.T) {

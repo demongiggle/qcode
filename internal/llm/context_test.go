@@ -38,7 +38,7 @@ func TestProviderUsage(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
-			p, err := New(name, Config{HTTP: client})
+			p, err := New(name, Config{HTTP: legacyCatalogClient(client)})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -94,7 +94,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 			}
 			u.view.mu.Unlock()
 			u.rememberProviderModel(provider, settings.Model, settings.Thinking)
-			if llm.ProviderRouteChanged(u.providerKind(provider), summary.Model, settings.Model) {
+			if llm.ProviderRouteChanged(runner, summary.Model, settings.Model) {
 				fmt.Fprintln(transcript.NewGroup(view.display), "The selected model uses a different OpenCode Go backend. If the next request fails, run /new to start fresh.")
 			}
 			if id == "main" && preferences.Model != nil {

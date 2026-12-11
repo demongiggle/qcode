@@ -120,7 +120,7 @@ func (m *AgentManager) SwitchBackend(id string, expectedRevision uint64, next Ba
 		oldBackend = a.provider.Name()
 	}
 	backendChanged := oldBackend != next.Provider.Name() || a.endpoint != next.Endpoint
-	if backendChanged {
+	if backendChanged || a.model != next.Model && llm.ModelRouteFor(a.provider, a.model) != llm.ModelRouteFor(next.Provider, next.Model) {
 		stripOpaqueHistoryReplay(a.messages)
 	}
 	a.setDiagnostics(llm.Response{})
@@ -172,6 +172,7 @@ func (m *AgentManager) SetProviderResolver(resolve ProviderResolver) {
 func stripOpaqueHistoryReplay(messages []llm.Message) {
 	for i := range messages {
 		messages[i].ReasoningDetails = nil
+		messages[i].ReplayProtocol = ""
 		for j := range messages[i].ToolCalls {
 			messages[i].ToolCalls[j].ThoughtSignature = ""
 		}

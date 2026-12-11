@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func (r *configurableModelRunner) ModelRoute(model string) string {
+	if model == "muse-spark-1.3-contributor" {
+		return "responses"
+	}
+	return "messages"
+}
+
 func TestSetModelCommandWarnsOnBackendChange(t *testing.T) {
 	var output bytes.Buffer
 	runner := &configurableModelRunner{

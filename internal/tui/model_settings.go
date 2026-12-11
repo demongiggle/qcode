@@ -17,7 +17,7 @@ func modelContextCapacity(ctx context.Context, runner any, model string) int {
 	return 0
 }
 
-func (u *UI) commitModelSelection(ctx context.Context, target settingsTarget, runner modelRunner, model, thinking string) (oldModel, provider string, applied bool) {
+func (u *UI) commitModelSelection(ctx context.Context, target settingsTarget, runner modelRunner, model, thinking string) (oldModel string, applied bool) {
 	capacity := modelContextCapacity(ctx, runner, model)
 	applied = u.applyActiveSettings(target, func(editor session.AgentSettings) error {
 		if err := ctx.Err(); err != nil {
@@ -34,7 +34,8 @@ func (u *UI) commitModelSelection(ctx context.Context, target settingsTarget, ru
 		return nil
 	}, func() {
 		u.view.mu.Lock()
-		oldModel, provider = u.model, u.provider
+		oldModel = u.model
+		provider := u.provider
 		u.model = model
 		if view := u.views[target.id]; view != nil {
 			view.model = model

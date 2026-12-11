@@ -38,7 +38,7 @@ func TestOpenCodeGoChatRouteStreamsTextAndToolCall(t *testing.T) {
 		return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(streamBody))}, nil
 	})
 
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOpenCodeGoChatRouteSendsImageContentParts(t *testing.T) {
 		streamBody := "data: {\"choices\":[{\"delta\":{\"content\":\"seen\"}}]}\n\ndata: [DONE]\n\n"
 		return &http.Response{StatusCode: 200, Status: "200 OK", Header: make(http.Header), Body: io.NopCloser(strings.NewReader(streamBody))}, nil
 	})
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestOpenCodeGoChatRouteWireEncodePreservesMessageOrder(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
 		}, nil
 	})
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://provider.test/v1", APIKey: "secret", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}

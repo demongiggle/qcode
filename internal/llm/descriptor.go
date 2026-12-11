@@ -36,7 +36,6 @@ type ProviderDescriptor struct {
 	// OfficialEndpoint identifies routes that require a key and load Models.dev
 	// metadata. An API-key provider without this predicate always requires a key.
 	OfficialEndpoint func(string) bool
-	ModelRoute       func(string) string
 
 	apiKeyHint string
 }
@@ -81,9 +80,17 @@ func SetupProviderKinds() []string {
 	return kinds
 }
 
-func ProviderRouteChanged(kind, oldModel, newModel string) bool {
-	route := DescribeProvider(kind).ModelRoute
-	return route != nil && oldModel != "" && oldModel != newModel && route(oldModel) != route(newModel)
+// ModelRouteFor returns the protocol for the configured provider instance
+// using its last discovered catalog. It does not perform network I/O.
+func ModelRouteFor(provider any, model string) string {
+	if router, ok := provider.(interface{ ModelRoute(string) string }); ok {
+		return router.ModelRoute(model)
+	}
+	return ""
+}
+
+func ProviderRouteChanged(provider any, oldModel, newModel string) bool {
+	return oldModel != "" && oldModel != newModel && ModelRouteFor(provider, oldModel) != ModelRouteFor(provider, newModel)
 }
 
 func (d ProviderDescriptor) UsesModelMetadata(endpoint string) bool {

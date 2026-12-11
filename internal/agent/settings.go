@@ -60,6 +60,9 @@ func (s settingsEditor) SetModel(model, thinking string, contextCapacity int) er
 		return fmt.Errorf("thinking level %q is not supported by model %q", thinking, model)
 	}
 	if a.model != model {
+		if llm.ProviderRouteChanged(a.provider, a.model, model) {
+			stripOpaqueHistoryReplay(a.messages)
+		}
 		a.contextWindow = 0
 		a.contextOverride = 0
 		a.contextUsage = nil
@@ -94,6 +97,10 @@ func (a *agentSettings) ListModels(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(models)
 	return models, nil
+}
+
+func (a *agentSettings) ModelRoute(model string) string {
+	return llm.ModelRouteFor(a.backendSnapshot.Load().provider, model)
 }
 
 // ThinkingCapability returns the selected model's provider-neutral thinking

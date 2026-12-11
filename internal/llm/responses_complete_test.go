@@ -338,7 +338,7 @@ func TestOpenCodeGoRejectedContinuationSendsNoContextFreeRetry(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found",
 			Body: io.NopCloser(strings.NewReader(`{"error":{"message":"previous_response_id not found"}}`))}, nil
 	})
-	provider, err := newOpenCodeGo(Config{BaseURL: "http://go.test/v1", APIKey: "test", HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: "http://go.test/v1", APIKey: "test", HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}

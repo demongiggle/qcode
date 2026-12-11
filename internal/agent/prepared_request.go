@@ -506,7 +506,7 @@ func stablePrefixEqual(a, b []llm.Message) bool {
 		if a[i].Role != b[i].Role || a[i].Content != b[i].Content ||
 			a[i].Name != b[i].Name || a[i].ToolCallID != b[i].ToolCallID ||
 			a[i].Origin != b[i].Origin || a[i].Untrusted != b[i].Untrusted ||
-			a[i].Thinking != b[i].Thinking || string(a[i].ReasoningDetails) != string(b[i].ReasoningDetails) {
+			a[i].Thinking != b[i].Thinking || a[i].ReplayProtocol != b[i].ReplayProtocol || string(a[i].ReasoningDetails) != string(b[i].ReasoningDetails) {
 			return false
 		}
 		if len(a[i].ToolCalls) != len(b[i].ToolCalls) || len(a[i].Images) != len(b[i].Images) {

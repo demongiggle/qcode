@@ -190,7 +190,7 @@ func TestOpenCodeGoSyncedOptionsRequireLocalAdapterAndKeepEncoding(t *testing.T)
 		}
 		return metadataResponse(http.StatusOK, stream), nil
 	})
-	provider, err := newOpenCodeGo(Config{ModelMeta: meta, HTTP: client})
+	provider, err := newOpenCodeGoWireFixture(Config{ModelMeta: meta, HTTP: client})
 	if err != nil {
 		t.Fatal(err)
 	}

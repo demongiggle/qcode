@@ -100,7 +100,7 @@ func (p *openAIProvider) completeResponses(ctx context.Context, input Request, o
 		return Response{}, errors.New("Responses: use either PreviousResponseID or ConversationID")
 	}
 	inputItems := responsesInput(input.Messages)
-	capability := p.ThinkingCapability(input.Model)
+	capability := p.thinkingCapabilityForRoute(input.Model, openCodeGoResponsesRoute)
 	payload, err := json.Marshal(buildResponsesBody(input.Model, capability, input, inputItems, "", false))
 	if err != nil {
 		return Response{}, err
@@ -472,6 +472,33 @@ func responsesInput(messages []Message) []any {
 	return responsesInputWithConfig(messages, false)
 }
 
+// Untagged sessions can contain either native Responses items or a Chat
+// Completions reasoning_details array (e.g. type "reasoning.encrypted").
+// Only native output can stand in for the assistant message and its calls.
+func responsesReplayItems(message Message) []json.RawMessage {
+	if len(message.ReasoningDetails) == 0 || message.ReplayProtocol != "" && message.ReplayProtocol != openCodeGoResponsesRoute {
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(message.ReasoningDetails, &items) != nil {
+		return nil
+	}
+	if message.ReplayProtocol == "" {
+		for _, raw := range items {
+			var item struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(raw, &item) != nil {
+				return nil
+			}
+			if item.Type != "message" && item.Type != "reasoning" && !strings.HasSuffix(item.Type, "_call") {
+				return nil
+			}
+		}
+	}
+	return items
+}
+
 func responsesInputWithConfig(messages []Message, allowConfigUpdate bool) []any {
 	items := make([]any, 0, len(messages))
 	for _, message := range messages {
@@ -490,14 +517,11 @@ func responsesInputWithConfig(messages []Message, allowConfigUpdate bool) []any 
 			// A completed Responses turn can contain encrypted reasoning and
 			// function-call items needed by a later tool continuation. Replaying
 			// the original output items is more reliable than reconstructing them.
-			if len(message.ReasoningDetails) > 0 && json.Valid(message.ReasoningDetails) {
-				var saved []json.RawMessage
-				if json.Unmarshal(message.ReasoningDetails, &saved) == nil {
-					for _, item := range saved {
-						items = append(items, item)
-					}
-					continue
+			if saved := responsesReplayItems(message); len(saved) > 0 {
+				for _, item := range saved {
+					items = append(items, item)
 				}
+				continue
 			}
 			// Skip empty assistant text when tool calls follow: the
 			// function_call items already carry the turn. Emitting an empty
@@ -701,6 +725,7 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 		}
 		if len(completedOutput) > 0 {
 			result.ReasoningDetails, _ = json.Marshal(completedOutput)
+			result.ReplayProtocol = openCodeGoResponsesRoute
 		}
 		return Response{Message: result, Usage: NormalizeUsage(accumulated), ResponseID: responseID, CacheDiagnostics: diagnostics}
 	}

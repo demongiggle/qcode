@@ -173,6 +173,7 @@ func sanitizeForCompact(messages []llm.Message) []llm.Message {
 			ToolCallID:       msg.ToolCallID,
 			Thinking:         msg.Thinking,
 			ReasoningDetails: append([]byte(nil), msg.ReasoningDetails...),
+			ReplayProtocol:   msg.ReplayProtocol,
 		}
 		if len(msg.ToolCalls) > 0 {
 			next.ToolCalls = make([]llm.ToolCall, 0, len(msg.ToolCalls))

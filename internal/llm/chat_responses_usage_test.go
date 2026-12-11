@@ -700,7 +700,7 @@ func TestChatResponsesUsageRouteDispatch(t *testing.T) {
 			io.WriteString(w, responsesBody)
 		}))
 		defer server.Close()
-		provider, err := newOpenCodeGo(Config{BaseURL: server.URL, APIKey: "go-secret", HTTP: server.Client()})
+		provider, err := newOpenCodeGoWireFixture(Config{BaseURL: server.URL, APIKey: "go-secret", HTTP: server.Client()})
 		if err != nil {
 			t.Fatal(err)
 		}

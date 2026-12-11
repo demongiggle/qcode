@@ -177,7 +177,7 @@ func TestOpenCodeGoChatRouteOmitsKeyKeepsHeader(t *testing.T) {
 		io.WriteString(w, responsesCompletedStream)
 	}))
 	defer server.Close()
-	provider, err := newOpenCodeGo(Config{BaseURL: server.URL, HTTP: server.Client()})
+	provider, err := newOpenCodeGoWireFixture(Config{BaseURL: server.URL, HTTP: server.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestOpenCodeGoOtherRoutesOmitKey(t *testing.T) {
 				io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"role\":\"assistant\",\"content\":[],\"model\":\"x\",\"stop_reason\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 			}
 		}))
-		provider, err := newOpenCodeGo(Config{BaseURL: server.URL, HTTP: server.Client()})
+		provider, err := newOpenCodeGoWireFixture(Config{BaseURL: server.URL, HTTP: server.Client()})
 		if err != nil {
 			server.Close()
 			t.Fatal(err)

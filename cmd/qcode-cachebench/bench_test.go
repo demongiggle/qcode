@@ -57,7 +57,6 @@ func TestEveryScenarioRunsOffline(t *testing.T) {
 			provider: "openai", model: "bench-model", variant: "test",
 			reps: 1, gitRev: "test-rev", timeout: 10 * time.Second,
 		},
-		protocol: protocolFor("openai", "bench-model"),
 		newProvider: func() (llm.Provider, error) {
 			return llm.New("openai", llm.Config{BaseURL: srv.URL, APIKey: "dummy"})
 		},
@@ -216,7 +215,6 @@ func TestOutputPrivacyNoSentinels(t *testing.T) {
 			provider: "openai", model: "bench-model", variant: "test",
 			reps: 1, gitRev: "test-rev", timeout: 10 * time.Second,
 		},
-		protocol: protocolFor("openai", "bench-model"),
 		newProvider: func() (llm.Provider, error) {
 			// Credential sentinel travels only as an Authorization header.
 			return llm.New("openai", llm.Config{BaseURL: srv.URL, APIKey: credSentinel})
@@ -269,7 +267,6 @@ func TestOutputPrivacyNoSentinels(t *testing.T) {
 			provider: "openai", model: "bench-model", variant: "test",
 			reps: 1, gitRev: "test-rev", timeout: 10 * time.Second,
 		},
-		protocol: protocolFor("openai", "bench-model"),
 		newProvider: func() (llm.Provider, error) {
 			return llm.New("openai", llm.Config{BaseURL: errSrv.URL, APIKey: credSentinel})
 		},
