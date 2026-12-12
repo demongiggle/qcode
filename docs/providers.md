@@ -1,6 +1,8 @@
 # Providers and modes
 
-qcode talks to local Ollama, Ollama Cloud, OpenAI-compatible APIs (including Google's Gemini API), OpenCode Go, and ChatGPT subscriptions. Provider-specific wire formats stay isolated behind the small `llm.Provider` interface; see [Extending providers](extending-providers.md) to add one.
+qcode supports local Ollama, Ollama Cloud, OpenAI-compatible APIs, Gemini, OpenCode Go, and ChatGPT subscriptions.
+
+For changes to discovery, routing, or session replay, read [Add or maintain a provider](extending-providers.md) and the [Muse model-switch investigation](history/muse-replay.md).
 
 Easiest onboarding is `qcode setup`: it picks the active provider, stores API
 keys in `0600` key files, verifies the connection, and lets you select a model.
@@ -345,7 +347,7 @@ overrides) with `0600` owner-only rules, refresh automatically with a 5-minute
 margin, and retry once on 401. Requests send the SIWC contract
 (`store: false`, `stream: true`) with plain Bearer auth and no
 `ChatGPT-Account-Id` header. The first `developer` message in `input` carries the
-durable instructions for every ChatGPT model. [Prompt caching](prompt-caching.md#chatgpt-siwc-cache-boundaries-current-policy)
+durable instructions for every ChatGPT model. [Prompt caching](prompt-caching.md#chatgpt-siwc-and-openai-responses-cache-boundaries-current-policy)
 
 A `401 rejected_by_access_enforcement /
 no_matching_rule` means the request went to the private

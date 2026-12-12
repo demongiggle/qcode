@@ -1,9 +1,8 @@
 # Cache benchmark rollout report — epic #70, issue #82
 
-> Historical measurement artifact (predates #115): the recorded
-> `chat_completions` protocol for `openai` no longer exists; the
-> provider speaks Responses. Numbers below were gathered with the
-> Chat Completions route and are kept for the record.
+> This report records the Chat Completions measurements from issue #82.
+> For current routing, see [provider discovery](../providers.md). For a new
+> measurement, use the [benchmark guide](../cachebench.md).
 
 Date: 2026-11-05. Candidate revision: `89bcfc2` (feat branch tip,
 includes #81). Baseline emulation: same binary with
@@ -36,7 +35,7 @@ Both variants used identical synthetic fixtures, model
 - 60 samples per variant (4 scenarios x 3 turns x 5 reps);
   order and interval identical across variants.
 
-Results (`docs/cachebench-offline-compare.json`):
+Results (`docs/history/cachebench-offline-compare.json`):
 
 | Scenario | Samples/var | Failed | Cached share before → after | Coverage | Output Δ | Latency p50 Δ |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -148,6 +147,6 @@ No billing or hit-rate improvement is claimed or promised.
 
 Evidence files (all sanitized; scanner-verified free of prompts,
 responses, tool args, credentials, paths, raw payloads, and cache
-identities): `docs/cachebench-offline-baseline.jsonl`,
-`docs/cachebench-offline-candidate.jsonl`,
-`docs/cachebench-offline-compare.json`.
+identities): `docs/history/cachebench-offline-baseline.jsonl`,
+`docs/history/cachebench-offline-candidate.jsonl`,
+`docs/history/cachebench-offline-compare.json`.

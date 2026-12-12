@@ -3,7 +3,7 @@
 Status: implemented in PR #16. This is a historical design record; the problem
 and implementation steps below describe the earlier behavior and proposed
 changes. For current keys, pinned regions, and reading-position behavior, see
-[Interface](interface.md#scrolling).
+[Interface](../interface.md#scrolling).
 
 ## Problem and intended behavior
 

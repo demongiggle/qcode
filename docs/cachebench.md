@@ -1,5 +1,8 @@
 # Synthetic prompt-cache benchmark (opt-in harness)
 
+For the synthetic baseline and its limitations, see the [historical benchmark report](history/cachebench-report.md).
+
+
 Epic #70, issue #80. Harness only: this command replays committed synthetic
 workloads and records normalized usage plus monotonic latencies as JSONL. It
 produces no live measurements itself; live before/after runs belong to a

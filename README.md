@@ -67,26 +67,12 @@ No setup patience? Take the offline tour: `qcode --demo`. Full flags, env vars, 
 
 ## 📖 Documentation
 
-- [User Manual (PDF)](docs/manual/qcode-user-manual.pdf) - How to use qcode, with example screens for common commands
-- [Command line](docs/cli.md) - Startup flags, piped prompts, environment variables, and updates
-- [Interface](docs/interface.md) - Terminal UI, slash commands, and navigation
-- [Plan mode](docs/plan-mode.md) - Read-only planning and explicit execution handoff
-- [Interactive questions](docs/interactive-mode.md) - Per-agent question toggle and terminal workflow
-- [Browser control](docs/remote-control.md) - Use the same live session from a phone or browser
-- [Skill Plan mode](docs/skillplan.md) - Guided, review-first qcode skill creation
-- [Token usage](docs/token-usage.md) - Per-session totals and structured usage events
-- [Context usage](docs/context.md) - Remaining capacity, estimates, and automatic compaction
-- [Prompt caching](docs/prompt-caching.md) - Provider usage semantics and cache capability evidence
-- [Providers](docs/providers.md) - Ollama, Ollama Cloud, OpenAI-compatible, Gemini, OpenCode Go, and ChatGPT setup, plus named provider instances
-- [Multi-agent](docs/agents.md) - Concurrent agent tabs and orchestration
-- [Skills](docs/skills.md) - Workspace-local instruction bundles, [official release skills](docs/skills/), and authoring guidance
-- [Web Tools](docs/web-tools.md) - HTTP fetching and search capabilities
-- [Learning](docs/learning.md) - Persistent preferences and procedures
-- [Configuration](docs/configuration.md) - Config file locations and options
-- [Privacy](docs/privacy.md) - Local redaction, saved sessions, and provider disclosure
-- [Trust Model](docs/trust-model.md) - Security and sandbox behavior
-- [Building](docs/build.md) - Build instructions and release process
-- [Extending Providers](docs/extending-providers.md) - Adding new LLM providers
+Start with the [documentation index](docs/README.md) or the illustrated [user manual (PDF)](docs/manual/qcode-user-manual.pdf).
+
+- **Use qcode** — [Command line](docs/cli.md), [terminal interface](docs/interface.md), [providers](docs/providers.md), [configuration](docs/configuration.md), and [privacy](docs/privacy.md)
+- **Understand the system** — [Follow a request](docs/architecture.md) or [find code and tests by symptom](docs/code-map.md)
+- **Change the implementation** — [Provider maintenance](docs/extending-providers.md), [skill specification](docs/skill-spec.md), and [build and release](docs/build.md)
+- **Investigate a regression** — [Past failures, design decisions, and benchmark results](docs/history/README.md)
 
 ## 🔧 Configuration
 
