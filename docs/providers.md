@@ -178,7 +178,9 @@ effort choices from the public [Models.dev catalog](https://models.dev/api.json)
 and sends a selected value as the Responses API's `reasoning: {effort,
 summary}` object; encrypted reasoning is replayed across tool turns.
 On first use, qcode caches this metadata at
-`qcode/openai-model-meta-v1.json` in the user's cache directory. Refresh it with:
+`qcode/openai-model-meta-v1.json` in the user's cache directory. Snapshots
+older than 24 hours refresh automatically on the next load. Refresh thinking
+choices and context limits immediately with:
 
 ```sh
 qcode --provider openai --update-model-meta
@@ -223,7 +225,7 @@ for validation and precedence. The `base_url` can also be set with
 `--base-url`; omitting it uses Google's default endpoint. `qcode --list-providers`
 includes `gemini`, and `/provider gemini` discovers models through the
 native `GET /v1beta/models` endpoint (proxies use compat `/models`). `qcode --provider gemini --update-model-meta`
-refreshes the per-user thinking metadata cache.
+refreshes the per-user thinking and context-limit metadata cache.
 
 qcode follows native model catalog pages and reads `inputTokenLimit`.
 When `supportedGenerationMethods` is present, the picker includes models

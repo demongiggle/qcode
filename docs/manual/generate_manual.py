@@ -747,7 +747,7 @@ def build_pdf(images: dict[str, Path]):
             "--sandbox requests Linux bubblewrap isolation; --sandbox=false overrides config. Repeat --sandbox-command-path for each trusted executable directory (it replaces sandbox_command_paths). Check the startup notice to confirm isolation is active.",
             "--danger-skip-tls-verify disables certificate verification for qcode HTTP clients and supplies insecure-TLS settings to supported shell clients.",
             "--json-events emits JSON Lines trace, activity, and token-usage events and never waits for questions; answers stay on stdout. --verbose restores the human-readable trace and activity events on stderr (suppressed by default so the output is just the assistant text; warnings and errors still print); it cannot be combined with --json-events. --demo runs the offline scripted tour with mocked tools and skips configuration and saved sessions. --demo with a quoted prompt runs one text demo.",
-            "--list-providers prints built-in providers and configured named instances with kind and setup status and exits. --update-model-meta refreshes cached thinking choices for --provider openai, gemini, or opencode-go (a named instance refreshes its kind) and exits; it does not update the binary or context-window catalog.",
+            "--list-providers prints built-in providers and configured named instances with kind and setup status and exits. --update-model-meta refreshes cached thinking choices and context limits from Models.dev for --provider openai, gemini, or opencode-go (a named instance refreshes its kind) and exits; it does not update the binary or the bundled catalog.",
         ],
     )
 
@@ -831,7 +831,7 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "One question at a time, with suggested choices or your own custom answer. At most 3 distinct questions per submitted prompt.",
+            "One question at a time, with suggested choices or your own custom answer. A question with choices prompts \"Choose an option or type your own answer.\"; an open-ended question with no choices prompts \"Type your answer.\" At most 3 distinct questions per submitted prompt.",
             "Your answer becomes context for that agent and is included in saved sessions. It is not added to global learning automatically; use /learn to retain a reusable preference.",
             "The composer border shows [INTERACTIVE] while enabled ([INT] when narrow). Your half-typed draft is saved and restored around the question.",
             "/interactive on|off saves the default for future terminal sessions from any agent tab. Each existing or resumed tab keeps its own setting; demo changes stay session-only.",
@@ -919,7 +919,7 @@ def build_pdf(images: dict[str, Path]):
             ("/bash <cmd>", "Run a shell command in the active agent's environment."),
             ("/model [id] [thinking]", "Switch model by name only (+ thinking)."),
             ("/tool [name on|off]", "Choose file, shell, image, skill, web, directory tools."),
-            ("/usage", "Detailed token usage for the active agent."),
+            ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
             ("/new", "Start a fresh conversation for the active agent."),
             ("/resume [session-id]", "Preview, rename, pin, delete, or continue saved sessions."),
             ("/clear", "Clear the visible conversation and redraw the header."),
@@ -985,7 +985,7 @@ def build_pdf(images: dict[str, Path]):
             "OpenAI-compatible: `export OPENAI_API_KEY=...` then `qcode --provider openai --model gpt-5`. Thinking uses reasoning effort where the model offers it.",
             "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the execution row shows the effective level.",
             "Named instances for extra endpoints: add `[providers.ollama-lab]` with `type = \"ollama\"` plus its own `base_url` (and credentials when it is a different service), then select it with `qcode --provider ollama-lab` or `/provider ollama-lab`. Omitted fields inherit the built-in profile; `qcode --list-providers` shows instance names, kinds, and setup status.",
-            "OpenCode Go: `export QCODE_API_KEY=...` then `qcode --provider opencode-go --model kimi-k3`. Options vary per model. Known models may offer off, on, none, minimal, low, medium, high, xhigh, or max; the set is model-specific. With no setting, qcode preserves the provider default and omits optional thinking fields.",
+            "OpenCode Go: `export QCODE_API_KEY=...` then `qcode --provider opencode-go --model kimi-k3`. qcode reads each model's advertised wire protocol (Responses, Chat Completions, or Messages) from the endpoint's own model catalog, so no per-model protocol setting is needed. Options vary per model. Known models may offer off, on, none, minimal, low, medium, high, xhigh, or max; the set is model-specific. With no setting, qcode preserves the provider default and omits optional thinking fields.",
 
             "ChatGPT subscription: In qcode setup, open Providers & Models -> chatgpt -> Configure credentials & endpoint. Approve in the browser to save the OAuth file (0600), then run `qcode --provider chatgpt --model gpt-5.6-codex`. Requests use the SIWC Responses endpoint with store:false; thinking levels are model-specific (typically low/medium/high/xhigh; GPT-6-class models also offer max and ultra) and map to Responses reasoning effort.",
             "Use `/provider` (or `/provider openai`, `/provider gemini`, `/provider ollama-lab`) to switch an idle tab without restarting; unconfigured providers are dimmed and cannot be chosen. Main-tab switches save the default; workers stay local. History is kept with a `/new` warning; browser provider commands are rejected. Keep separate endpoints/keys with [providers.<name>] connection profiles or named instances with a `type` field.",            "Flags can also come from QCODE_PROVIDER, QCODE_MODEL, QCODE_THINKING, QCODE_BASE_URL, QCODE_API_KEY, OLLAMA_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, or GOOGLE_API_KEY.",
@@ -995,9 +995,9 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "Switching to a model from a different provider family warns before applying; the same-backend switch applies silently. A failed or unsupported explicit level fails before any model request.",
+            "Switching to a model that uses a different backend (wire protocol) than the previous model — including a different protocol on the same provider — keeps your history and warns that the next request may fail; run `/new` to start fresh if it does. A same-backend switch applies silently. A failed or unsupported explicit level fails before any model request.",
             "New agent tabs label the effective thinking level as [THINK level]: your explicit choice wins, otherwise the provider default (for example high) is shown instead of hiding the segment.",
-            "OpenAI, Gemini, and OpenCode Go read thinking choices from the public Models.dev catalog, cached under your cache directory (openai-model-meta-v1.json, gemini-model-meta-v1.json, opencode-go-model-meta-v1.json). Refresh with qcode --provider openai --update-model-meta, qcode --provider gemini --update-model-meta, or qcode --provider opencode-go --update-model-meta (a named instance refreshes its kind). A failed first fetch runs without selectable thinking; a failed refresh keeps the last valid cache. Custom --base-url endpoints do not load this metadata.",
+            "OpenAI, Gemini, and OpenCode Go read thinking choices and context limits from the public Models.dev catalog, cached under your cache directory (openai-model-meta-v1.json, gemini-model-meta-v1.json, opencode-go-model-meta-v1.json). Snapshots older than a day refresh automatically on the next load; refresh sooner with qcode --provider openai --update-model-meta, qcode --provider gemini --update-model-meta, or qcode --provider opencode-go --update-model-meta (a named instance refreshes its kind). A failed first fetch runs without selectable thinking; a failed refresh keeps the last valid cache. Custom --base-url endpoints do not load Models.dev metadata; qcode instead reads the wire protocol, thinking options, and context limit from the gateway's own model catalog.",
             "Ollama discovers thinking support at runtime from local model metadata and sends it through its native think field. Unknown model IDs stay usable but omit optional thinking fields.",
             "Vision-capable models can inspect PNG, JPEG, WEBP, and GIF files inside the workspace (20 MiB each) when you name the image; the agent loads it with view_image through the active provider. The model and endpoint must support image input.",
         ],
@@ -1050,7 +1050,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             "Type `/plan` to enter. The composer border shows PLAN.",
-            "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each round offers concrete choices where alternatives exist; type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
+            "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each question carries its own 2-6 concrete choices where alternatives exist, or no choices for an open-ended answer such as a path or name (the prompt then reads `Type your answer.`); type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
             "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
             "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
         ],
@@ -1061,6 +1061,7 @@ def build_pdf(images: dict[str, Path]):
             "Plan mode only advertises inspection tools (read, list, search, view_image, skills, and explicitly enabled web tools). Mutation, shell execution, extra directory grants, and sub-agent delegation are rejected at the tool boundary. Asking beats guessing: the agent inspects what is cheap to find, then asks in rounds with 2-6 concrete choices where alternatives exist.",
             "Earlier plan revisions stay in the conversation, but only the latest submitted plan is used for the /plan act handoff.",
             "A multi-question round keeps a sticky progress area above the transcript and waits for a final confirmation review step before submitting. Use /back and /next (or Alt+Left/Alt+Right) and /1../8 to revisit and re-answer earlier questions; the current answer is shown and Enter keeps it. On the review step, confirm [Y/n] (Enter or y submits, n or /back revises, /done submits). Esc/tab deferral preserves collected answers.",
+            "If a custom reply asks for clarification, the explanation reaches you before any re-ask: a questionnaire sent in the same turn as the explanation is held back once. Actions the agent batches after a questionnaire wait until your answers have been processed. Planning questions always arrive through the questionnaire — a question left in plain text is sent back once, and a repeated plain-text question ends the planning request with an error.",
         ],
     )
     tip(pdf, "`/new` clears the saved plan. Plan commands need an idle agent with no running or queued work. Answer each question round; a vague answer earns a focused follow-up before qcode submits the plan.")
@@ -1225,7 +1226,7 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Use /theme to preview terminal palettes with Up/Down and PgUp/PgDn. The header shows Position; Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
     figure(pdf, images["theme"], "Figure 11: /theme with a Position header and live preview. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
     body(pdf, "Once the full metrics row would exceed 80% of the terminal width, the workspace shortens to its last two folders with the root/home prefix preserved to keep a right-side margin, for example ~/.../work/foo. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder. If the tail must be clipped further, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
-    body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). /new resets the active agent's totals; changing models keeps them.")
+    body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). It also lists the last five requests (`Recent requests (last N):`) with per-request input, cached, and cache-write counts, cache diagnostics when available, and `[failed]` markers; unreported counts stay `unknown`, never `0`. The rolling window is per agent in memory and clears on /new. /new resets the active agent's totals; changing models keeps them.")
     body(pdf, "Open /statusline to review Matches/Filter headers, move with Up/Down, toggle with Space, and apply with Enter. Esc clears the filter first and then leaves; Ctrl+C cancels immediately. Remote and mode hide composer-border tags; model and think hide execution-row fields (model also hides the provider name); ws, ctx, step, and tok hide metrics-bar fields. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
     code(
         pdf,
@@ -1269,7 +1270,7 @@ def build_pdf(images: dict[str, Path]):
             ("Remote blocked?", "On Linux run once: sudo tailscale set --operator=$USER. Then retry /remote."),
             ("Approval prompt?", "Review the exact proposed call. Untrusted page, file, or shell text never authorizes it. Approve only the current run when you understand the action; one-shot runs deny such calls."),
             ("Paste collapsed?", "Long pastes into a non-empty draft show [head ... (hide N characters) ... tail] with head/tail preview. Pastes into an empty prompt stay inline. Left/Right jumps the block; Backspace/Delete removes it whole. Short pastes stay inline. Pasting never submits."),
-            ("Model switch warns?", "A cross-backend model switch warns before applying. Same-backend switches apply silently. Unsupported thinking levels fail before any request."),
+            ("Model switch warns?", "Switching to a model on a different backend (wire protocol) keeps your history and warns that the next request may fail — run /new to start fresh if it does. Same-backend switches apply silently. Unsupported thinking levels fail before any request."),
             ("Provider not set up?", "Run qcode setup (recommended), or qcode --list-providers to see kinds, named instances, and setup hints; set GEMINI_API_KEY/GOOGLE_API_KEY for Gemini or OPENAI_API_KEY for OpenAI."),
             ("No review after main?", "/autoreview runs only for file-changing work on main with an empty queue; read-only answers and [skip review] opt out."),
             ("Directory denied?", "Approve request_directory_access or change_directory to an approved directory. The root can never be granted. /new clears added grants and resets to launch."),
@@ -1296,7 +1297,7 @@ def build_pdf(images: dict[str, Path]):
             ("/learn ...", "Save/list/forget/compact preferences."),
             ("/memo [text]", "Save or manage global scratchpad memos."),
             ("/tool", "Choose file, shell, image, skill, web, directory tools."),
-            ("/usage", "Detailed token usage for the active agent."),
+            ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
             ("/resume, /new", "Reopen session / reset tab."),
             ("/history", "Find and re-read answers."),
             ("/diff [N]", "Expand saved diff N (full diff)."),

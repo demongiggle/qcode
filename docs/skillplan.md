@@ -17,10 +17,15 @@ The mode can inspect workspace context but cannot run shell commands or change
 files.
 
 Questions with concrete alternatives offer numbered choices and accept a custom
-answer. Open-ended questions, such as a skill name or directory path, accept
-free text. If a model supplies descriptions without separate choice labels,
+answer. Open-ended questions, such as a skill name or directory path, carry an
+empty choice list and accept free text (the prompt reads `Type your answer.`).
+If a model supplies descriptions without separate choice labels,
 qcode displays those descriptions as the choices. Plan mode and normal
-interactive questions use the same handling.
+interactive questions use the same handling. As in Plan mode, a re-ask batched
+into the same turn as a clarifying explanation is held back once, actions
+batched after a questionnaire wait until your answers are processed, and a
+question left in plain text is sent back once before the request fails with an
+error — see [Plan mode](plan-mode.md).
 
 Once the design is coherent, qcode saves a complete `SKILL.md` draft and asks
 whether to create it or stay in Skill Plan mode. Staying lets you review the

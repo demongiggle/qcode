@@ -66,9 +66,12 @@ description, size, and autoload badge. The command first shows every built-in
 and configured location it checks. Only selected skills are shared with the
 model or available to its `skill` tool. Space cycles off -> lazy (`[x]` /
 `☑`) -> always-load (`[*]` / `★`) -> off; Unicode terminals use `☐/☑/★`,
-ASCII uses `[ ]/[x]/[*]`. The header shows lazy/always counts plus a stacked
-context bar (`[████░░░░········]`): always-loaded bytes vs lazy catalog bytes
-over the total (base system prompt + always + catalog). `/skill name`,
+ASCII uses `[ ]/[x]/[*]`. The header shows `Matches: m/n` with the filter on
+the row below, plus lazy/always counts and a stacked context bar
+(`[████░░░░········]`): always-loaded bytes vs lazy catalog bytes over the
+total (base system prompt + always + catalog). Type to filter; Esc clears the
+filter first and then leaves, and Ctrl+C closes the picker immediately.
+`/skill name`,
 `/skill name!` (or `name:always`), and `/skill none` are the CLI equivalents.
 
 Skill discovery runs when `/skill` is used, and at startup when

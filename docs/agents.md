@@ -10,9 +10,14 @@ Use `/agent` or `/agent new` to choose a model for a new tab, or `/agent new <mo
 /agent switch main
 ```
 
-Use `/agent list`, `/agent switch <id>`, `/agent cancel <id>`, and `/agent close <id>` to manage tabs. Closing asks for confirmation; `/agent close <id> --yes` skips it. Main cannot be closed. `/agent list` is an interactive selector: use Up/Down or PgUp/PgDn to move, Enter to switch to the highlighted agent, and Esc or Ctrl+C to leave it. Each row retains the agent ID, name, model, status, and queue information, followed by the latest recorded knowledge preview truncated to at most five lines.
+Use `/agent list`, `/agent switch <id>`, `/agent cancel <id>`, and `/agent close <id>` to manage tabs. Closing asks for confirmation; `/agent close <id> --yes` skips it. Main cannot be closed. `/agent list` is an interactive selector headed
+`Agents | Position: i/n` with ID, Name, Provider/model, and Status column
+labels and keyboard actions in the footer: use Up/Down or PgUp/PgDn to move,
+Enter to switch to the highlighted agent, and Esc or Ctrl+C to leave it. Each row retains the agent ID, name, model, status, and queue information, followed by the latest recorded knowledge preview truncated to at most five lines.
 
-Use `/agent allow-models` to edit the cross-provider roster. Choose a provider, filter its models, cycle roles with Space, then Enter to save and return; Esc cancels the current edit. `list [provider]` shows all providers by default, `clear [provider]` clears the current provider by default, and `clear --all` clears everything. Main-tab changes persist; worker-tab edits stay session-only. A nonempty roster restricts main to listed provider/model pairs; an empty roster uses main’s current pair. See [Configuration](configuration.md#allowed-sub-agent-models).
+Use `/agent allow-models` to edit the cross-provider roster. Choose a provider, filter its models (the header shows `Matches: m/n` and a
+`Selected: k` count), cycle roles with Space, then Enter to save and return;
+Esc clears the filter first and then cancels the current edit. `list [provider]` shows all providers by default, `clear [provider]` clears the current provider by default, and `clear --all` clears everything. Main-tab changes persist; worker-tab edits stay session-only. A nonempty roster restricts main to listed provider/model pairs; an empty roster uses main’s current pair. See [Configuration](configuration.md#allowed-sub-agent-models).
 
 Closing cancels queued prompts, pending steering, and human interactions immediately. A running helper remains `closing` until its run exits, then its live context and tab are removed. Its slot counts toward the agent limit while cancellation is pending. If its tab is selected, the terminal and browser return to main after removal. Recorded work and completed results remain available for searches and exports; closing agents are excluded from saved resumable tabs immediately. Repeated closes are harmless.
 

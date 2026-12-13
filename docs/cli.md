@@ -88,7 +88,7 @@ below are the built-in values before configuration and environment overrides.
 | `--verbose` | `false` | One-shot only: print trace and activity events on stderr (suppressed by default); warnings and errors always print. Conflicts with `--json-events`. |
 | `--demo` | `false` | Offline scripted provider and mocked tools; skips configuration and saved sessions. |
 | `--list-providers` | `false` | Print built-in providers and configured named instances (with kind and setup status) and exit. |
-| `--update-model-meta` | `false` | Refresh thinking metadata for `openai`, `gemini`, or `opencode-go` (named instances refresh their kind) and exit. |
+| `--update-model-meta` | `false` | Refresh thinking choices and context limits from Models.dev for `openai`, `gemini`, or `opencode-go` (named instances refresh their kind) and exit. |
 | `--version` | `false` | Print the build version and exit. |
 | `--help`, `-h` | — | Print startup help and exit. |
 
@@ -176,5 +176,7 @@ Without `--pre` only stable releases are considered; `--pre` also considers
 pre-releases such as release candidates. See
 [Building](build.md) for replacement behavior and release targets.
 
-Model metadata refresh updates cached thinking choices. It does not update the
-binary or the bundled context-window catalog. See [Providers](providers.md).
+Model metadata refresh updates the cached thinking choices and context limits
+from Models.dev; cached limits apply ahead of the bundled catalog for exact
+model IDs. It does not update the binary or the bundled catalog itself.
+See [Providers](providers.md).

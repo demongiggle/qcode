@@ -92,8 +92,8 @@ that omit protocol metadata, qcode uses its legacy routing defaults.
   `https://opencode.ai/zen/go/v1`; for Gemini proxies the compatibility
   shim `/chat/completions` is used. A custom `base_url` keeps the same Chat
   Completions path and request shape; it only changes the host. Custom
-  endpoints do not load Models.dev thinking metadata
-  (documented in `docs/providers.md`).
+  endpoints do not load Models.dev metadata (thinking choices or context
+  limits) (documented in `docs/providers.md`).
 - **Routing headers (verified gateway):** `Content-Type: application/json`;
   `Authorization: Bearer <key>` when a key is set; `User-Agent` and
   `x-opencode-session` are sent only when non-empty; the chat-route

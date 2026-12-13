@@ -258,7 +258,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "Updated %s thinking metadata (%d models).\n", opts.provider, len(meta.Models))
+		fmt.Fprintf(stdout, "Updated %s thinking metadata and context limits (%d models).\n", opts.provider, len(meta.Models))
 		return nil
 	}
 	if !opts.demo && providerKind(loadedConfig, opts.provider) == llm.OllamaCloudKind && strings.TrimSpace(opts.model) == "" {

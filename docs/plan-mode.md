@@ -25,9 +25,13 @@ Commands:
   spec-defining decisions (goals and scope, key user-visible behavior or API
   changes, architecture, or compatibility) and uses sensible defaults for minor
   details. Questions are bundled into 1-2 focused rounds (capped at 3 rounds
-  per request) with concrete choices where alternatives exist, or accept a
-  custom answer; each round lets the same planning request continue. Ctrl+C
-  cancels the questionnaire.
+  per request), one decision per question. Each question carries 2-6 concrete
+  choices where alternatives exist, or an empty choice list for an open-ended
+  answer (paths, names, detailed descriptions), which the prompt shows as
+  `Type your answer.`; either way you can type a custom answer. Each round
+  lets the same planning request continue, and actions the model batches after
+  a questionnaire in the same turn wait until your answers have been
+  processed. Ctrl+C cancels the questionnaire.
 - A round with several questions has a sticky status area above the transcript:
   it keeps the current question number, the answered count, and per-question
   markers visible while you page through earlier output. Answers are not sent to
@@ -42,7 +46,13 @@ Commands:
 - A custom reply can ask for clarification about the question or its choices.
   The agent answers it in text first so you can read it before deciding, then
   asks again for any unresolved decision, continuing the same planning request
-  until a complete plan is submitted. The normal model step limit still applies.
+  until a complete plan is submitted. A re-ask batched into the same turn as
+  the explanation is held back once per custom reply so the explanation
+  reaches you first. Planning questions arrive through the questionnaire: if
+  the model ends a reply with a prose question instead, qcode asks it once to
+  reopen the questionnaire, and a repeated prose question ends the planning
+  request with an error rather than leaving an unanswerable text question.
+  The normal model step limit still applies.
 - After a complete plan is submitted, qcode asks whether to start
   implementation (the same action as `/plan act`), select a
   provider/model/thinking level first and then start implementation, or stay
