@@ -273,6 +273,40 @@ func (a *Agent) resetSession() {
 	}
 }
 
+// ResetForPlanExecution exits Plan mode and discards prior conversation history
+// so implementation starts in a fresh context focused only on the approved
+// plan. Provider/model/thinking, tools (cwd, directory grants, toggles),
+// skills, runtime settings, cumulative session usage, and latestPlan (for
+// /plan show) are preserved.
+func (a *Agent) ResetForPlanExecution() {
+	a.resetForPlanExecution()
+}
+
+func (a *Agent) resetForPlanExecution() {
+	a.pendingImages = nil
+	a.taskContext, a.dynamicContext = "", ""
+	a.setLastResponse("")
+	a.setDiagnostics(llm.Response{})
+	a.learningContext = ""
+	a.questionsAsked = 0
+	a.planningQuestionRounds = 0
+	a.askedQuestions = nil
+	a.artifactMu.Lock()
+	a.planMode.Store(false)
+	a.skillPlanMode.Store(false)
+	a.planDecisionPending = false
+	a.skillPlanDecisionPending = false
+	a.latestTodo = nil
+	a.todoVersion++
+	a.artifactMu.Unlock()
+	a.system = a.modeSystem()
+	a.messages = []llm.Message{{Role: "system", Content: a.system}}
+	a.chatGPTContext = chatGPTContextHistory{}
+	a.contextMessages = 0
+	a.rotateCacheSessionID()
+	a.invalidateContextUsage()
+}
+
 // ToolNames returns the names of all registered tools.
 func (a *Agent) ToolNames() []string {
 	if a.PlanMode() || a.SkillPlanMode() {

@@ -411,6 +411,37 @@ func (m *AgentManager) ApplySettings(id string, revision uint64, update func(ses
 	return nil
 }
 
+// StartPlanImplementation atomically leaves Plan mode, clears prior
+// conversation history so the agent focuses only on the approved plan, and
+// submits the implementation prompt. Session capabilities (tools, cwd, grants,
+// skills, backend/model/thinking, cumulative usage) and the saved plan (for
+// /plan show) are preserved.
+func (m *AgentManager) StartPlanImplementation(id string, expectedRevision uint64, prompt string) (Submission, error) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return Submission{}, fmt.Errorf("task must not be empty")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.settingsTargetLocked(id, expectedRevision)
+	if err != nil {
+		return Submission{}, err
+	}
+	if _, ok := s.runner.LatestPlan(); !ok {
+		return Submission{}, fmt.Errorf("no complete plan is available")
+	}
+	if m.nextRequestID == ^uint64(0) {
+		return Submission{}, fmt.Errorf("prompt request ID space exhausted")
+	}
+	s.summary.LastOutcome = ""
+	s.summary.ChangedFiles = nil
+	s.summary.Error = ""
+	s.latestPrompt = ""
+	s.runner.resetForPlanExecution()
+	_, submission, err := m.submitRequestLocked(id, prompt, time.Time{}, false)
+	return submission, err
+}
+
 func (m *AgentManager) settingsTargetLocked(id string, revision uint64) (*managedSession, error) {
 	if m.shutdown {
 		return nil, ErrManagerClosed

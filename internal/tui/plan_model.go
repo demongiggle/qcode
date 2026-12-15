@@ -195,7 +195,6 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 		if oldThinking != "" && level == "" {
 			u.view.PrintSystemMessage(dim + "Thinking reset to the target provider/model default." + reset)
 		}
-		u.view.PrintSystemMessage(yellow + "History kept. This provider uses a different backend, so the next request may fail — if it does, run /new to start fresh." + reset)
 		return true
 	}
 }
@@ -289,7 +288,7 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 		}
 		break
 	}
-	oldModel, applied := u.commitModelSelection(ctx, target, runner, selected, level)
+	_, applied := u.commitModelSelection(ctx, target, runner, selected, level)
 	if !applied {
 		return false
 	}
@@ -298,8 +297,5 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + sanitizeDiffLine(level, "<ESC>")
 	}
 	u.view.PrintSystemMessage(message + reset)
-	if llm.ProviderRouteChanged(runner, oldModel, selected) {
-		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
-	}
 	return true
 }

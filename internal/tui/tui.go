@@ -125,6 +125,10 @@ type planController interface {
 	ClearLatestPlan()
 }
 
+type planExecutionController interface {
+	StartPlanImplementation(id string, expectedRevision uint64, prompt string) (session.Submission, error)
+}
+
 type interactiveController interface {
 	InteractiveMode() bool
 	InteractiveAvailable() bool
@@ -1328,11 +1332,45 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 			u.view.PrintSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
 			return
 		}
-		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
+		implementation := "Implement the approved plan below. Do not re-plan. If a required assumption is invalid, stop and explain before changing files.\n\n" + plan
+		if executor, ok := target.manager.(planExecutionController); ok {
+			err := func() error {
+				u.settingsChangeMu.Lock()
+				defer u.settingsChangeMu.Unlock()
+				if p := u.persistence; p != nil {
+					p.Lock()
+					defer p.Unlock()
+				}
+				u.view.mu.Lock()
+				current := u.manager == target.manager && u.activeAgent == target.id
+				u.view.mu.Unlock()
+				if !current {
+					return ErrRemoteSessionChanged
+				}
+				_, err := executor.StartPlanImplementation(target.id, target.revision, implementation)
+				return err
+			}()
+			if err != nil {
+				u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+				return
+			}
+			u.termView().DiscardActiveTodo()
+			setPrompt(false)
+			u.requestSessionSave()
+			u.view.PrintSystemMessage(green + "Plan approved; previous context cleared and implementation started." + reset)
+			return
+		}
+		if !u.configureTarget(&target, func() error {
+			if resetter, ok := u.runner.(interface{ ResetForPlanExecution() }); ok {
+				resetter.ResetForPlanExecution()
+			} else {
+				controller.SetPlanMode(false)
+			}
+			return nil
+		}) {
 			return
 		}
 		setPrompt(false)
-		implementation := "Implement the approved plan below. Do not re-plan. If a required assumption is invalid, stop and explain before changing files.\n\n" + plan
 		if _, err := target.manager.Submit(target.id, implementation); err != nil {
 			if !u.configureTarget(&target, func() error { controller.SetPlanMode(true); return nil }) {
 				return
@@ -1341,7 +1379,8 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 			u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.view.PrintSystemMessage(green + "Plan approved; implementation started." + reset)
+		u.termView().DiscardActiveTodo()
+		u.view.PrintSystemMessage(green + "Plan approved; previous context cleared and implementation started." + reset)
 	default:
 		u.view.PrintSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
 	}

@@ -11,12 +11,14 @@ orchestration are unavailable and are rejected at the tool boundary.
 
 When the investigation is complete, qcode iterates with you until the spec is
 clear enough to implement without major guesses, then asks the model to
-submit a complete plan containing a summary, ordered implementation steps,
-and validation checks. That submitted plan becomes the latest executable
-plan. Earlier revisions stay visible in the conversation, but only the latest
-revision is used for the handoff. The model should not submit the plan while
-material decisions remain unresolved; `open_questions` lists only items you
-explicitly deferred or could not answer.
+submit a complete, self-contained plan containing a summary, ordered
+implementation steps, and validation checks. That submitted plan becomes the
+latest executable plan. Earlier revisions stay visible in the conversation,
+but only the latest revision is used for the handoff—and because execution
+clears prior conversation history, the submitted plan captures all necessary
+context, decisions, file paths, and assumptions on its own. The model should
+not submit the plan while material decisions remain unresolved;
+`open_questions` lists only items you explicitly deferred or could not answer.
 
 Commands:
 
@@ -60,8 +62,12 @@ Commands:
 - `/plan show` opens the latest submitted plan in a temporary, scrollable view.
   It does not add the plan text to the conversation output.
 - `/plan off` leaves Plan mode without executing the plan.
-- `/plan act` switches to normal mode and starts implementing the latest
-  submitted plan. It is available only when a complete plan exists.
+- `/plan act` switches to normal mode, clears prior conversation history (and
+  any pre-plan todo list), and starts implementing the latest submitted plan
+  in a fresh context. The saved plan remains available for `/plan show`, and
+  session capabilities (working directory, directory grants, tool toggles,
+  skills, provider/model/thinking, cumulative `/usage`, and terminal
+  scrollback) are preserved. It is available only when a complete plan exists.
 
 Plan commands are accepted only when the active agent has no running or queued
 work. `/new` clears the saved plan and returns the agent to normal mode.
@@ -70,7 +76,8 @@ work. `/new` clears the saved plan and returns the agent to normal mode.
 execution-time counterpart used while implementing. The model maintains one todo
 list per agent tab with its `todo_add`, `todo_update`, and `todo_done` tools,
 and `/todo show` opens the latest checklist in a scrollable view. Todo state
-is separate from plan state: `/plan act` keeps the todo list, `/new` clears
-both, and sub-agents start with their own empty lists. Incomplete todo lists
-persist across requests; finished lists are archived when observed and cleared
-when the next request starts.
+is separate from plan state: `/plan act` clears any pre-plan todo list along
+with old conversation history (while keeping the saved plan for `/plan show`),
+`/new` clears both, and sub-agents start with their own empty lists. Incomplete
+todo lists persist across requests; finished lists are archived when observed
+and cleared when the next request starts.

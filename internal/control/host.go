@@ -159,6 +159,9 @@ func (h *Host) AllowedAgentModels() []agent.AllowedAgentModel {
 func (h *Host) ApplySettings(id string, revision uint64, update func(session.AgentSettings) error) error {
 	return h.manager.ApplySettings(id, revision, update)
 }
+func (h *Host) StartPlanImplementation(id string, expectedRevision uint64, prompt string) (session.Submission, error) {
+	return h.manager.StartPlanImplementation(id, expectedRevision, prompt)
+}
 
 func (h *Host) SetWaitingForApproval(id string, waiting bool) {
 	h.manager.SetWaitingForApproval(id, waiting)

@@ -35,10 +35,14 @@ alternatives exist. Use an empty options array for open-ended answers such as
 paths or names. Ask again only if a blocking ambiguity remains.
 
 Once the core spec is clear—or when the 3-round question budget is reached—
-submit one complete implementation plan with the propose_plan tool. The plan
-must include ordered changes and concrete validation steps. Leave open
-questions empty when none remain; list only items the user explicitly deferred
-or could not answer.` + PlanningQuestionContinuation
+submit one complete, self-contained implementation plan with the propose_plan
+tool. Implementation runs in a fresh conversation containing only the submitted
+plan (the planning chat history and Q&A are cleared), so never refer back to
+earlier messages. Include the user's goal and constraints, key decisions
+resolved with the user, relevant codebase findings (concrete file paths,
+symbols, and behavior), ordered implementation steps, assumptions/defaults, and
+concrete validation commands or checks. Leave open questions empty when none
+remain; list only items the user explicitly deferred or could not answer.` + PlanningQuestionContinuation
 
 // PlanningQuestionContinuation also nudges the loop after a text-only
 // explanation, so a reply asking for clarification does not end planning.
@@ -318,7 +322,7 @@ const (
 	ImageTool                  = "Load a local image and attach it for visual analysis. Outside sandbox mode, paths may be outside the current directory; sandboxed paths require directory access approval. Supports PNG, JPEG, WEBP, and GIF."
 	DirectoryAccessTool        = "Ask the user to grant read/write access to an additional directory for this session. Use this before a shell command needs a path outside the approved workspace."
 	SkillTool                  = "Load an available workspace skill's name, absolute SKILL.md path, base directory, and complete instructions. Call this before performing work covered by that skill. Skills already marked always-loaded are included in the system prompt; calling skill for them returns the same text with a note instead of loading anything new."
-	ProposePlanTool            = "Save a complete implementation plan for the user to review. Call once blocking decisions are resolved, using reasonable defaults (documented in summary) for minor details. This tool is available only in Plan mode and ends the current planning request."
+	ProposePlanTool            = "Save a complete, self-contained implementation plan for the user to review. Implementation runs in a fresh conversation containing only this plan (without prior chat history), so include all necessary context, user decisions, file paths, and assumptions. Call once blocking decisions are resolved, using reasonable defaults (documented in summary) for minor details. This tool is available only in Plan mode and ends the current planning request."
 	ProposeSkillTool           = "Save a complete qcode SKILL.md draft for the user to review and refine before creation. This tool is available only in Skill Plan mode."
 	AskQuestionsTool           = "Ask the user a blocking questionnaire about unresolved design decisions. In Plan and Skill Plan modes, bundle blocking questions into 1-2 rounds (at most 3 rounds per request) and use sensible defaults for minor details; each call returns one answer per question and then work continues."
 	InteractiveQuestionsTool   = "Ask the user one focused blocking question when its answer will avoid several broad workspace searches or resolve an important ambiguity. The answer is returned so you can continue the current request."
@@ -361,9 +365,9 @@ const (
 	AccessPathParameter      = "File or directory path that must be accessible outside the approved workspace"
 	SkillNameParameter       = "Exact name of an available workspace skill"
 	PlanTitleParameter       = "Short title for the implementation plan"
-	PlanSummaryParameter     = "The goal, relevant findings, and important assumptions"
-	PlanStepsParameter       = "Ordered implementation steps; each should name the affected behavior or files"
-	PlanValidationParameter  = "Concrete tests or checks that will validate the implementation"
+	PlanSummaryParameter     = "Self-contained overview: the user's goal and constraints, key design decisions made with the user, relevant codebase findings (files, symbols, current behavior), and important assumptions or defaults"
+	PlanStepsParameter       = "Ordered, self-contained implementation steps; each should name the exact files, symbols, and behavior changes without relying on prior conversation history"
+	PlanValidationParameter  = "Concrete test commands or checks that will validate the implementation"
 	PlanQuestionsParameter   = "Unresolved decisions the user explicitly deferred or could not answer; use an empty array when none remain"
 	SkillDraftNameParameter  = "Valid skill directory name: 1-64 lowercase letters, digits, hyphens, or underscores"
 	SkillLocationParameter   = "Supported skill root where the skill should be created"

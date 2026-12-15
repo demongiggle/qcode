@@ -3,11 +3,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"qcode/internal/llm"
+	"qcode/internal/prompt"
 	"qcode/internal/trace"
 )
 
@@ -511,5 +515,240 @@ func TestAutoreviewToggleAppliesAtNextRun(t *testing.T) {
 	const suffix = "Automatic code review is enabled"
 	if len(p.prompts) != 3 || strings.Contains(p.prompts[0], suffix) || strings.Contains(p.prompts[1], suffix) || !strings.Contains(p.prompts[2], suffix) {
 		t.Fatalf("autoreview settings changed at the wrong turn boundary (%d model requests)", len(p.prompts))
+	}
+}
+
+type planActTestProvider struct {
+	mu       sync.Mutex
+	requests []llm.Request
+	propose  bool
+}
+
+func (*planActTestProvider) Name() string { return "plan-act-test" }
+
+func (p *planActTestProvider) Complete(_ context.Context, req llm.Request, _ llm.StreamCallback) (llm.Response, error) {
+	p.mu.Lock()
+	copied := make([]llm.Message, len(req.Messages))
+	copy(copied, req.Messages)
+	reqCopy := req
+	reqCopy.Messages = copied
+	p.requests = append(p.requests, reqCopy)
+	propose := p.propose
+	p.mu.Unlock()
+
+	if propose {
+		args, _ := json.Marshal(map[string]any{
+			"title":      "Self-contained feature plan",
+			"summary":    "Add endpoint handler in server.go using the chosen JSON format.",
+			"steps":      []string{"Update server.go handler."},
+			"validation": []string{"go test ./..."},
+		})
+		return llm.Response{
+			ResponseID: "resp_plan_1",
+			Usage:      &llm.Usage{InputTokens: llm.IntPtr(120), OutputTokens: llm.IntPtr(40)},
+			Message:    llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "plan-1", Name: "propose_plan", Arguments: args}}},
+		}, nil
+	}
+	return llm.Response{
+		ResponseID: "resp_normal_1",
+		Usage:      &llm.Usage{InputTokens: llm.IntPtr(50), OutputTokens: llm.IntPtr(20)},
+		Message:    llm.Message{Role: "assistant", Content: "implemented"},
+	}, nil
+}
+
+func (p *planActTestProvider) snapshotRequests() []llm.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]llm.Request, len(p.requests))
+	copy(out, p.requests)
+	return out
+}
+
+type toggleableModeToolset struct {
+	modeTestToolset
+	disabled map[string]bool
+}
+
+func (t *toggleableModeToolset) ToolNames() []string {
+	return []string{"read", "write", "shell", "web_fetch"}
+}
+
+func (t *toggleableModeToolset) ToggleTool(name string, enabled bool) {
+	if t.disabled == nil {
+		t.disabled = map[string]bool{}
+	}
+	if enabled {
+		delete(t.disabled, name)
+	} else {
+		t.disabled[name] = true
+	}
+}
+
+func (t *toggleableModeToolset) ToolEnabled(name string) bool {
+	return !t.disabled[name]
+}
+
+func TestStartPlanImplementationClearsHistoryAndPreservesSessionState(t *testing.T) {
+	provider := &planActTestProvider{}
+	toolset := &toggleableModeToolset{}
+	m := NewAgentManager(context.Background(), 2)
+	m.SetFactory(func(id, name, model string, main bool) (*Agent, error) {
+		return New(provider, model, toolset, trace.New(io.Discard, false), io.Discard, 4), nil
+	})
+	defer m.Shutdown()
+	if _, err := m.CreateMain("model"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := m.Agent("main")
+
+	// Seed pre-plan conversation, todo, settings, tools, skills, and stale context fields.
+	if _, err := m.SubmitAndWait(context.Background(), "main", "old conversation before planning"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.executeDetailed(context.Background(), llm.ToolCall{Name: "todo_add", Arguments: json.RawMessage(`{"id":"stale","title":"Old task"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	a.ToggleTool("web_fetch", false)
+	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "my-skill", Description: "desc"}}, nil)
+	a.SetInteractiveMode(true)
+	a.SetMaxSteps(12)
+	a.learningContext = "stale learning"
+	a.pendingImages = []llm.Image{{MediaType: "image/png", Data: []byte("img")}}
+	a.chatGPTContext = chatGPTContextHistory{last: chatGPTContextFields{cwd: "old-cwd"}}
+
+	// Enter Plan mode and produce a complete plan.
+	a.SetPlanMode(true)
+	provider.mu.Lock()
+	provider.propose = true
+	provider.mu.Unlock()
+	if _, err := m.SubmitAndWait(context.Background(), "main", "plan the new feature"); err != nil {
+		t.Fatal(err)
+	}
+	planText, ok := a.LatestPlanText()
+	if !ok {
+		t.Fatal("expected saved plan")
+	}
+	beforeCacheID := a.ensureCacheSessionID()
+	beforeUsage := a.SessionUsage()
+	if beforeUsage.Requests < 2 {
+		t.Fatalf("usage before act = %+v", beforeUsage)
+	}
+	if a.LastResponseID() != "resp_plan_1" {
+		t.Fatalf("lastResponseID before act = %q, want resp_plan_1", a.LastResponseID())
+	}
+
+	// Switch provider to normal mode response and execute plan atomically.
+	provider.mu.Lock()
+	provider.propose = false
+	provider.mu.Unlock()
+	rev, err := m.ConfigurationRevision("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	implPrompt := "Implement the approved plan below. Do not re-plan.\n\n" + planText
+	sub, err := m.StartPlanImplementation("main", rev, implPrompt)
+	if err != nil {
+		t.Fatalf("StartPlanImplementation: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := m.GetResult(sub.RequestID); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for plan implementation")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	reqs := provider.snapshotRequests()
+	lastReq := reqs[len(reqs)-1]
+	if len(lastReq.Messages) != 2 {
+		t.Fatalf("implementation request had %d messages, want 2 (system + plan user): %+v", len(lastReq.Messages), lastReq.Messages)
+	}
+	if lastReq.Messages[0].Role != "system" || strings.Contains(lastReq.Messages[0].Content, "You are in Plan mode.") {
+		t.Fatalf("implementation system message = %q", lastReq.Messages[0].Content)
+	}
+	if lastReq.Messages[1].Role != "user" || lastReq.Messages[1].Content != implPrompt {
+		t.Fatalf("implementation user message = %+v, want plan prompt only", lastReq.Messages[1])
+	}
+	if a.PlanMode() {
+		t.Fatal("agent remained in Plan mode after StartPlanImplementation")
+	}
+	if gotPlan, ok := a.LatestPlanText(); !ok || gotPlan != planText {
+		t.Fatalf("latest plan not preserved for /plan show: ok=%v plan=%q", ok, gotPlan)
+	}
+	if _, ok := a.LatestTodo(); ok {
+		t.Fatal("pre-plan todo list was not cleared")
+	}
+	if afterCacheID := a.ensureCacheSessionID(); afterCacheID == beforeCacheID {
+		t.Fatalf("cacheSessionID was not rotated (%q)", afterCacheID)
+	}
+	if a.ToolEnabled("web_fetch") {
+		t.Fatal("tool toggle was lost")
+	}
+	if skills := a.SelectedSkills(); len(skills) != 1 || skills[0].Name != "my-skill" {
+		t.Fatalf("selected skills = %+v", skills)
+	}
+	if !a.InteractiveMode() || a.MaxSteps() != 12 {
+		t.Fatalf("runtime settings lost: interactive=%v maxSteps=%d", a.InteractiveMode(), a.MaxSteps())
+	}
+	if afterUsage := a.SessionUsage(); afterUsage.Requests != beforeUsage.Requests+1 || afterUsage.TotalTokens <= beforeUsage.TotalTokens {
+		t.Fatalf("session usage = %+v, want accumulated over %+v", afterUsage, beforeUsage)
+	}
+}
+
+func TestStartPlanImplementationRejectsInvalidPreconditionsWithoutMutating(t *testing.T) {
+	provider := &planActTestProvider{}
+	m := NewAgentManager(context.Background(), 2)
+	m.SetFactory(func(id, name, model string, main bool) (*Agent, error) {
+		return New(provider, model, &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 4), nil
+	})
+	defer m.Shutdown()
+	if _, err := m.CreateMain("model"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := m.Agent("main")
+	if _, err := m.SubmitAndWait(context.Background(), "main", "keep this history"); err != nil {
+		t.Fatal(err)
+	}
+	a.SetPlanMode(true)
+	rev, _ := m.ConfigurationRevision("main")
+
+	// No plan yet -> must fail without clearing history or leaving Plan mode.
+	if _, err := m.StartPlanImplementation("main", rev, "implement"); err == nil {
+		t.Fatal("expected error when no plan exists")
+	}
+	if !a.PlanMode() || len(a.ContextSnapshot()) <= 1 {
+		t.Fatalf("failed StartPlanImplementation mutated state: planMode=%v msgs=%d", a.PlanMode(), len(a.ContextSnapshot()))
+	}
+
+	// Save a plan, then test stale revision and empty prompt.
+	a.savePlan(Plan{Title: "T", Summary: "S", Steps: []string{"step"}, Validation: []string{"check"}})
+	if _, err := m.StartPlanImplementation("main", rev+99, "implement"); !errors.Is(err, ErrStaleConfiguration) {
+		t.Fatalf("stale revision err = %v, want ErrStaleConfiguration", err)
+	}
+	if _, err := m.StartPlanImplementation("main", rev, "   "); err == nil {
+		t.Fatal("expected error for empty prompt")
+	}
+	if !a.PlanMode() || len(a.ContextSnapshot()) <= 1 {
+		t.Fatalf("rejected StartPlanImplementation mutated state: planMode=%v msgs=%d", a.PlanMode(), len(a.ContextSnapshot()))
+	}
+}
+
+func TestPlanPromptsRequireSelfContainedPlan(t *testing.T) {
+	for name, text := range map[string]string{
+		"PlanModeSuffix":       prompt.PlanModeSuffix,
+		"ProposePlanTool":      prompt.ProposePlanTool,
+		"PlanSummaryParameter": prompt.PlanSummaryParameter,
+		"PlanStepsParameter":   prompt.PlanStepsParameter,
+	} {
+		lower := strings.ToLower(text)
+		if !strings.Contains(lower, "self-contained") {
+			t.Fatalf("%s must instruct self-contained plans: %q", name, text)
+		}
+	}
+	if !strings.Contains(strings.ToLower(prompt.PlanModeSuffix), "fresh conversation") {
+		t.Fatalf("PlanModeSuffix should explain fresh conversation execution: %q", prompt.PlanModeSuffix)
 	}
 }
