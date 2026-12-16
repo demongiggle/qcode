@@ -311,9 +311,7 @@ func (r *Registry) viewImage(ctx context.Context, arguments json.RawMessage) (st
 }
 
 func (r *Registry) viewImageDetailed(ctx context.Context, arguments json.RawMessage) (ExecutionResult, error) {
-	var args struct {
-		Path string `json:"path"`
-	}
+	var args pathArgs
 	if err := decode(arguments, &args); err != nil {
 		return ExecutionResult{}, err
 	}
@@ -321,7 +319,11 @@ func (r *Registry) viewImageDetailed(ctx context.Context, arguments json.RawMess
 	if err != nil {
 		return ExecutionResult{}, err
 	}
-	file, err := r.openFile(path, os.O_RDONLY, 0)
+	return r.viewImageAt(ctx, path, args, nil)
+}
+
+func (r *Registry) viewImageAt(ctx context.Context, path string, args pathArgs, expected os.FileInfo) (ExecutionResult, error) {
+	file, err := r.openReadTarget(path, expected)
 	if err != nil {
 		return ExecutionResult{}, err
 	}
@@ -660,12 +662,7 @@ func (r *Registry) requestDirectoryAccess(ctx context.Context, arguments json.Ra
 }
 
 func (r *Registry) read(ctx context.Context, arguments json.RawMessage) (string, error) {
-	var args struct {
-		Path   string          `json:"path"`
-		Offset flexibleInteger `json:"offset"`
-		Line   flexibleInteger `json:"line"` // Backward compatibility with qcode 0.1.
-		Limit  flexibleInteger `json:"limit"`
-	}
+	var args readArgs
 	if err := decode(arguments, &args); err != nil {
 		return "", err
 	}
@@ -673,7 +670,11 @@ func (r *Registry) read(ctx context.Context, arguments json.RawMessage) (string,
 	if err != nil {
 		return "", err
 	}
-	file, err := r.openFile(path, os.O_RDONLY, 0)
+	return r.readAt(ctx, path, args, nil)
+}
+
+func (r *Registry) readAt(ctx context.Context, path string, args readArgs, expected os.FileInfo) (string, error) {
+	file, err := r.openReadTarget(path, expected)
 	if err != nil {
 		return "", err
 	}
@@ -773,9 +774,7 @@ func (r *Registry) writeDetailed(ctx context.Context, arguments json.RawMessage)
 }
 
 func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string, error) {
-	var args struct {
-		Path string `json:"path"`
-	}
+	var args pathArgs
 	if err := decode(arguments, &args); err != nil {
 		return "", err
 	}
@@ -783,7 +782,11 @@ func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string,
 	if err != nil {
 		return "", err
 	}
-	directory, err := r.openFile(path, os.O_RDONLY, 0)
+	return r.listAt(ctx, path, nil)
+}
+
+func (r *Registry) listAt(ctx context.Context, path string, expected os.FileInfo) (string, error) {
+	directory, err := r.openReadTarget(path, expected)
 	if err != nil {
 		return "", err
 	}
@@ -809,11 +812,7 @@ func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string,
 
 func (r *Registry) search(ctx context.Context, arguments json.RawMessage) (string, error) {
 	cwd := r.WorkingDirectory()
-	var args struct {
-		Pattern, Path string
-		MaxResults    int `json:"max_results"`
-		Offset        int `json:"offset"`
-	}
+	var args searchArgs
 	if err := decode(arguments, &args); err != nil {
 		return "", err
 	}
@@ -825,6 +824,10 @@ func (r *Registry) search(ctx context.Context, arguments json.RawMessage) (strin
 	if err != nil {
 		return "", err
 	}
+	return r.searchAt(ctx, cwd, path, args, re, nil)
+}
+
+func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchArgs, re *regexp.Regexp, expected os.FileInfo) (string, error) {
 	if args.MaxResults <= 0 {
 		args.MaxResults = 100
 	}
@@ -837,9 +840,18 @@ func (r *Registry) search(ctx context.Context, arguments json.RawMessage) (strin
 	var matches []string
 	seen, size, skipped := 0, 0, 0
 	more := false
-	err = filepath.WalkDir(path, func(file string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(path, func(file string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if file == path && expected != nil {
+			if walkErr != nil {
+				return walkErr
+			}
+			info, err := entry.Info()
+			if err != nil || !os.SameFile(expected, info) {
+				return errors.New("search target changed after authorization")
+			}
 		}
 		if walkErr != nil {
 			skipped++
@@ -856,8 +868,15 @@ func (r *Registry) search(ctx context.Context, arguments json.RawMessage) (strin
 			skipped++
 			return nil
 		}
-		input, readErr := r.openFile(file, os.O_RDONLY, 0)
+		var target os.FileInfo
+		if file == path {
+			target = expected
+		}
+		input, readErr := r.openReadTarget(file, target)
 		if readErr != nil {
+			if target != nil {
+				return readErr
+			}
 			skipped++
 			return nil
 		}

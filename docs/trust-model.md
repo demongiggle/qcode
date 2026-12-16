@@ -54,6 +54,14 @@ inspection tools and plan submission are advertised and every mutation-capable
 tool call is rejected before execution. Plan mode does not run shell commands,
 request additional directories, or delegate work to other agents.
 
+## Local read batches
+
+Directory access and result release are separate decisions. qcode checks paths and obtains any necessary directory grants in request order, then rechecks the authorized targets before reading. A denied or failed read occupies its own error slot. The files are not a point-in-time filesystem snapshot; a directory's contents can change while it is being searched.
+
+Results stay in memory until the whole batch is ready. If the text detector flags any output or error, qcode asks once whether to **Release batch** or **Withhold batch**. This review covers every result, including sibling images. It does not analyze image pixels or approve future tool calls. Without an explicit release (including when there is no interactive reviewer), the model and history receive only placeholders. Even verbose mode does not show withheld payloads.
+
+The staging budget is 128 MiB of completed output, image bytes and errors, in addition to work already in flight. Crossing it stops new launches and withholds the batch; request fewer files at a time.
+
 ## Without the sandbox
 
 Without `--sandbox`, `read`, `list`, `search`, and `view_image` can inspect paths outside the agent's current directory, subject to operating-system permissions. Absolute paths and parent-relative paths such as `../notes.txt` are accepted; relative paths resolve against the agent's current directory (initially `--cwd`). The `write` and `edit` tools still reject paths that lexically leave that directory, but symbolic links and the `shell` tool can still reach anything allowed by the operating-system account. The `change_directory` tool can select an existing directory outside the launch workspace; subsequent write and edit confinement follows that selected directory.
