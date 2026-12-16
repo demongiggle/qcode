@@ -26,6 +26,69 @@ func activityText(u *UI) string {
 	return strings.Join(lines, "\n")
 }
 
+func TestParallelActivityViews(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	logger.SetVerbose(true)
+	for _, item := range []struct{ action, label string }{
+		{"list", "Parallel List src/"},
+		{"read", "Parallel Read a.go"},
+		{"read", "Parallel Read b.go"},
+		{"read", "Read c.go"},
+	} {
+		span := logger.StartActivity(trace.Activity{Action: item.action, Start: item.label, Completed: item.label})
+		span.EndWithOutput(nil, "sample output")
+	}
+	if got := activityText(u); got != "  ▸ Parallel List src/\n  ▸ Parallel Read a.go, b.go\n  ▸ Read c.go" {
+		t.Fatalf("simple view: %q", got)
+	}
+	u.termView().ToggleActivityDetails()
+	got := activityText(u)
+	if !strings.Contains(got, "Parallel List src/") || !strings.Contains(got, "Parallel Read a.go") ||
+		!strings.Contains(got, "Parallel Read b.go") || strings.Count(got, "sample output") != 4 {
+		t.Fatalf("detail view: %q", got)
+	}
+}
+
+func TestCompactParallelTargets(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	u.view.width = 80
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	for _, item := range []struct{ action, prefix string }{
+		{"read", "Parallel Read "},
+		{"list", "Parallel List "},
+		{"search", "Parallel Search workspace for "},
+		{"view_image", "Parallel View Image "},
+	} {
+		for _, target := range []string{"one", "two", "two", "three", "four", "five"} {
+			label := item.prefix + target
+			logger.StartActivity(trace.Activity{Action: item.action, Start: label, Completed: label}).End(nil)
+		}
+		if got := activityText(u); !strings.HasSuffix(got, item.prefix+"one, two, three, four, …") {
+			t.Fatalf("%s grouping: %q", item.action, got)
+		}
+	}
+	u.view.width = 34
+	if got := activityText(u); !strings.HasPrefix(got, "  ▸ Parallel Read one, two, …\n") {
+		t.Fatalf("narrow view: %q", got)
+	}
+}
+
+func TestParallelActivityWidth(t *testing.T) {
+	targets := []string{"config.go", "foo.go", "very-long-filename.go"}
+	if got := parallelActivityLabel("Parallel Read ", targets, 35, false); got != "Parallel Read config.go, ..." {
+		t.Fatalf("narrow ASCII row: %q", got)
+	}
+	if got := parallelActivityLabel("Parallel Read ", targets, 36, false); got != "Parallel Read config.go, foo.go, ..." {
+		t.Fatalf("ASCII row: %q", got)
+	}
+	if got := parallelActivityLabel("Parallel Read ", []string{"中文檔案.go"}, 19, true); got != "Parallel Read 中文…" {
+		t.Fatalf("wide characters: %q", got)
+	}
+}
+
 func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
 	u, _ := persistenceUI(t)
 	u.view.fixedInput = true

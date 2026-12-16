@@ -99,7 +99,7 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	if r.identicalToolCalls[fingerprint] == maxIdenticalToolCalls-1 {
 		r.recoveryInstruction = fmt.Sprintf(repeatedToolRecoveryTemplate, call.Name, r.identicalToolCalls[fingerprint])
 	}
-	activityDetails, activity, toolSpan := a.startToolActivity(call)
+	activityDetails, activity, toolSpan := a.startToolActivity(call, false)
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
 	toolSpan.End(toolErr)
 	if trust.Suspicious(execution.Output) {
@@ -151,10 +151,10 @@ func (r *promptRun) invokeTool(ctx context.Context, call llm.ToolCall, fingerpri
 	return a.executeDetailed(ctx, call)
 }
 
-func (a *Agent) startToolActivity(call llm.ToolCall) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
+func (a *Agent) startToolActivity(call llm.ToolCall, parallel bool) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
 	displayCall := call
 	displayCall.Arguments = a.trace.RedactArguments(call.Arguments)
-	activityDetails := toolActivity(displayCall)
+	activityDetails := toolActivity(displayCall, parallel)
 	a.progressTask.Suspend()
 	activity := a.trace.StartActivity(activityDetails)
 	toolSpan := a.trace.Start("tool", call.Name, map[string]any{"arguments": compactJSON(displayCall.Arguments)})

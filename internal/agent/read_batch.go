@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 
 	"qcode/internal/llm"
 	"qcode/internal/session"
@@ -97,6 +99,31 @@ func (c *taskInput) readBoundary(ctx context.Context, commit func()) *session.St
 	return nil
 }
 
+func parallelToolName(name string) string {
+	switch name {
+	case "read":
+		return "Read"
+	case "list":
+		return "List"
+	case "search":
+		return "Search"
+	case "view_image":
+		return "View Image"
+	}
+	return ""
+}
+
+func (b *readBatch) progressSummary() string {
+	var names []string
+	for _, slot := range b.slots {
+		name := parallelToolName(slot.call.Name)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return fmt.Sprintf("Parallel %s (%d calls)", strings.Join(names, " + "), len(b.slots))
+}
+
 func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTurn, error) {
 	var turn toolTurn
 	a := r.agent
@@ -120,7 +147,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		}
 	}
 	r.input.setToolCall("")
-	a.reportProgress("Reading local files")
+	a.reportProgress(b.progressSummary())
 	overflow := b.dispatch(ctx, r.input, &turn)
 	if err := ctx.Err(); err != nil {
 		return turn, err
@@ -176,7 +203,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	}
 	a.publishContext()
 	for _, slot := range b.slots {
-		details, activity, span := a.startToolActivity(slot.call)
+		details, activity, span := a.startToolActivity(slot.call, true)
 		span.End(slot.err)
 		if slot.suspicious {
 			a.noteSuspicious("tool:"+slot.call.Name, slot.text)

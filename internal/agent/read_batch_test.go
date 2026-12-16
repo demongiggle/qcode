@@ -96,8 +96,34 @@ func TestReadBatchFieldNotes(t *testing.T) {
 	m := NewAgentManager(context.Background(), 2)
 	defer m.Shutdown()
 	a := New(p, "fixture", m.WrapToolset("main", registry, true), trace.New(io.Discard, false), io.Discard, 6)
+	var progress []string
+	a.progressRecorder = func(event *session.Progress) {
+		if event != nil && strings.HasPrefix(event.Summary, "Parallel ") {
+			progress = append(progress, event.Summary)
+		}
+	}
+	var activities []session.WorkActivity
+	a.SetActivityRecorder(func(event session.WorkActivity) {
+		activities = append(activities, event)
+	})
 	if err := a.Run(context.Background(), "inspect station notes"); err != nil {
 		t.Fatal(err)
+	}
+	if len(progress) != 1 || progress[0] != "Parallel Read + List + Search + View Image (6 calls)" {
+		t.Fatalf("parallel progress: %q", progress)
+	}
+	if len(activities) != len(calls)+5 {
+		t.Fatalf("unexpected activities: %+v", activities)
+	}
+	for i, event := range activities {
+		if strings.HasPrefix(event.Summary, "Parallel ") != (i < len(calls)) {
+			t.Errorf("unexpected batch label at %d: %q", i, event.Summary)
+		}
+	}
+	for i, want := range []string{"Parallel Read alpha.txt", "Parallel List .", `Parallel Search workspace for "NEEDS_REVIEW"`, "Parallel View Image north.png"} {
+		if got := activities[i]; got.Action != calls[i].Name || got.Summary != want {
+			t.Errorf("activity %d = %+v, want %q", i, got, want)
+		}
 	}
 	if len(p.requests) != 5 {
 		t.Fatalf("requests=%d", len(p.requests))
@@ -200,8 +226,12 @@ func TestReadBatchBarrierAndOrderedReplay(t *testing.T) {
 	a := New(p, "test", probe, trace.New(io.Discard, false), io.Discard, 3)
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx, "inspect") }()
+	running := make(map[string]bool)
 	for range 4 {
-		nextBatchID(t, entered)
+		running[nextBatchID(t, entered)] = true
+	}
+	if !running["alpha"] || !running["files"] {
+		t.Fatalf("expected read and list to overlap, running: %v", running)
 	}
 	if active.Load() != 4 {
 		t.Fatalf("active = %d", active.Load())

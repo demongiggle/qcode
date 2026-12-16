@@ -34,7 +34,7 @@ func TestToolActivityUsesAllowlistedSummaries(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := toolActivity(tc.call)
+			got := toolActivity(tc.call, false)
 			if got.Start != tc.start || got.Completed != tc.completed || got.Category != tc.category {
 				t.Fatalf("activity = %+v", got)
 			}
@@ -43,17 +43,17 @@ func TestToolActivityUsesAllowlistedSummaries(t *testing.T) {
 }
 
 func TestToolActivitySanitizesAndBoundsTargets(t *testing.T) {
-	got := toolActivity(activityCall("read", `{"path":"first\nsecond"}`))
+	got := toolActivity(activityCall("read", `{"path":"first\nsecond"}`), false)
 	if strings.ContainsAny(got.Start, "\r\n") || !strings.Contains(got.Start, "first?second") {
 		t.Fatalf("sanitized activity = %q", got.Start)
 	}
 	long := strings.Repeat("x", maxActivityTargetRunes+1)
-	got = toolActivity(activityCall("read", `{"path":"`+long+`"}`))
+	got = toolActivity(activityCall("read", `{"path":"`+long+`"}`), false)
 	if !strings.HasSuffix(got.Start, "...") || len([]rune(got.Start)) > len([]rune("Reading "))+maxActivityTargetRunes+3 {
 		t.Fatalf("bounded activity = %q", got.Start)
 	}
 	long = strings.Repeat("x", maxActivityTargetRunes)
-	got = toolActivity(activityCall("read", `{"path":"`+long+`","offset":120,"limit":2}`))
+	got = toolActivity(activityCall("read", `{"path":"`+long+`","offset":120,"limit":2}`), false)
 	if !strings.HasSuffix(got.Start, ":120-121") {
 		t.Fatalf("read range was hidden by path truncation: %q", got.Start)
 	}
@@ -61,7 +61,7 @@ func TestToolActivitySanitizesAndBoundsTargets(t *testing.T) {
 
 func TestToolActivityShellCommandIsSingleLineAndFull(t *testing.T) {
 	command := "printf 'first\nsecond' " + strings.Repeat("x", 200)
-	got := toolActivity(activityCall("shell", `{"command":`+strconv.Quote(command)+`}`))
+	got := toolActivity(activityCall("shell", `{"command":`+strconv.Quote(command)+`}`), false)
 	if strings.ContainsAny(got.Start, "\r\n") || !strings.Contains(got.Start, "first?second") {
 		t.Fatalf("shell activity = %q", got.Start)
 	}

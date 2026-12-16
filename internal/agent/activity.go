@@ -22,7 +22,7 @@ const (
 // toolActivity turns an allowlisted subset of a tool call into safe terminal
 // telemetry. It intentionally never returns arbitrary arguments or tool
 // content: activities are output-only and may be visible in scrollback.
-func toolActivity(call llm.ToolCall) trace.Activity {
+func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 	path := activityArgument(call.Arguments, "path")
 	name := activityArgument(call.Arguments, "name")
 	agentID := activityArgument(call.Arguments, "agent_id")
@@ -37,22 +37,30 @@ func toolActivity(call llm.ToolCall) trace.Activity {
 		return value
 	}
 
+	localRead := func(start, completed, detail string) trace.Activity {
+		if parallel {
+			start = "Parallel " + parallelToolName(call.Name)
+			completed = start
+		}
+		return activity(call.Name, start+" "+detail, completed+" "+detail, trace.ActivityRead)
+	}
+
 	switch call.Name {
 	case "read":
 		readTarget := readActivityTarget(path, call.Arguments)
-		return activity("read", "Reading "+target(readTarget, "file"), "Read "+target(readTarget, "file"), trace.ActivityRead)
+		return localRead("Reading", "Read", target(readTarget, "file"))
 	case "write":
 		return activity("write", "Writing "+target(path, "file"), "Wrote "+target(path, "file"), trace.ActivityWrite)
 	case "edit":
 		return activity("edit", "Editing "+target(path, "file"), "Edited "+target(path, "file"), trace.ActivityWrite)
 	case "list":
-		return activity("list", "Listing "+target(path, "directory"), "Listed "+target(path, "directory"), trace.ActivityRead)
+		return localRead("Listing", "Listed", target(path, "directory"))
 	case "search":
+		detail := "workspace"
 		if pattern != "" {
-			value := activityTarget(pattern)
-			return activity("search", "Searching workspace for "+quoteActivity(value), "Searched workspace for "+quoteActivity(value), trace.ActivityRead)
+			detail += " for " + quoteActivity(activityTarget(pattern))
 		}
-		return activity("search", "Searching workspace", "Searched workspace", trace.ActivityRead)
+		return localRead("Searching", "Searched", detail)
 	case "web_search":
 		if query != "" {
 			value := activityTarget(query)
@@ -71,7 +79,7 @@ func toolActivity(call llm.ToolCall) trace.Activity {
 		result.CompactCompleted = transcript.ShellSummary(source)
 		return result
 	case "view_image":
-		return activity("view_image", "Viewing "+target(path, "image"), "Viewed "+target(path, "image"), trace.ActivityRead)
+		return localRead("Viewing", "Viewed", target(path, "image"))
 	case "skill":
 		return activity("skill", "Loading skill "+target(name, "skill"), "Loaded skill "+target(name, "skill"), trace.ActivityAgent)
 	case "ask_questions":

@@ -153,16 +153,17 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		return raw
 	}
 	result := historySnapshot{style: raw.style, cursor: raw.cursor, lines: make([]historyLine, 0, len(raw.lines)+1)}
-	lastAction := ""
+	lastAction, lastPrefix := "", ""
 	actionIndex := -1
-	var commands []string
+	var commands, targets []string
 	color := width > 0 && d.ui.view.ColorEnabled()
 	finishAction := func(hint string) {
-		if actionIndex >= 0 && width > 0 {
+		if actionIndex >= 0 && (width > 0 || len(targets) > 0) {
 			line := &result.lines[actionIndex]
-			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.view.unicode, color)
+			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.view.unicode, color, targets...)
 		}
 		actionIndex = -1
+		targets = nil
 	}
 	addAction := func(id uint64, operation, label string, live bool) {
 		if operation == "shell" && !live {
@@ -183,8 +184,10 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 				label = "Shell · " + strings.Join(commands, ", ")
 			}
 		}
+		prefix, target := parallelActivityTarget(operation, label)
 		line := historyLine{id, label}
-		if actionIndex >= 0 && lastAction == operation {
+		// A sequential call must not replace the preceding parallel group.
+		if actionIndex >= 0 && lastAction == operation && lastPrefix == prefix {
 			result.lines = result.lines[:actionIndex+1]
 			result.lines[actionIndex] = line
 		} else {
@@ -195,7 +198,14 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 			actionIndex = len(result.lines)
 			result.lines = append(result.lines, line)
 		}
-		lastAction = operation
+		if prefix != "" {
+			result.lines[actionIndex].text = prefix
+			// Retain one extra target to signal overflow, even for remote views.
+			if len(targets) <= maxParallelTargets && !slices.Contains(targets, target) {
+				targets = append(targets, target)
+			}
+		}
+		lastAction, lastPrefix = operation, prefix
 	}
 	for i, line := range raw.lines {
 		mark, marked := d.history.marks[line.id]
@@ -264,12 +274,56 @@ func activityTone(operation string) string {
 	}
 }
 
+const maxParallelTargets = 4
+
+func parallelActivityTarget(operation, label string) (string, string) {
+	var prefix string
+	switch operation {
+	case "read":
+		prefix = "Parallel Read "
+	case "list":
+		prefix = "Parallel List "
+	case "search":
+		prefix = "Parallel Search workspace for "
+	case "view_image":
+		prefix = "Parallel View Image "
+	default:
+		return "", ""
+	}
+	if target, ok := strings.CutPrefix(label, prefix); ok && target != "" {
+		return prefix, target
+	}
+	return "", ""
+}
+
+// Prefer complete targets. Only clip a target if even the first one cannot fit.
+func parallelActivityLabel(prefix string, targets []string, width int, unicode bool) string {
+	ellipsis := interfaceGlyph(unicode, "…", "...")
+	for n := min(len(targets), maxParallelTargets); n > 0; n-- {
+		label := prefix + strings.Join(targets[:n], ", ")
+		if n < len(targets) {
+			label += ", " + ellipsis
+		}
+		if width <= 0 || visibleWidth(label) <= width {
+			return label
+		}
+	}
+	return truncateDiffLine(prefix+targets[0]+ellipsis, width, unicode)
+}
+
 // Keep the marker distinct from the assistant's filled Markdown bullet.
 // The hint yields to the action and spinner on narrow terminals.
-func formatActivityRow(operation, label, spinner, hint string, width int, unicode, color bool) string {
+func formatActivityRow(operation, label, spinner, hint string, width int, unicode, color bool, targets ...string) string {
+	if width == 0 && len(targets) > 0 {
+		return parallelActivityLabel(label, targets, 0, true)
+	}
 	prefix := interfaceGlyph(unicode, "  ▸ ", "  > ")
 	if !unicode {
-		label = strings.NewReplacer(" · ", " - ", "…", "...").Replace(label)
+		ascii := strings.NewReplacer(" · ", " - ", "…", "...")
+		label = ascii.Replace(label)
+		for i, target := range targets {
+			targets[i] = ascii.Replace(target)
+		}
 	}
 	if spinner != "" {
 		spinner = " (" + spinner + ")"
@@ -285,7 +339,12 @@ func formatActivityRow(operation, label, spinner, hint string, width int, unicod
 	} else {
 		hint = ""
 	}
-	label = truncateDiffLine(label, width-visibleWidth(prefix)-visibleWidth(spinner)-len(hint), unicode)
+	available := width - visibleWidth(prefix) - visibleWidth(spinner) - len(hint)
+	if len(targets) > 0 {
+		label = parallelActivityLabel(label, targets, available, unicode)
+	} else {
+		label = truncateDiffLine(label, available, unicode)
+	}
 	if !color {
 		return prefix + label + spinner + hint
 	}
