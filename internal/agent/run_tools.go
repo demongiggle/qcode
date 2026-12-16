@@ -25,6 +25,9 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 	a := r.agent
 	var turn toolTurn
 	a.pendingImages = nil
+	if batch, ok := r.localReadBatch(msg.ToolCalls); ok {
+		return r.executeReadBatch(ctx, batch)
+	}
 	planning := a.PlanMode() || a.SkillPlanMode()
 	// A custom reply may need a separate explanation before a re-ask.
 	deferPlanningAsk := r.clarificationPending && planning && strings.TrimSpace(msg.Content) != ""
@@ -158,8 +161,7 @@ func (a *Agent) startToolActivity(call llm.ToolCall) (trace.Activity, *trace.Act
 	return activityDetails, activity, toolSpan
 }
 
-func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult, toolErr error, turn *toolTurn) {
-	a := r.agent
+func toolResultText(execution llm.ToolResult, toolErr error) string {
 	result := execution.Output
 	if toolErr != nil {
 		if result != "" {
@@ -171,10 +173,20 @@ func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult
 			result += "ERROR: " + toolErr.Error()
 		}
 	}
+	return result
+}
+
+func toolResultMessage(call llm.ToolCall, result string) llm.Message {
+	return llm.Message{Role: "tool", Content: trust.Wrap(call.Name, result), Origin: call.Name, Untrusted: true, Name: call.Name, ToolCallID: call.ID}
+}
+
+func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult, toolErr error, turn *toolTurn) {
+	a := r.agent
+	result := toolResultText(execution, toolErr)
 	if trust.Suspicious(result) {
 		r.warnInjection("tool:"+call.Name, result)
 	}
-	a.messages = append(a.messages, llm.Message{Role: "tool", Content: trust.Wrap(call.Name, result), Origin: call.Name, Untrusted: true, Name: call.Name, ToolCallID: call.ID})
+	a.messages = append(a.messages, toolResultMessage(call, result))
 	if toolErr == nil && execution.UserAnswer != "" {
 		turn.userAnswer = execution.UserAnswer
 		r.clarificationPending = execution.CustomUserAnswer

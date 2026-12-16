@@ -79,11 +79,15 @@ func (a *conversation) LastResponse() string {
 	return a.lastResponse
 }
 
+func loadedImagesMessage(images []llm.Image) llm.Message {
+	return llm.Message{Role: "user", Content: "Image data loaded by the requested tool calls.", Images: images}
+}
+
 func (a *conversation) appendPendingImages() bool {
 	if len(a.pendingImages) == 0 {
 		return false
 	}
-	a.messages = append(a.messages, llm.Message{Role: "user", Content: "Image data loaded by the requested tool calls.", Images: a.pendingImages})
+	a.messages = append(a.messages, loadedImagesMessage(a.pendingImages))
 	a.pendingImages = nil
 	return true
 }

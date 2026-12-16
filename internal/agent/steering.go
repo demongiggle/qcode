@@ -27,6 +27,11 @@ func (c *taskInput) take(final bool) *session.SteeringInput {
 	m := c.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return c.takeLocked(final)
+}
+
+func (c *taskInput) takeLocked(final bool) *session.SteeringInput {
+	m := c.manager
 	work := &m.work[c.request.journalIndex]
 	for i := range work.Steers {
 		if work.Steers[i].State == session.InputPending {
