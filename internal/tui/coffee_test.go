@@ -1,0 +1,67 @@
+package tui
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	qtheme "qcode/internal/theme"
+)
+
+func TestCoffeeMessage(t *testing.T) {
+	colored := coffeeMessage(true, true)
+	if want := bold + yellow + "☕  Enjoying qcode? Buy me a coffee." + reset; !strings.Contains(colored, want) {
+		t.Fatalf("colored heading missing %q in %q", want, colored)
+	}
+	if want := cyan + bold + underline + coffeeURL + reset; !strings.Contains(colored, want) {
+		t.Fatalf("colored link missing %q in %q", want, colored)
+	}
+	if !strings.Contains(colored, "Thank you kindly!") {
+		t.Fatalf("colored card missing thank-you text: %q", colored)
+	}
+
+	// The semantic codes must stay theme-governed: under Catppuccin Mocha the
+	// yellow heading takes the Warning role and the cyan link the Prompt role.
+	mocha, ok := qtheme.Lookup("catppuccin-mocha")
+	if !ok {
+		t.Fatal("catppuccin-mocha palette missing")
+	}
+	themed := qtheme.TransformANSI(colored, mocha)
+	if !strings.Contains(themed, "38;2;249;226;175") {
+		t.Fatalf("themed heading %q does not use the Warning role", themed)
+	}
+	if !strings.Contains(themed, "38;2;137;180;250") {
+		t.Fatalf("themed link %q does not use the Prompt role", themed)
+	}
+
+	plain := coffeeMessage(false, false)
+	if strings.Contains(plain, "\x1b[") || strings.Contains(plain, "☕") {
+		t.Fatalf("plain/ascii card = %q, want no ANSI codes or cup glyph", plain)
+	}
+	if !strings.Contains(plain, "Enjoying qcode? Buy me a coffee.") || !strings.Contains(plain, "    "+coffeeURL) {
+		t.Fatalf("plain/ascii card missing heading or indented link: %q", plain)
+	}
+}
+
+func TestCoffeeCommandPrintsCardAndUsage(t *testing.T) {
+	var output bytes.Buffer
+	u := &UI{view: TerminalView{display: newHistoryWriter(&output), width: 100}}
+
+	// No output file means color is disabled, so the card prints as plain text.
+	u.handleCoffeeCommand([]string{"/coffee"})
+	if got := output.String(); !strings.Contains(got, "Buy me a coffee") || !strings.Contains(got, coffeeURL) {
+		t.Fatalf("/coffee output = %q, want thank-you card with %s", got, coffeeURL)
+	}
+
+	output.Reset()
+	u.handleCoffeeCommand([]string{"/coffee", "extra"})
+	if got := output.String(); !strings.Contains(got, "Usage: /coffee") || strings.Contains(got, coffeeURL) {
+		t.Fatalf("/coffee extra output = %q, want usage line only", got)
+	}
+
+	output.Reset()
+	u.printCommandHelp([]string{"coffee"})
+	if got := output.String(); !strings.Contains(got, "/coffee") || !strings.Contains(got, "Buy the author a coffee on Ko-fi") {
+		t.Fatalf("/help coffee output = %q", got)
+	}
+}

@@ -83,6 +83,14 @@ func init() {
 			},
 		},
 		{
+			name: "/coffee", usage: "/coffee", description: "Buy the author a coffee on Ko-fi",
+			examples: []string{"/coffee"},
+			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
+				u.handleCoffeeCommand(cmd.fields)
+				return commandHandled
+			},
+		},
+		{
 			name: "/compact", usage: "/compact [show]", description: "Summarize old context to make room for new work",
 			arguments: []helpArgument{{name: "show", description: "Show the compacted context (system + summary + recent tail) in a history-style view for debugging compaction quality."}},
 			examples:  []string{"/compact", "/compact show"},
