@@ -31,7 +31,7 @@ The fixture uses one five-line test file two levels deep and 64 generated Go fil
 
 The four registry workflows together use four calls versus nine at baseline. Enabled schema JSON grew by 1,639 bytes. Actual token usage, cache effects and model turns depend on the provider and workload. The timing data excludes model and network latency.
 
-The table stops at the Issue 172 `final` rows. Anchored edits (below) and the `/tmp` write exception added tool parameters and behavior after those rows were measured, so treat the `final` schema size as the pre-anchor baseline and re-run the benchmark on your own machine before quoting current schema bytes.
+The table stops at the Issue 172 `final` rows. Anchored edits (below) added tool parameters, and the `/tmp` write exception changed tool descriptions and behavior, after those rows were measured, so treat the `final` schema size as the pre-anchor baseline and re-run the benchmark on your own machine before quoting current schema bytes.
 
 ## Editing repeated or whitespace-sensitive lines
 
