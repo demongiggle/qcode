@@ -66,8 +66,8 @@ func (w *workflow) run(t testing.TB, name string) {
 	case "scope":
 		check(call("search", `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"]}`) == "src/pkg/a_test.go:3:needle")
 	case "context":
-		check(call("search", `{"path":"src","pattern":"needle"}`) == "src/pkg/a_test.go:3:needle")
-		s := call("read", `{"path":"src/pkg/a_test.go","offset":1,"limit":5}`)
+		s := call("search", `{"path":"src","pattern":"needle","context_lines":2}`)
+		check(strings.Contains(s, ":3:> needle"))
 		for _, word := range strings.Fields(source) {
 			check(strings.Contains(s, word))
 		}
@@ -208,5 +208,29 @@ func TestRecursiveListBytePage(t *testing.T) {
 	rest := pairedRead(t, r, "list", fmt.Sprintf(`{"recursive":true,"max_results":1000,"offset":%d}`, n))
 	if n+strings.Count(rest, "\n")+1 != 465 {
 		t.Fatal(n)
+	}
+}
+func TestSearchWindows(t *testing.T) {
+	r := fixture(t).r
+	s := pairedRead(t, r, "search", `{"path":"src","pattern":"o","context_lines":2,"max_results":1}`)
+	if !strings.Contains(s, ":1:> one\nsrc/pkg/a_test.go:2:  two") || !strings.Contains(s, "offset=1") {
+		t.Fatal(s)
+	}
+	s = pairedRead(t, r, "search", `{"path":"src","pattern":"o","context_lines":2,"offset":1}`)
+	if strings.Count(s, "\n") != 4 || strings.Count(s, ":> ") != 2 || !strings.Contains(s, ":2:> two") {
+		t.Fatal(s)
+	}
+	for _, n := range []int{-1, 11} {
+		if _, err := r.search(context.Background(), json.RawMessage(fmt.Sprintf(`{"context_lines":%d}`, n))); err == nil {
+			t.Fatal(n)
+		}
+	}
+	data := strings.Repeat("hit\n"+strings.Repeat("a", 2048)+"\n", 100)
+	if err := os.WriteFile(filepath.Join(r.root, "src/b"), []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s = pairedRead(t, r, "search", `{"path":"src","pattern":"hit","context_lines":1}`)
+	if len(s) > maxOutput || !strings.Contains(s, fmt.Sprintf("offset=%d;", strings.Count(s, ":> hit"))) {
+		t.Fatal(len(s))
 	}
 }

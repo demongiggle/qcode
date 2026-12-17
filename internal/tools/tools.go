@@ -125,8 +125,9 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 	}, "path")}, r.changeDirectory)
 	r.add(llm.Tool{Name: "search", Description: prompt.SearchTool, Parameters: objectSchema(map[string]any{
 		"pattern": stringProperty(prompt.PatternParameter), "path": stringProperty(prompt.SearchPathParameter), "max_results": integerProperty(prompt.MaxResultsParameter),
-		"offset":  integerProperty(prompt.SearchOffsetParameter),
-		"include": filterProperties()["include"], "exclude_dirs": filterProperties()["exclude_dirs"],
+		"offset":        integerProperty(prompt.SearchOffsetParameter),
+		"context_lines": integerProperty("0-10 lines on each side. > marks hits. Keep options when paging."),
+		"include":       filterProperties()["include"], "exclude_dirs": filterProperties()["exclude_dirs"],
 	}, "pattern")}, r.search)
 	r.add(llm.Tool{Name: "shell", Description: prompt.ShellTool, Parameters: objectSchema(map[string]any{
 		"command": stringProperty(prompt.CommandParameter), "timeout_ms": integerProperty(prompt.TimeoutParameter),
@@ -839,6 +840,10 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 	if args.Offset < 0 {
 		return "", errors.New("offset must be non-negative")
 	}
+	if args.ContextLines < 0 || args.ContextLines > 10 {
+		return "", errors.New("context_lines must be 0-10")
+	}
+	var page contextPage
 	var matches []string
 	seen, size, skipped := 0, 0, 0
 	more := false
@@ -888,6 +893,8 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 		defer input.Close()
 		scanner := textScanner(input)
 		number := 0
+		var window searchWindow
+		rel, _ := filepath.Rel(cwd, file)
 		for scanner.Scan() {
 			number++
 			if err := ctx.Err(); err != nil {
@@ -898,12 +905,22 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 				skipped++
 				return nil
 			}
-			if re.MatchString(line) {
+			hit := re.MatchString(line)
+			if args.ContextLines > 0 {
+				if hit {
+					seen++
+				}
+				if !page.add(&window, args, rel, number, line, hit && seen > args.Offset) {
+					return fs.SkipAll
+				}
+				continue
+			}
+			if hit {
 				seen++
 				if seen <= args.Offset {
 					continue
 				}
-				rel, _ := filepath.Rel(cwd, file)
+
 				if len(line) > 2048 {
 					line = "[matching line text omitted: exceeds 2048 bytes; use read or shell for a bounded excerpt]"
 				}
@@ -916,6 +933,9 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 				size += len(match) + 1
 			}
 		}
+		if page.more {
+			return fs.SkipAll
+		}
 		if scanner.Err() != nil {
 			skipped++
 		}
@@ -924,12 +944,21 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 	if err != nil {
 		return "", err
 	}
+	count := len(matches)
+	if args.ContextLines > 0 {
+		matches = page.lines
+		count = page.hits
+		more = page.more
+	}
 	result := strings.Join(matches, "\n")
+	if page.trimmed {
+		result += "\n[context trimmed to fit output limit]"
+	}
 	if result == "" {
 		result = "no matches"
 	}
 	if more {
-		result += fmt.Sprintf("\n[more matches: repeat search with the same path and pattern and offset=%d; offsets count matching lines, not file lines]", args.Offset+len(matches))
+		result += fmt.Sprintf("\n[more matches: repeat search with the same path and pattern and offset=%d; offsets count matching lines, not file lines]", args.Offset+count)
 	}
 	if skipped > 0 {
 		result += fmt.Sprintf("\n[incomplete search: %d files or paths skipped or partially scanned (binary, non-regular, unreadable, or line exceeds 1 MiB); use shell for further inspection]", skipped)
