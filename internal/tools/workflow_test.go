@@ -66,14 +66,7 @@ func (w *workflow) run(t testing.TB, name string) {
 		check(call("list", `{"path":"src"}`) == "pkg/")
 		check(call("list", `{"path":"src/pkg"}`) == "a_test.go")
 	case "scope":
-		out := call("search", `{"pattern":"needle"}`)
-		var hits []string
-		for _, s := range strings.Split(out, "\n") {
-			if strings.HasPrefix(s, "src/") {
-				hits = append(hits, s)
-			}
-		}
-		check(strings.Join(hits, "") == "src/pkg/a_test.go:3:needle")
+		check(call("search", `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"]}`) == "src/pkg/a_test.go:3:needle")
 	case "context":
 		check(call("search", `{"path":"src","pattern":"needle"}`) == "src/pkg/a_test.go:3:needle")
 		s := call("read", `{"path":"src/pkg/a_test.go","offset":1,"limit":5}`)
@@ -125,5 +118,47 @@ func BenchmarkToolWorkflow(b *testing.B) {
 			b.ReportMetric(float64(w.size), "result-B/op")
 			b.ReportMetric(float64(len(schema)), "schema-B")
 		})
+	}
+}
+
+func pairedRead(t *testing.T, r *Registry, name, args string) string {
+	t.Helper()
+	ctx := context.Background()
+	c := llm.ToolCall{Name: name, Arguments: json.RawMessage(args)}
+	s, err := r.Execute(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := r.PrepareLocalRead(ctx, r.WorkingDirectory(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := run(ctx)
+	if err != nil || got.Output != s {
+		t.Fatal(got, err, s)
+	}
+	return filepath.ToSlash(s)
+}
+func TestFilteredSearch(t *testing.T) {
+	r := fixture(t).r
+	// Opening either binary would produce a skipped-file warning.
+	for _, f := range []string{"src/pkg/other.txt", ".cache/b.go"} {
+		if err := os.WriteFile(filepath.Join(r.root, f), []byte{0}, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := pairedRead(t, r, "search", `{"pattern":"o","include":"*.go","exclude_dirs":[".cache"],"offset":1,"max_results":1}`); !strings.HasPrefix(s, "src/pkg/a_test.go:2:two") || strings.Contains(s, "incomplete") {
+		t.Fatal(s)
+	}
+	if s := pairedRead(t, r, "search", `{"path":"src","pattern":"needle","include":"*.go","exclude_dirs":["src"]}`); s != "src/pkg/a_test.go:3:needle" {
+		t.Fatal(s)
+	}
+	if s := pairedRead(t, r, "search", `{"pattern":"needle","include":"*.GO"}`); s != "no matches" {
+		t.Fatal(s)
+	}
+	for _, args := range []string{`{"include":"["}`, `{"include":"a/b"}`, `{"exclude_dirs":[".."]}`} {
+		if _, err := r.search(context.Background(), json.RawMessage(args)); err == nil {
+			t.Fatal(args)
+		}
 	}
 }

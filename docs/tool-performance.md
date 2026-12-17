@@ -11,3 +11,4 @@ The fixture uses one five-line test file two levels deep and 64 generated Go fil
 | 167 | context | 2 | 86 | 6333 | 51612 | 138740 | 99 |
 | 167 | edit | 3 | 72 | 6333 | 417870 | 11142 | 154 |
 | 167 | log | 0 | 65569 | 6333 | 43661 | 204955 | 5 |
+| 168 | scope | 1 | 26 | 6578 | 35221 | 71071 | 78 |
