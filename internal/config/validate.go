@@ -59,6 +59,9 @@ func validateConfig(path string, cfg Config, partial bool) error {
 	if cfg.AutoCompactThreshold != nil && (*cfg.AutoCompactThreshold < 1 || *cfg.AutoCompactThreshold > 99) {
 		return fmt.Errorf("parse config %s: auto_compact_threshold must be between 1 and 99", path)
 	}
+	if cfg.Parallel != nil && *cfg.Parallel <= 0 {
+		return fmt.Errorf("parse config %s: parallel must be greater than zero", path)
+	}
 	if cfg.MaxSteps != nil && *cfg.MaxSteps <= 0 {
 		return fmt.Errorf("parse config %s: max_steps must be greater than zero", path)
 	}

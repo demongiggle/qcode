@@ -97,7 +97,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	r.input.setToolCall("")
 	a.reportProgress(b.slots.progressSummary())
 	started := time.Now()
-	overflow := b.slots.dispatch(ctx, r.input, &turn, maxStagedReadBytes)
+	overflow := b.slots.dispatch(ctx, r.input, &turn, r.agent.parallel.Limit(), maxStagedReadBytes)
 	batchDuration := time.Since(started)
 	if err := ctx.Err(); err != nil {
 		return turn, err

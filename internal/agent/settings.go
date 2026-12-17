@@ -12,10 +12,12 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
+	"qcode/internal/settings"
 	"qcode/internal/trace"
 )
 
 type agentSettings struct {
+	parallel              *settings.Parallelism
 	configurationRevision atomic.Uint64
 	backendSnapshot       atomic.Pointer[backendSnapshot]
 	provider              llm.Provider
@@ -27,6 +29,7 @@ type agentSettings struct {
 }
 
 type InitialSettings struct {
+	Parallel       *settings.Parallelism
 	Thinking       string
 	Skills         []prompt.SkillSummary
 	AlwaysContents map[string]string
@@ -36,6 +39,7 @@ type InitialSettings struct {
 // before the agent is registered with a manager.
 func NewConfigured(provider llm.Provider, model string, toolset Toolset, logger *trace.Logger, out io.Writer, maxSteps int, system string, initial InitialSettings) (*Agent, error) {
 	a := NewWithSystem(provider, model, toolset, logger, out, maxSteps, system)
+	a.parallel = initial.Parallel
 	if len(initial.Skills) > 0 {
 		a.setSkillsWithContents(initial.Skills, initial.AlwaysContents)
 	}

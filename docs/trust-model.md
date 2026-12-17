@@ -64,7 +64,7 @@ The staging budget is 128 MiB of completed output, image bytes and errors, in ad
 
 ## Local write batches
 
-When a response contains two or more `write` or `edit` calls, qcode can run up to four at once on independent files under the working directory. The entire response runs sequentially if it includes other tools, needs an approval, or targets overlapping paths, symlinks, or hard links to the same file. Workers recheck each target before starting.
+When a response contains two or more `write` or `edit` calls, qcode can run up to four at once by default on independent files under the working directory. The entire response runs sequentially if it includes other tools, needs an approval, or targets overlapping paths, symlinks, or hard links to the same file. Workers recheck each target before starting.
 
 Results and diffs appear in request order. Steering or cancellation stops new launches. A write already in progress can finish, and completed changes remain on disk and in change tracking even if another call fails. External programs can still modify files during execution.
 

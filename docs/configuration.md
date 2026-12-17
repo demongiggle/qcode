@@ -18,6 +18,7 @@ to one of the locations below and adapt it as needed. All fields are optional:
 ```toml
 provider = "ollama"
 max_steps = 32
+parallel = 4
 theme = "catppuccin-mocha"
 agent_timeout = "5m"
 sandbox = false
@@ -59,6 +60,8 @@ Accepted directories are mounted read-only at their original absolute paths
 (home stays hidden except these mounts) and prepended to the sandbox `PATH`.
 Repeatable `--sandbox-command-path` overrides the configured list. Omitting
 the key preserves the existing sandbox behaviour without migration.
+
+`parallel` limits concurrent calls in each local read or write batch. It defaults to 4 and accepts positive integers. Use `/parallel` to check the limit or `/parallel 8` to save a new value from any tab. Each agent uses the new limit starting with its next batch. One-shot runs also read this setting.
 
 In the normal interactive UI, `/model` (including its explicit thinking
 level), `/provider` (provider, model, and thinking together), `/maxsteps`,

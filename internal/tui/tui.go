@@ -22,6 +22,7 @@ import (
 	"qcode/internal/prompt"
 	"qcode/internal/question"
 	"qcode/internal/session"
+	"qcode/internal/settings"
 	"qcode/internal/skills"
 	qtheme "qcode/internal/theme"
 	"qcode/internal/transcript"
@@ -251,6 +252,7 @@ type UI struct {
 	verbose            bool
 	agentEventsDone    chan struct{}
 	uiEvents           chan struct{}
+	Parallel           settings.Parallelism
 	runtimePreferences RuntimePreferenceWriters
 	memoStore          memoStore
 	persistence        *sessionPersistence
@@ -1120,6 +1122,24 @@ func (u *UI) expandDiff(fields []string) {
 		return
 	}
 	u.view.PrintSystemMessage(fmt.Sprintf("%sDiff %d not found; available diffs: 1-%d.%s", yellow, requested, total, reset))
+}
+
+func (u *UI) updateParallel(fields []string) {
+	if len(fields) > 1 {
+		count, err := strconv.Atoi(fields[1])
+		if len(fields) != 2 || err != nil || count < 1 {
+			u.view.PrintSystemMessage(yellow + "Usage: /parallel <positive integer>" + reset)
+			return
+		}
+		u.Parallel.Set(count)
+		preferences, _ := u.runtimePreferenceTarget()
+		if writer := preferences.Parallel; writer != nil {
+			if err := writer.PersistParallel(count); err != nil {
+				u.view.PrintSystemMessage(yellow + "Warning: unable to persist parallel limit: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+			}
+		}
+	}
+	u.view.PrintSystemMessage(fmt.Sprintf("%sParallel calls per local batch: %d%s", green, u.Parallel.Limit(), reset))
 }
 
 func (u *UI) updateMaxSteps(fields []string) {

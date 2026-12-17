@@ -15,6 +15,9 @@ import (
 func applyStartupPreferences(ui *tui.UI, opts options, providers *providerBuilder) error {
 	cfg := providers.config
 	ui.SetRedaction(providers.policy)
+	if cfg.Parallel != nil {
+		ui.Parallel.Set(*cfg.Parallel)
+	}
 	kinds := map[string]string{}
 	for name := range cfg.Providers {
 		if kind, err := cfg.ProviderKind(name); err == nil {
@@ -56,6 +59,7 @@ type startupUIServices struct {
 func (s startupUIServices) attach(ui *tui.UI) {
 	if s.preferences != nil {
 		ui.SetRuntimePreferenceWriters(tui.RuntimePreferenceWriters{
+			Parallel:      s.preferences,
 			Model:         s.preferences,
 			Autoreview:    s.preferences,
 			Display:       s.preferences,

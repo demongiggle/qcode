@@ -120,6 +120,20 @@ func (w *RuntimePreferenceWriter) PersistMaxSteps(maxSteps int) error {
 	return w.persist(map[string]*string{"max_steps": &value})
 }
 
+// PersistParallel records the concurrency limit for local tool batches.
+func (w *RuntimePreferenceWriter) PersistParallel(count int) error {
+	if w == nil {
+		return errors.New("runtime preference writer is nil")
+	}
+	if count <= 0 {
+		return errors.New("parallel must be greater than zero")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	value := strconv.Itoa(count)
+	return w.persist(map[string]*string{"parallel": &value})
+}
+
 // PersistInteractive records the default question mode for future sessions.
 func (w *RuntimePreferenceWriter) PersistInteractive(enabled bool) error {
 	if w == nil {

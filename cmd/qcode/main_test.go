@@ -149,7 +149,7 @@ func TestAutoloadSkillDataAndOneShotPrompt(t *testing.T) {
 	}
 	defer stderr.Close()
 	provider := &autoloadProvider{}
-	if err := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, false, 3, prompt.System, nil, 0, summaries, nil); err != nil {
+	if err := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, false, 3, prompt.System, nil, 0, agent.InitialSettings{Skills: summaries}); err != nil {
 		t.Fatal(err)
 	}
 	system := provider.request.Messages[0].Content
@@ -203,7 +203,7 @@ func runOneShotForTest(t *testing.T, provider llm.Provider, verbose bool) (strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	runErr := runOneShot(context.Background(), "hello", provider, "test-model", "", registry, stderr, stdout, false, verbose, 3, prompt.System, nil, 0, nil, nil)
+	runErr := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, verbose, 3, prompt.System, nil, 0, agent.InitialSettings{})
 	// Close before reading back so all buffered writes are flushed to the file.
 	if err := stdout.Close(); err != nil {
 		t.Fatal(err)

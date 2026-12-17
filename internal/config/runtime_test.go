@@ -450,3 +450,26 @@ func TestSequentialPreferencesPreserveOtherTables(t *testing.T) {
 		assertMode(t, path, 0640)
 	}
 }
+
+func TestPersistParallelReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writer := newRuntimePreferenceWriter(path)
+	for _, n := range []int{8, 1} {
+		if err := writer.PersistParallel(n); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, warnings := load([]string{path})
+		if len(warnings) > 0 || cfg.Parallel == nil || *cfg.Parallel != n {
+			t.Fatalf("reload parallel = %v, want %d, warnings %v", cfg.Parallel, n, warnings)
+		}
+	}
+	if err := writer.PersistParallel(0); err == nil {
+		t.Fatal("saved zero")
+	}
+	if err := os.WriteFile(path, []byte("parallel = -1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, warnings := load([]string{path}); len(warnings) == 0 {
+		t.Fatal("accepted negative limit")
+	}
+}

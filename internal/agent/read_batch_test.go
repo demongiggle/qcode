@@ -20,6 +20,7 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/session"
+	"qcode/internal/settings"
 	"qcode/internal/tools"
 	"qcode/internal/trace"
 )
@@ -527,5 +528,49 @@ func TestSearchContextBatchWithheld(t *testing.T) {
 		if msg.Content != withheldRead {
 			t.Fatal(msg.Content)
 		}
+	}
+}
+
+func TestReadBatchConfiguredLimit(t *testing.T) {
+	for _, limit := range []int{1, 5} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := fieldCalls()
+			entered := make(chan string, len(calls))
+			release := make(chan struct{})
+			var active atomic.Int32
+			probe := &readProbe{run: func(ctx context.Context, call llm.ToolCall) (llm.ToolResult, error) {
+				if active.Add(1) > int32(limit) {
+					t.Error("worker cap exceeded")
+				}
+				defer active.Add(-1)
+				entered <- call.ID
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return llm.ToolResult{Output: "ok"}, nil
+			}}
+			var parallel settings.Parallelism
+			p := &batchProvider{turns: [][]llm.ToolCall{calls}}
+			a, err := NewConfigured(p, "test", probe, trace.New(io.Discard, false), io.Discard, 3, "test", InitialSettings{Parallel: &parallel})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parallel.Set(limit)
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx, "inspect") }()
+			for range limit {
+				nextBatchID(t, entered)
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if len(entered) != len(calls)-limit {
+				t.Fatal("did not run remaining calls")
+			}
+		})
 	}
 }

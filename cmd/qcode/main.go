@@ -26,6 +26,7 @@ import (
 	"qcode/internal/redaction"
 	"qcode/internal/remote"
 	"qcode/internal/session"
+	"qcode/internal/settings"
 	"qcode/internal/skills"
 	"qcode/internal/tools"
 	"qcode/internal/trace"
@@ -455,7 +456,12 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	if !interactive {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return nil, runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
+		var parallel settings.Parallelism
+		if loadedConfig.Parallel != nil {
+			parallel.Set(*loadedConfig.Parallel)
+		}
+		initial := agent.InitialSettings{Thinking: opts.thinking, Skills: autoloadSkills, AlwaysContents: autoloadAlwaysBodies, Parallel: &parallel}
+		return nil, runOneShot(ctx, promptText, provider, opts.model, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, initial, policy)
 	}
 
 	if opts.verbose {
@@ -590,7 +596,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			logger := trace.NewAnimated(display, opts.jsonEvents)
 			logger.SetColor(tui.ColorEnabled(stdout))
 			logger.SetWidth(tui.OutputWidth(stdout))
-			var initial agent.InitialSettings
+			initial := agent.InitialSettings{Parallel: &ui.Parallel}
 			if saved == nil {
 				initial.Skills, initial.AlwaysContents = autoloadSkills, autoloadAlwaysBodies
 				if isMain && selected == nil {
@@ -751,7 +757,7 @@ func launchFlagTakesValue(name string) bool {
 // runOneShot parameter order mirrors the flag definitions: jsonEvents then
 // verbose. The two are mutually exclusive and rejected during flag validation.
 // Trace and activity events are hidden unless verbose is set.
-func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model, thinking string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, verbose bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, autoloadSkills []prompt.SkillSummary, autoloadAlwaysBodies map[string]string, policies ...*redaction.Policy) error {
+func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, verbose bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, initial agent.InitialSettings, policies ...*redaction.Policy) error {
 	var policy *redaction.Policy
 	if len(policies) > 0 {
 		policy = policies[0]
@@ -762,7 +768,7 @@ func runOneShot(ctx context.Context, promptText string, provider llm.Provider, m
 		logger := newTraceLogger(stderr, jsonEvents, verbose)
 		responseWriter := newResponseWriter(stdout)
 		responseWriter.SetRedaction(policy)
-		initial := agent.InitialSettings{Thinking: thinking, Skills: autoloadSkills, AlwaysContents: autoloadAlwaysBodies}
+
 		runner, err := agent.NewConfigured(provider, model, toolset, logger, responseWriter, maxSteps, system, initial)
 		if err != nil {
 			return nil, err

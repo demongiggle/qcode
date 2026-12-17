@@ -482,6 +482,8 @@ func keyAndFixForValidateError(msg string) (string, string) {
 		return "context_window", "Set context_window to a non-negative integer (for example 32768) or remove it for automatic."
 	case strings.Contains(msg, "auto_compact_threshold"):
 		return "auto_compact_threshold", "Set auto_compact_threshold to 1-99 (default 80) or remove it."
+	case strings.Contains(msg, "parallel must"):
+		return "parallel", "Set parallel to a positive integer (for example 4)."
 	case strings.Contains(msg, "max_steps"):
 		return "max_steps", "Set max_steps to a positive integer (for example 32)."
 	case strings.Contains(msg, "agent_timeout"):

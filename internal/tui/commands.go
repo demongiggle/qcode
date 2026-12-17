@@ -229,6 +229,15 @@ func init() {
 			},
 		},
 		{
+			name: "/parallel", usage: "/parallel [count]", description: "Show or set concurrent calls per local batch",
+			arguments: []helpArgument{{name: "count", description: "Positive integer, default 4. Saves the limit for all tabs. Use 1 to run calls sequentially."}},
+			examples:  []string{"/parallel", "/parallel 8"},
+			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
+				u.updateParallel(cmd.fields)
+				return commandHandled
+			},
+		},
+		{
 			name: "/plan", usage: "/plan [off|show|act]", description: "Plan, review, or implement changes",
 			arguments: []helpArgument{
 				{name: "off", description: "Leave Plan mode without implementing the plan."},

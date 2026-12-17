@@ -86,7 +86,7 @@ func (r *promptRun) dispatchWrites(ctx context.Context, managed *managedToolset,
 	}
 	r.agent.reportProgress(slots.progressSummary())
 	start := time.Now()
-	slots.dispatch(ctx, r.input, turn, 0)
+	slots.dispatch(ctx, r.input, turn, r.agent.parallel.Limit(), 0)
 	elapsed := time.Since(start)
 	if managed != nil {
 		var files []string

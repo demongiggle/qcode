@@ -110,6 +110,9 @@ func merge(dst *Config, incoming Config) {
 	if incoming.DisableAutoCompact != nil {
 		dst.DisableAutoCompact = incoming.DisableAutoCompact
 	}
+	if incoming.Parallel != nil {
+		dst.Parallel = incoming.Parallel
+	}
 	if incoming.MaxSteps != nil {
 		dst.MaxSteps = incoming.MaxSteps
 	}

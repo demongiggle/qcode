@@ -9,7 +9,8 @@ type providerPreferenceWriter interface {
 // RuntimePreferenceWriters supplies independent writers for terminal settings.
 // A nil writer leaves that preference available for the current process.
 type RuntimePreferenceWriters struct {
-	Model interface {
+	Parallel interface{ PersistParallel(int) error }
+	Model    interface {
 		providerPreferenceWriter
 		PersistModel(provider, model, thinking string) error
 		PersistMaxSteps(maxSteps int) error

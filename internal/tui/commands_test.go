@@ -248,7 +248,7 @@ func TestMatchingSlashCommands(t *testing.T) {
 		want []string
 	}{
 		{line: "", want: nil},
-		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/coffee", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/learn", "/maxsteps", "/memo", "/model", "/new", "/plan", "/provider", "/resume", "/remote", "/sessions", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
+		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/coffee", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/learn", "/maxsteps", "/memo", "/model", "/new", "/parallel", "/plan", "/provider", "/resume", "/remote", "/sessions", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
 		{line: "/d", want: []string{"/diff"}},
 		{line: "/h", want: []string{"/help", "/history"}},
 		{line: "/m", want: []string{"/maxsteps", "/memo", "/model"}},
@@ -1270,5 +1270,36 @@ func TestShortenWorkspacePathPreservesStructureWhenClippingName(t *testing.T) {
 				t.Fatalf("misleading or oversized workspace at width %d: %q", width, got)
 			}
 		}
+	}
+}
+
+type parallelRecorder struct{ saved []int }
+
+func (r *parallelRecorder) PersistParallel(n int) error {
+	r.saved = append(r.saved, n)
+	return nil
+}
+
+func TestParallelCommand(t *testing.T) {
+	var output bytes.Buffer
+	u := &UI{view: TerminalView{display: newHistoryWriter(&output)}}
+	writer := &parallelRecorder{}
+	u.SetRuntimePreferenceWriters(RuntimePreferenceWriters{Parallel: writer})
+	cmd, ok := findSlashCommand("/parallel")
+	if !ok {
+		t.Fatal("missing /parallel")
+	}
+	for _, tc := range []struct{ line, want string }{
+		{"/parallel", "batch: 4"}, {"/parallel 8", "batch: 8"}, {"/parallel 0", "Usage:"},
+		{"/parallel -1", "Usage:"}, {"/parallel abc", "Usage:"}, {"/parallel 3 4", "Usage:"}, {"/parallel", "batch: 8"},
+	} {
+		output.Reset()
+		cmd.run(u, context.Background(), commandInvocation{fields: strings.Fields(tc.line)})
+		if !strings.Contains(output.String(), tc.want) {
+			t.Fatalf("%s: got %q, want %q", tc.line, output.String(), tc.want)
+		}
+	}
+	if len(writer.saved) != 1 || writer.saved[0] != 8 {
+		t.Fatalf("saved %v", writer.saved)
 	}
 }

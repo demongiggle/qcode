@@ -12,8 +12,6 @@ import (
 	"qcode/internal/trace"
 )
 
-const localWorkers = 4
-
 type batchSlot struct {
 	started    bool
 	call       llm.ToolCall
@@ -76,7 +74,8 @@ func (slots batchSlots) progressSummary() string {
 // A zero limit disables the read payload budget for mutations.
 // Jobs are launched directly, never queued in a worker pool. Joining via
 // done transfers ownership of exactly one indexed slot to the coordinator.
-func (slots batchSlots) dispatch(ctx context.Context, input *taskInput, turn *toolTurn, limit int) bool {
+func (slots batchSlots) dispatch(ctx context.Context, input *taskInput, turn *toolTurn, workers, limit int) bool {
+	localWorkers := min(workers, len(slots))
 	done := make(chan int, localWorkers)
 	var next, running, total int
 	for {

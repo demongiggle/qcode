@@ -236,6 +236,7 @@ type Config struct {
 	ContextWindow        *int              `toml:"context_window"`
 	AutoCompactThreshold *int              `toml:"auto_compact_threshold"`
 	DisableAutoCompact   *bool             `toml:"disable_auto_compact"`
+	Parallel             *int              `toml:"parallel"`
 	MaxSteps             *int              `toml:"max_steps"`
 	AgentTimeout         *string           `toml:"agent_timeout"`
 	Sandbox              *bool             `toml:"sandbox"`

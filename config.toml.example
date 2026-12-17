@@ -8,6 +8,9 @@ provider = "ollama"
 # Maximum model turns per request.
 max_steps = 32
 
+# Concurrent calls per independent local read or write batch (/parallel).
+parallel = 4
+
 # Maximum wait for a batch of agent consultations (e.g. "90s", "5m").
 # agent_timeout = "5m"
 
