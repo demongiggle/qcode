@@ -453,6 +453,9 @@ func (r *Registry) resolveForWrite(ctx context.Context, name string) (string, er
 		return "", err
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if name == path && directTempPath(path) {
+			return path, nil
+		}
 		return "", fmt.Errorf("path %q is outside workspace %q", name, cwd)
 	}
 	return path, nil
@@ -624,8 +627,19 @@ func (r *Registry) mkdirAll(path string, perm os.FileMode) error {
 	return secureMkdirAll(grant, path, perm)
 }
 
+// Both the before-image and the write must enforce shared-directory checks.
+func (r *Registry) openMutationTarget(path string, write bool, perm os.FileMode) (*os.File, error) {
+	if r.sandbox == nil && directTempPath(path) {
+		return openTempTarget(path, write)
+	}
+	if write {
+		return r.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	}
+	return r.openFile(path, os.O_RDONLY, 0)
+}
+
 func (r *Registry) readFile(path string) ([]byte, error) {
-	file, err := r.openFile(path, os.O_RDONLY, 0)
+	file, err := r.openMutationTarget(path, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -634,7 +648,7 @@ func (r *Registry) readFile(path string) ([]byte, error) {
 }
 
 func (r *Registry) writeFile(path string, data []byte, perm os.FileMode) error {
-	file, err := r.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	file, err := r.openMutationTarget(path, true, perm)
 	if err != nil {
 		return err
 	}
