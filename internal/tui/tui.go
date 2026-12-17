@@ -68,7 +68,10 @@ var qcodeBannerFancy = []string{
 
 // bannerColor is the fixed teal palette for the banner gradient, matching
 // the teal q in the README logo. It is deliberately not randomised so the
-// launch header looks identical on every start.
+// launch header looks identical on every start. Under a non-default theme
+// the visible shades (bannerColor[bannerGradientStart:]) are remapped to
+// a gradient in that theme's prompt hue by theme.TransformANSI; keep the
+// shade list in internal/theme/theme.go (bannerGradientCodes) in sync.
 var bannerColor = []int{23, 24, 25, 26, 31, 37, 43, 49, 50, 51}
 
 // bannerGradientStart skips the darkest shades so the banner stays readable on

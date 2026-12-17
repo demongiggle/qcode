@@ -16,6 +16,7 @@ import (
 	"qcode/internal/config"
 	"qcode/internal/llm"
 	"qcode/internal/session"
+	qtheme "qcode/internal/theme"
 )
 
 type resettableRunner struct {
@@ -614,6 +615,32 @@ func TestGradientLineSkipsDarkestPaletteShades(t *testing.T) {
 	got := gradientLine("##")
 	if !strings.Contains(got, "\x1b[38;5;50m#") || !strings.Contains(got, "\x1b[38;5;60m#") {
 		t.Fatalf("gradient = %q, want the two lightest shades", got)
+	}
+}
+
+func TestBannerGradientAdaptsToTheme(t *testing.T) {
+	palette, ok := qtheme.Lookup("dracula")
+	if !ok {
+		t.Fatal("dracula theme not found")
+	}
+	// A banner x-height row through the theme transform keeps a multi-step
+	// gradient (now in the theme's prompt hue) instead of flattening.
+	themed := qtheme.TransformANSI(gradientLine(qcodeBannerFancy[1]), palette)
+	if strings.Contains(themed, "38;5;") || !strings.Contains(themed, "38;2;") {
+		t.Fatalf("themed banner gradient = %q, want truecolor shades", themed)
+	}
+	distinct := map[string]bool{}
+	for _, part := range strings.Split(themed, "38;2;")[1:] {
+		if end := strings.IndexByte(part, 'm'); end > 0 {
+			distinct[part[:end]] = true
+		}
+	}
+	if len(distinct) < 2 {
+		t.Fatalf("themed banner gradient flattened to %d distinct shades: %q", len(distinct), themed)
+	}
+	// The default theme leaves the teal 256-color gradient untouched.
+	if got := qtheme.TransformANSI(gradientLine(qcodeBannerFancy[1]), qtheme.Default()); !strings.Contains(got, "38;5;31m") {
+		t.Fatalf("default banner gradient = %q, want teal 256-color shades", got)
 	}
 }
 

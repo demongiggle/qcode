@@ -1,6 +1,8 @@
 package theme
 
 import (
+	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,6 +100,68 @@ func TestTransformANSIRecolorsEarlierThemeRGB(t *testing.T) {
 	oldPrompt := foreground(mocha.Prompt) + "prompt\x1b[0m"
 	if got, want := TransformANSI(oldPrompt, dracula), foreground(dracula.Prompt)+"prompt\x1b[0m"; got != want {
 		t.Fatalf("recolored prompt = %q, want %q", got, want)
+	}
+}
+
+func TestTransformANSIGradesBannerShadesPerTheme(t *testing.T) {
+	luminance := func(params []string) float64 {
+		values := make([]float64, 3)
+		for channel := range values {
+			value, err := strconv.ParseFloat(params[channel], 64)
+			if err != nil {
+				t.Fatalf("gradient param %q is not numeric", params[channel])
+			}
+			values[channel] = value
+		}
+		return 0.2126*values[0] + 0.7152*values[1] + 0.0722*values[2]
+	}
+	gradientPattern := regexp.MustCompile(`38;2;(\d+);(\d+);(\d+)`)
+	for _, tc := range []struct {
+		id            string
+		lightensRight bool
+	}{
+		{"dracula", true},
+		{"catppuccin-mocha", true},
+		{"catppuccin-latte", false},
+	} {
+		palette, ok := Lookup(tc.id)
+		if !ok {
+			t.Fatalf("theme %q not found", tc.id)
+		}
+		var input strings.Builder
+		for _, code := range bannerGradientCodes {
+			fmt.Fprintf(&input, "\x1b[38;5;%dm#", code)
+		}
+		input.WriteString("\x1b[0m")
+		if got := TransformANSI(input.String(), Default()); got != input.String() {
+			t.Fatalf("%s: default theme altered banner shades: %q", tc.id, got)
+		}
+		got := TransformANSI(input.String(), palette)
+		if strings.Contains(got, "38;5;") {
+			t.Fatalf("%s: banner shades leaked through transform: %q", tc.id, got)
+		}
+		matches := gradientPattern.FindAllStringSubmatch(got, -1)
+		if len(matches) != len(bannerGradientCodes) {
+			t.Fatalf("%s: gradient shades = %d, want %d: %q", tc.id, len(matches), len(bannerGradientCodes), got)
+		}
+		distinct := map[string]bool{}
+		for _, match := range matches {
+			distinct[strings.Join(match[1:], ";")] = true
+		}
+		if len(distinct) != len(bannerGradientCodes) {
+			t.Fatalf("%s: gradient flattened to %d distinct shades: %q", tc.id, len(distinct), got)
+		}
+		first, last := luminance(matches[0][1:]), luminance(matches[len(matches)-1][1:])
+		if tc.lightensRight && !(last > first) {
+			t.Fatalf("%s: dark-theme gradient should lighten right, first lum %v last %v: %q", tc.id, first, last, got)
+		}
+		if !tc.lightensRight && !(last < first) {
+			t.Fatalf("%s: light-theme gradient should deepen right, first lum %v last %v: %q", tc.id, first, last, got)
+		}
+		// Non-banner 256-color codes keep the existing prompt mapping.
+		if got, want := TransformANSI("\x1b[38;5;220mx\x1b[0m", palette), foreground(palette.Prompt)+"x\x1b[0m"; got != want {
+			t.Fatalf("%s: non-banner 256 shade = %q, want %q", tc.id, got, want)
+		}
 	}
 }
 

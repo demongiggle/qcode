@@ -270,6 +270,64 @@ func TransformANSI(input string, palette Palette) string {
 	return output.String()
 }
 
+// bannerGradientCodes are the visible 256-color shades emitted by the
+// launch banner gradient: bannerColor[bannerGradientStart:] in
+// internal/tui/tui.go. Under a non-default theme they are remapped to a
+// gradient in the theme's own prompt hue (see bannerGradientRGB) instead
+// of collapsing to the single prompt color like other 256-color codes.
+// Keep this list in sync with bannerColor/bannerGradientStart.
+var bannerGradientCodes = []int{31, 37, 43, 49, 50, 51}
+
+// bannerGradientRGB maps one banner gradient shade to a truecolor value
+// interpolated between the palette's prompt color deepened toward its
+// background (first shade) and lightened toward its text color (last
+// shade). On light palettes text is dark and background is light, so the
+// progression naturally runs light-to-dark while staying separated from
+// the theme background at both ends.
+func bannerGradientRGB(code int, palette Palette) ([]string, bool) {
+	index := -1
+	for position, candidate := range bannerGradientCodes {
+		if candidate == code {
+			index = position
+			break
+		}
+	}
+	if index < 0 {
+		return nil, false
+	}
+	prompt, okPrompt := parseHexRGB(palette.Prompt)
+	background, okBackground := parseHexRGB(palette.Background)
+	text, okText := parseHexRGB(palette.Text)
+	if !okPrompt || !okBackground || !okText {
+		return nil, false
+	}
+	const blend = 0.4
+	progress := float64(index) / float64(len(bannerGradientCodes)-1)
+	params := []string{"38", "2"}
+	for channel := 0; channel < 3; channel++ {
+		start := float64(prompt[channel])*(1-blend) + float64(background[channel])*blend
+		end := float64(prompt[channel])*(1-blend) + float64(text[channel])*blend
+		value := start + (end-start)*progress
+		params = append(params, strconv.Itoa(int(value+0.5)))
+	}
+	return params, true
+}
+
+func parseHexRGB(hex string) ([3]int, bool) {
+	var rgb [3]int
+	if len(hex) != 7 || hex[0] != '#' {
+		return rgb, false
+	}
+	for channel := 0; channel < 3; channel++ {
+		value, err := strconv.ParseInt(hex[1+channel*2:3+channel*2], 16, 0)
+		if err != nil {
+			return rgb, false
+		}
+		rgb[channel] = int(value)
+	}
+	return rgb, true
+}
+
 func transformSGR(sequence string, palette Palette) string {
 	parameters := sequence[2 : len(sequence)-1]
 	if parameters == "" {
@@ -302,6 +360,17 @@ func transformSGR(sequence string, palette Palette) string {
 				index += 4
 				continue
 			} else if kindErr == nil && kind == 5 && index+2 < len(parts) {
+				// Banner gradient shades keep their progression under a
+				// theme instead of flattening to the prompt color.
+				if value == 38 {
+					if shade, err := strconv.Atoi(parts[index+2]); err == nil {
+						if mapped, ok := bannerGradientRGB(shade, palette); ok {
+							output = append(output, mapped...)
+							index += 2
+							continue
+						}
+					}
+				}
 				role := rolePrompt
 				if value == 48 {
 					role = roleBackground
