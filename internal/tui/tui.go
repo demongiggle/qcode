@@ -217,6 +217,7 @@ type skillCatalog struct {
 
 type startupConfig struct {
 	notice    string
+	warnings  []string
 	choice    bool
 	sessionID string
 }
@@ -562,6 +563,11 @@ func (u *UI) SetStartupNotice(message string, requireChoice bool) {
 	u.startup.choice = requireChoice
 }
 
+// SetStartupWarnings displays non-fatal startup warnings below the tip.
+func (u *UI) SetStartupWarnings(warnings []string) {
+	u.startup.warnings = append([]string(nil), warnings...)
+}
+
 // SetTheme selects a terminal palette without persisting it. Startup uses the
 // configured value; the /theme command applies and saves interactive choices.
 func (u *UI) SetTheme(id string) error {
@@ -681,6 +687,11 @@ func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
 
 func (u *UI) runStartupSequence() (bool, error) {
 	u.termView().PrintHeader()
+	for _, warning := range u.startup.warnings {
+		if warning = strings.TrimSpace(warning); warning != "" {
+			u.view.PrintSystemMessage(yellow + warning + reset)
+		}
+	}
 	if u.startup.notice != "" {
 		u.view.PrintSystemMessage(yellow + u.startup.notice + reset)
 	}

@@ -32,6 +32,23 @@ func TestStartupHeaderOmitsToolSummary(t *testing.T) {
 	}
 }
 
+func TestStartupWarningsRenderBelowTip(t *testing.T) {
+	var out bytes.Buffer
+	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true}}
+	warning := "WARNING: saved Ollama thinking level is unavailable; using the model default"
+	u.SetStartupWarnings([]string{warning})
+	if _, err := u.runStartupSequence(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, yellow+warning+reset) {
+		t.Fatalf("startup output missing styled warning: %q", got)
+	}
+	if tip, notice := strings.Index(got, "Tip: "), strings.Index(got, warning); tip < 0 || notice < tip {
+		t.Fatalf("warning should render below tip: %q", got)
+	}
+}
+
 func TestContextStatusRemainsVisibleOnNarrowTerminals(t *testing.T) {
 	for _, color := range []bool{false, true} {
 		for _, unicode := range []bool{false, true} {

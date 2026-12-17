@@ -330,6 +330,16 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 			fmt.Fprintln(diagnosticsOut, "WARNING:", sandboxNotice, "Continuing without sandbox.")
 		}
 	}
+	// Interactive sessions redraw the screen immediately, so pre-UI warnings
+	// would be covered. Keep them for the TUI to show below the startup tip.
+	var startupWarnings []string
+	reportStartupWarning := func(message string) {
+		if interactive {
+			startupWarnings = append(startupWarnings, message)
+			return
+		}
+		fmt.Fprintln(diagnosticsOut, message)
+	}
 	allSkillPaths := append(append([]string(nil), configuredSkillPaths...), configuredAutoloadPaths...)
 	var autoloadSkills []prompt.SkillSummary
 	var autoloadAlwaysBodies map[string]string
@@ -390,17 +400,17 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 				if opts.explicitThinking {
 					return fmt.Errorf("Ollama Cloud model %q does not advertise thinking level %q; omit --thinking (or QCODE_THINKING) to use the model default", opts.model, opts.thinking)
 				}
-				fmt.Fprintln(diagnosticsOut, "WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
+				reportStartupWarning("WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
 				opts.thinking = ""
 			}
 		} else if llm.Kind(provider) == "ollama" && !opts.explicitThinking && opts.thinking != "" {
 			if tp, ok := provider.(llm.ThinkingProvider); ok && !thinkingAllowed(tp.ThinkingCapability(opts.model), opts.thinking) {
-				fmt.Fprintln(diagnosticsOut, "WARNING: saved Ollama thinking level is unavailable; using the model default")
+				reportStartupWarning("WARNING: saved Ollama thinking level is unavailable; using the model default")
 				opts.thinking = ""
 			}
 		}
 		if prepared.MissingThinkingMeta && opts.thinking != "" {
-			fmt.Fprintln(diagnosticsOut, "WARNING: ignoring configured thinking level because no choices are available")
+			reportStartupWarning("WARNING: ignoring configured thinking level because no choices are available")
 			opts.thinking = ""
 		}
 	}
@@ -464,6 +474,9 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	services.attach(ui)
 	if opts.demo {
 		ui.SetDemoPromptScript(demo.InteractivePrompts(), demo.InteractivePromptDelay, demo.InteractiveQueueDelay)
+	}
+	if len(startupWarnings) > 0 {
+		ui.SetStartupWarnings(startupWarnings)
 	}
 	if sandboxNotice != "" {
 		ui.SetStartupNotice(sandboxNotice, sandboxChoice)
