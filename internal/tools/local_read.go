@@ -22,6 +22,7 @@ type readArgs struct {
 }
 
 type searchArgs struct {
+	ContextLines int `json:"context_lines"`
 	fileFilters
 	Pattern, Path string
 	MaxResults    int `json:"max_results"`
