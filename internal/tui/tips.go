@@ -47,7 +47,7 @@ var tipTexts = []string{
 	"Press Shift+Enter or Ctrl+Enter for a newline (Ctrl+J works everywhere); Enter sends the prompt.",
 	"Press Up/Down at the prompt to recall earlier input and return to your unfinished draft.",
 	"In pickers type to filter, move with Up/Down or PgUp/PgDn, Enter to apply, Esc clears the filter first then goes back, Ctrl+C cancels all.",
-	"Run `/compact` to summarize old context; watch STEP, CTX % left, and MODE PLAN in the status bar.",
+	"Run `/compact` to summarize old context; watch STEP, CTX % left, and the `[PLAN]` badge in the composer border.",
 	"Run `/theme` to preview terminal color palettes; Enter applies and saves your choice for future sessions.",
 	"The theme picker has Default (Auto) plus 29 dark and light palettes; use Up/Down to preview and Enter to save from any tab.",
 	"Model work shows Waiting, Receiving model thinking, or Receiving model response with elapsed time above the status bar.",

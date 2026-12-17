@@ -106,6 +106,26 @@ func TestFixedPromptUsesActiveAgentState(t *testing.T) {
 	}
 }
 
+func TestUnboxedPlanPrefixUsesModeBadge(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.view.host = &panelTestHost{fields: panelFields{mode: "PLAN"}}
+	u.view.unicode = true
+	u.manager.(*layoutManager).states["main"] = session.StatusIdle
+	u.view.width, u.view.height = 80, 5
+	u.termView().RenderInput(planInputPrompt, "", 0)
+	got := plainHistoryText(frame())
+	found := false
+	for _, row := range strings.Split(got, "\n") {
+		if strings.HasPrefix(row, "PLAN ❯ ") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("unboxed plan input line missing %q prefix: %q", "PLAN ❯ ", got)
+	}
+}
+
 func TestInputRowsTracksWideCharactersAndWrapBoundary(t *testing.T) {
 	rows, y, x := inputRows("> 界ab", 5, 5, 2)
 	if strings.Join(rows, "|") != "> 界a|  b" || y != 1 || x != 3 {

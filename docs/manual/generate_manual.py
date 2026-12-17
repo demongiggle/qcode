@@ -273,7 +273,7 @@ def make_screenshots() -> dict[str, Path]:
             ("  3. Validate: run focused tests", FG, None, False),
             ("", FG, None, False),
             ("/plan show  review  |  /plan act  build it  |  /plan off  leave", CYAN, PANEL, False),
-            ("╭─ PLAN ──────────────────────────────────────────────────╮", CYAN, None, True),
+            ("╭─ PROMPT ─────────────────────────────────────── [PLAN] ─╮", CYAN, None, True),
             ("│ ❯ describe the next check", WHITE, None, True),
             ("│                                                 ↵: send │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
@@ -439,7 +439,7 @@ def make_screenshots() -> dict[str, Path]:
             ("Choose an option or type your own answer.", DIM, None, False),
             ("Esc defers; Ctrl+C cancels active work.", DIM, None, False),
             ("Answer 1/2> 1", WHITE, None, True),
-            ("╭─ SKILL PLAN ─────────────────────────────────╮", CYAN, None, True),
+            ("╭─ PROMPT ────────────────────── [SKILL PLAN] ─╮", CYAN, None, True),
             ("│ ❯ awaiting your answer", WHITE, None, True),
             ("│                                    ↵: send │", DIM, None, False),
             ("╰──────────────────────────────────────────────╯", CYAN, None, False),
@@ -706,7 +706,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "Words in `code style` are things you type, for example `/model` or `qcode --demo`.",
             "Figures are illustrative example screens. Your colors and sizes may differ slightly.",
-            "The composer is a bordered box with the mode in the top border (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN), the input prompt, and right-aligned hints (send, steer, queue, cancel, Esc: review).",
+            "The composer is a bordered box with the mode in the top border (PROMPT, STEER, QUEUE top-left; PLAN and SKILL PLAN show only as the right-side [PLAN]/[SKILL PLAN] badge), the input prompt, and right-aligned hints (send, steer, queue, cancel, Esc: review).",
             "Pickers show a Matches/Filter header or a Position/Options header with keyboard actions in the footer. Esc clears the active filter first and then goes back a level or leaves; Ctrl+C closes a command view immediately while agents keep working. In the composer, Ctrl+C cancels active work.",
         ],
     )
@@ -770,7 +770,7 @@ def build_pdf(images: dict[str, Path]):
             "Execution row: Ready idle, animated spinner plus Working, Thinking, Waiting for model, or Generating response with elapsed time and queue depth, Waiting for user input for approvals/questions, plus terminal states (Completed, Cancelled, Error). The model and thinking level sit on the right and hide independently; scrolling history replaces the row with a paused hint until Page Down resumes live output.",
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
-            "Composer: rounded border with the mode (PROMPT, STEER, QUEUE, PLAN, SKILL PLAN) top-left, capability tags top-right ([AR], [REMOTE]/[RMT], [INTERACTIVE]/[INT]), prompt symbol, and right-aligned hints. Placeholders read Ask anything..., Guide the current task..., or Add another task.... You can keep typing while work runs.",
+            "Composer: rounded border with the mode (PROMPT, STEER, QUEUE) top-left, capability and mode tags top-right ([AR], [REMOTE]/[RMT], [INTERACTIVE]/[INT], [PLAN]/[SKILL PLAN]), prompt symbol, and right-aligned hints. In Plan and Skill Plan modes the idle title stays PROMPT and the [PLAN]/[SKILL PLAN] badge is the sole mode indicator (hideable via /statusline hide mode; while busy the title is STEER/QUEUE). Placeholders read Ask anything..., Guide the current task..., or Add another task.... You can keep typing while work runs.",
             "Metrics bar: single line with provider, workspace, CTX meter and percent, STEP n/max, and input/output/total token counts. Thinking shows the effective level, including the provider default when you omit it; capabilities ([AR], [REMOTE], [INTERACTIVE]) live in the composer border, not the metrics bar. Once the full row would exceed 80% of the width, the workspace shortens to its last two folders with the root/home prefix preserved (for example ~/.../projects/qcode); further narrowing reduces CTX to a percentage and collapses tokens to their total before hiding fields. Hide parts with /statusline.",
             "Pastes: long pastes into a non-empty draft stay together as one `[head ... (hide N characters) ... tail]` block (100+ characters or more than 3 lines; one trailing newline does not count as a line). A paste into an empty prompt stays inline. Short pastes stay inline and editable. Pasting never submits: press Enter to submit the full draft. Type before or after a collapsed block; Left/Right moves across it as a whole, Backspace/Delete removes the whole block.",
         ],
@@ -1050,11 +1050,11 @@ def build_pdf(images: dict[str, Path]):
     # 7 Plan
     h1(pdf, "7. Planning before coding")
     body(pdf, "Plan mode investigates without changing files. Enter it while idle, let qcode study the code, answer any design questions, review the submitted plan, then build it.")
-    figure(pdf, images["plan"], "Figure 7: Plan mode. The composer border shows PLAN until you act or leave.")
+    figure(pdf, images["plan"], "Figure 7: Plan mode. The composer border shows the [PLAN] badge until you act or leave.")
     numbered(
         pdf,
         [
-            "Type `/plan` to enter. The composer border shows PLAN.",
+            "Type `/plan` to enter. The composer border shows the `[PLAN]` badge (hideable via `/statusline hide mode`).",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each question carries its own 2-6 concrete choices where alternatives exist, or no choices for an open-ended answer such as a path or name (the prompt then reads `Type your answer.`); type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
             "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
             "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. Once implementation starts, prior conversation history and any pre-plan todo list are cleared and the agent works only from the submitted plan in a fresh context; your working directory, directory grants, tool and skill selections, provider/model/thinking, cumulative usage, and terminal scrollback are kept, and `/plan show` still shows the saved plan. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
@@ -1099,7 +1099,7 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
     h2(pdf, "Creating a skill safely")
-    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately and prints that guided design started. The composer border shows SKILL PLAN. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
+    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately and prints that guided design started. The composer border shows the `[SKILL PLAN]` badge. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
     figure(pdf, images["skillplan"], "Figure 8: Skill Plan question. Type an option number or your own answer; questions arrive one at a time like Plan and interactive questions.")
     code(pdf, "/skillplan review database migrations before deployment")
     bullets(

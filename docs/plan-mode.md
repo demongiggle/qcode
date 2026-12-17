@@ -22,7 +22,7 @@ not submit the plan while material decisions remain unresolved;
 
 Commands:
 
-- `/plan` enters Plan mode and shows `PLAN` in the status bar.
+- `/plan` enters Plan mode and shows the `[PLAN]` badge in the composer border (hideable via `/statusline hide mode`).
 - During planning, the agent opens blocking questionnaires for unresolved
   spec-defining decisions (goals and scope, key user-visible behavior or API
   changes, architecture, or compatibility) and uses sensible defaults for minor

@@ -241,7 +241,11 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	if standard {
 		label = interfaceGlyph(v.unicode, "❯ ", "> ")
 		if !boxed && v.width >= 12 {
-			label = frame.title + " " + label
+			prefix := frame.title
+			if prefix == "PROMPT" && (v.panel.mode == "PLAN" || v.panel.mode == "SKILL PLAN") {
+				prefix = v.panel.mode
+			}
+			label = prefix + " " + label
 		}
 	}
 	rows, cy, cx := inputRows(label+v.inputDisplay, utf8.RuneCountInString(label)+v.inputDisplayPosition, inputWidth, termtext.Width(label))

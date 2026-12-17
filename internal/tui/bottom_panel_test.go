@@ -88,25 +88,69 @@ func TestBottomPanelVisibilityAndResize(t *testing.T) {
 
 func TestPanelModesAndExecution(t *testing.T) {
 	for _, tc := range []struct {
+		prompt                   string
 		status                   session.Status
 		task, title, hint, state string
 	}{
-		{session.StatusIdle, "", "PROMPT", "↵: send", "Ready"},
-		{session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
-		{session.StatusRunning, "/compact", "QUEUE", "⇥: queue", "Working"},
-		{session.StatusWaitingForApproval, "task", "STEER", "Esc: review", "Waiting for user input"},
-		{session.StatusFailed, "", "PROMPT", "↵: send", "Error"},
-		{session.StatusCompleted, "", "PROMPT", "↵: send", "Completed"},
-		{session.StatusCancelled, "", "PROMPT", "↵: send", "Cancelled"},
+		{inputPrompt, session.StatusIdle, "", "PROMPT", "↵: send", "Ready"},
+		{inputPrompt, session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
+		{inputPrompt, session.StatusRunning, "/compact", "QUEUE", "⇥: queue", "Working"},
+		{inputPrompt, session.StatusWaitingForApproval, "task", "STEER", "Esc: review", "Waiting for user input"},
+		{inputPrompt, session.StatusFailed, "", "PROMPT", "↵: send", "Error"},
+		{inputPrompt, session.StatusCompleted, "", "PROMPT", "↵: send", "Completed"},
+		{inputPrompt, session.StatusCancelled, "", "PROMPT", "↵: send", "Cancelled"},
+		{planInputPrompt, session.StatusIdle, "", "PROMPT", "↵: send", "Ready"},
+		{skillPlanInputPrompt, session.StatusIdle, "", "PROMPT", "↵: send", "Ready"},
+		{planInputPrompt, session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
+		{planInputPrompt, session.StatusRunning, "/compact", "QUEUE", "⇥: queue", "Working"},
+		{skillPlanInputPrompt, session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
 	} {
 		s := session.Summary{Status: tc.status, CurrentTask: tc.task}
-		f := composerMode(inputPrompt, "", s, true)
+		f := composerMode(tc.prompt, "", s, true)
 		if f.title != tc.title || !strings.Contains(f.hints, tc.hint) || f.placeholder == "" {
 			t.Errorf("%s: %+v", tc.title, f)
 		}
 		if got := executionMessage(s, time.Unix(0, 0), true, false, false, "Working"); !strings.HasSuffix(got, tc.state) {
 			t.Errorf("%s: %q", tc.status, got)
 		}
+	}
+}
+
+func TestPlanModeBadgeIsSingleLabel(t *testing.T) {
+	u, frame := layoutFixture(t)
+	host := &panelTestHost{fields: panelFields{mode: "PLAN"}}
+	u.view.host = host
+	u.view.unicode = true
+	u.view.width, u.view.height = 120, 24
+	u.manager.(*layoutManager).states["main"] = session.StatusIdle
+	render := func(prompt string) string {
+		u.termView().RenderInput(prompt, "", 0)
+		return plainHistoryText(frame())
+	}
+
+	got := render(planInputPrompt)
+	if !strings.Contains(got, "╭─ PROMPT") || !strings.Contains(got, "[PLAN]") || strings.Count(got, "PLAN") != 1 {
+		t.Fatalf("plan frame: %q", got)
+	}
+
+	host.fields.mode = "SKILL PLAN"
+	got = render(skillPlanInputPrompt)
+	if !strings.Contains(got, "╭─ PROMPT") || !strings.Contains(got, "[SKILL PLAN]") || strings.Count(got, "PLAN") != 1 {
+		t.Fatalf("skill plan frame: %q", got)
+	}
+
+	host.fields.mode = "PLAN"
+	u.SetStatuslineHidden([]string{"mode"})
+	got = render(planInputPrompt)
+	if !strings.Contains(got, "╭─ PROMPT") || strings.Count(got, "PLAN") != 0 {
+		t.Fatalf("plan frame with mode hidden: %q", got)
+	}
+	u.SetStatuslineHidden(nil)
+
+	host.fields.mode = "INTERACTIVE"
+	got = render(inputPrompt)
+	if !strings.Contains(got, "╭─ PROMPT") || !strings.Contains(got, "[INTERACTIVE]") {
+		t.Fatalf("interactive frame: %q", got)
 	}
 }
 

@@ -201,10 +201,6 @@ func composerMode(prompt, draft string, s session.Summary, unicode bool) promptF
 		if s.Status == session.StatusWaitingForApproval {
 			f.hints += sep + "Esc: review"
 		}
-	case prompt == planInputPrompt:
-		f.title = "PLAN"
-	case prompt == skillPlanInputPrompt:
-		f.title = "SKILL PLAN"
 	}
 	if line := strings.TrimSpace(draft); strings.HasPrefix(line, "/") {
 		action := "send"

@@ -125,8 +125,8 @@ func TestFixedComposerHasOneBlankSeparator(t *testing.T) {
 		{name: "queue and suggestions", output: "last output\n", queued: true, draft: "/"},
 		{name: "wrapped draft", output: "last output", draft: strings.Repeat("draft ", 30)},
 		{name: "idle", output: "last output", label: inputPrompt, prompt: "╭─ PROMPT ", status: session.StatusIdle},
-		{name: "plan", output: "last output\n", label: planInputPrompt, prompt: "╭─ PLAN ", status: session.StatusCompleted},
-		{name: "skill plan", output: "last output\n\n", label: skillPlanInputPrompt, prompt: "╭─ SKILL PLAN ", status: session.StatusCompleted},
+		{name: "plan", output: "last output\n", label: planInputPrompt, prompt: "╭─ PROMPT ", status: session.StatusCompleted},
+		{name: "skill plan", output: "last output\n\n", label: skillPlanInputPrompt, prompt: "╭─ PROMPT ", status: session.StatusCompleted},
 		{name: "approval", output: "last output", prompt: "╭─ STEER ", status: session.StatusWaitingForApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
