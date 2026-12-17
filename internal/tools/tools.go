@@ -119,9 +119,7 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 		"path": stringProperty(prompt.PathParameter), "old_text": stringProperty(prompt.OldTextParameter), "new_text": stringProperty(prompt.NewTextParameter),
 		"replace_all": booleanProperty(prompt.ReplaceAllParameter),
 	}, "path", "old_text", "new_text")}, r.edit)
-	r.add(llm.Tool{Name: "list", Description: prompt.ListTool, Parameters: objectSchema(map[string]any{
-		"path": stringProperty(prompt.DirectoryParameter),
-	})}, r.list)
+	r.add(llm.Tool{Name: "list", Description: prompt.ListTool, Parameters: objectSchema(listProperties())}, r.list)
 	r.add(llm.Tool{Name: "change_directory", Description: prompt.ChangeDirectoryTool, Parameters: objectSchema(map[string]any{
 		"path": stringProperty(prompt.WorkingDirectoryParameter),
 	}, "path")}, r.changeDirectory)
@@ -775,7 +773,7 @@ func (r *Registry) writeDetailed(ctx context.Context, arguments json.RawMessage)
 }
 
 func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string, error) {
-	var args pathArgs
+	var args listArgs
 	if err := decode(arguments, &args); err != nil {
 		return "", err
 	}
@@ -783,7 +781,7 @@ func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string,
 	if err != nil {
 		return "", err
 	}
-	return r.listAt(ctx, path, nil)
+	return r.listFiles(ctx, path, args, nil)
 }
 
 func (r *Registry) listAt(ctx context.Context, path string, expected os.FileInfo) (string, error) {

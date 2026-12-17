@@ -78,24 +78,28 @@ func (r *Registry) PrepareLocalRead(ctx context.Context, cwd string, call llm.To
 			out, err := r.searchAt(ctx, cwd, path, args, re, expected)
 			return ExecutionResult{Output: out}, err
 		}
-	case "view_image", "list":
+	case "view_image":
 		var args pathArgs
 		if err := decode(call.Arguments, &args); err != nil {
 			return nil, err
 		}
 		name = args.Path
-		if call.Name == "view_image" {
-			if name == "" {
-				return nil, errors.New("view_image requires a path")
-			}
-			run = func(ctx context.Context, path string, expected os.FileInfo) (ExecutionResult, error) {
-				return r.viewImageAt(ctx, path, args, expected)
-			}
-		} else {
-			run = func(ctx context.Context, path string, expected os.FileInfo) (ExecutionResult, error) {
-				out, err := r.listAt(ctx, path, expected)
-				return ExecutionResult{Output: out}, err
-			}
+
+		if name == "" {
+			return nil, errors.New("view_image requires a path")
+		}
+		run = func(ctx context.Context, path string, expected os.FileInfo) (ExecutionResult, error) {
+			return r.viewImageAt(ctx, path, args, expected)
+		}
+	case "list":
+		var args listArgs
+		if err := decode(call.Arguments, &args); err != nil {
+			return nil, err
+		}
+		name = args.Path
+		run = func(ctx context.Context, path string, expected os.FileInfo) (ExecutionResult, error) {
+			out, err := r.listFiles(ctx, path, args, expected)
+			return ExecutionResult{Output: out}, err
 		}
 	default:
 		return nil, fmt.Errorf("tool %q is not a local read", call.Name)
