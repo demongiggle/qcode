@@ -117,7 +117,8 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 	}, "path", "content")}, r.write)
 	r.add(llm.Tool{Name: "edit", Description: prompt.EditTool, Parameters: objectSchema(map[string]any{
 		"path": stringProperty(prompt.PathParameter), "old_text": stringProperty(prompt.OldTextParameter), "new_text": stringProperty(prompt.NewTextParameter),
-		"replace_all": booleanProperty(prompt.ReplaceAllParameter),
+		"additional_edits": map[string]any{"type": "array", "maxItems": 15, "items": objectSchema(map[string]any{"old_text": stringProperty("Unique original text"), "new_text": stringProperty("Replacement")}, "old_text", "new_text")},
+		"replace_all":      booleanProperty(prompt.ReplaceAllParameter),
 	}, "path", "old_text", "new_text")}, r.edit)
 	r.add(llm.Tool{Name: "list", Description: prompt.ListTool, Parameters: objectSchema(listProperties())}, r.list)
 	r.add(llm.Tool{Name: "change_directory", Description: prompt.ChangeDirectoryTool, Parameters: objectSchema(map[string]any{
