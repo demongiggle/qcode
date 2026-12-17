@@ -137,6 +137,21 @@ func (s *Store) deleteSelected(ids []string) error {
 
 // DeleteAll also removes orphaned name and pin files in each workspace.
 func (c *Catalog) DeleteAll() error {
+	return c.DeleteAllExcept()
+}
+
+// DeleteAllExcept removes every saved session and orphaned name/pin file in
+// all workspaces except the excluded entries, which it leaves untouched.
+// Like Store.DeleteAll's exclusion, this lets a caller retain its current
+// session until every other deletion has succeeded, then remove it last.
+func (c *Catalog) DeleteAllExcept(excluded ...Entry) error {
+	byWorkspace := make(map[string][]string)
+	for _, entry := range excluded {
+		if !validWorkspaceKey(entry.WorkspaceKey) || !validID(entry.ID) {
+			return fmt.Errorf("invalid session reference")
+		}
+		byWorkspace[entry.WorkspaceKey] = append(byWorkspace[entry.WorkspaceKey], entry.ID)
+	}
 	keys, err := c.workspaceKeys()
 	if err != nil {
 		return err
@@ -145,7 +160,7 @@ func (c *Catalog) DeleteAll() error {
 	for _, key := range keys {
 		store, err := c.store(key)
 		if err == nil {
-			err = store.DeleteAll()
+			err = store.DeleteAll(byWorkspace[key]...)
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, fmt.Errorf("workspace %.12s: %w", key, err))

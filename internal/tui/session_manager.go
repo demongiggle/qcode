@@ -204,27 +204,48 @@ func (u *UI) manageSessions() commandResult {
 		deleteAllSessions: func() (bool, error) {
 			for _, entry := range byKey {
 				if isCurrent(entry) {
-					return u.persistence.DeleteCurrentWith(func() error { return catalog.DeleteAll() })
+					current := entry
+					return u.persistence.DeleteCurrentWith(func() error {
+						// Remove everything else first; only a fully
+						// successful sweep may delete the current
+						// snapshot, mirroring Service.DeleteAll. A
+						// partial failure keeps the current session
+						// and its file instead of discarding the
+						// prepared replacement.
+						if err := catalog.DeleteAllExcept(current); err != nil {
+							return err
+						}
+						return catalog.Delete(current)
+					})
 				}
 			}
 			return false, catalog.DeleteAll()
 		},
 		deleteSelected: func(keys []string) error {
-			selected := make([]session.Entry, 0, len(keys))
+			var others []session.Entry
+			var current session.Entry
 			includesCurrent := false
 			for _, key := range keys {
 				entry := byKey[key]
-				selected = append(selected, entry)
 				if isCurrent(entry) {
-					includesCurrent = true
+					current, includesCurrent = entry, true
+				} else {
+					others = append(others, entry)
 				}
 			}
 			if !includesCurrent {
-				return catalog.Delete(selected...)
+				return catalog.Delete(others...)
 			}
 			// The marked-delete path discards the closed flag, so the picker
-			// stays open and refreshes onto the fresh session.
-			_, err := u.persistence.DeleteCurrentWith(func() error { return catalog.Delete(selected...) })
+			// stays open and refreshes onto the fresh session. Remove the
+			// non-current entries first so a partial failure cannot delete
+			// the current snapshot while discarding the replacement.
+			_, err := u.persistence.DeleteCurrentWith(func() error {
+				if err := catalog.Delete(others...); err != nil {
+					return err
+				}
+				return catalog.Delete(current)
+			})
 			return err
 		},
 		accept: func(key string) error {

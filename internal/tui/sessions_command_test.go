@@ -434,3 +434,66 @@ func TestSessionsCommandTakeSwitchHonorsSaveFailure(t *testing.T) {
 		t.Fatal("TakeSessionSwitch did not clear the pending switch")
 	}
 }
+
+// blockSessionPinRemoval replaces a session's pin metadata file with a
+// non-empty directory so removing that session fails partway.
+func blockSessionPinRemoval(t *testing.T, catalogDir string, id string) {
+	t.Helper()
+	snaps, err := filepath.Glob(filepath.Join(catalogDir, "*", id+".json"))
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("find session file: %v, %v", snaps, err)
+	}
+	pin := filepath.Join(filepath.Dir(snaps[0]), "metadata", id+".pin.json")
+	if err := os.MkdirAll(pin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pin, "block-removal"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionsCommandDeleteAllFailureKeepsCurrentSession(t *testing.T) {
+	u, _, _, store, otherStore, catalogDir := sessionsTestUI(t)
+	enableSessionsForTest(t, u, store)
+	defer u.shutdownAgentManager()
+	oldID := saveCurrentSessionForTest(t, u)
+	other := saveOtherWorkspaceSession(t, otherStore, "zebra other workspace")
+	blockSessionPinRemoval(t, catalogDir, other.ID)
+	manager := u.manager
+	feedSessionKeys(u, "\x04"+arrowDownSequence+"\r"+"\x03")
+	if result := u.manageSessions(); result != commandHandled {
+		t.Fatalf("delete all with partial failure = %v, want handled", result)
+	}
+	if u.persistence.Current().ID != oldID || u.manager != manager {
+		t.Fatal("partial delete-all replaced the current session")
+	}
+	if _, err := store.Load(oldID); err != nil {
+		t.Fatal("partial delete-all removed the current snapshot", err)
+	}
+	if _, err := otherStore.Load(other.ID); err != nil {
+		t.Fatal("blocked session snapshot should remain", err)
+	}
+}
+
+func TestSessionsCommandMarkedDeleteFailureKeepsCurrentSession(t *testing.T) {
+	u, _, _, store, otherStore, catalogDir := sessionsTestUI(t)
+	enableSessionsForTest(t, u, store)
+	defer u.shutdownAgentManager()
+	oldID := saveCurrentSessionForTest(t, u)
+	other := saveOtherWorkspaceSession(t, otherStore, "zebra other workspace")
+	blockSessionPinRemoval(t, catalogDir, other.ID)
+	manager := u.manager
+	feedSessionKeys(u, "latest answer"+"\x18"+"\x15"+"zebra other workspace"+"\x18"+"\x1b[3~"+arrowDownSequence+"\r"+"\x03")
+	if result := u.manageSessions(); result != commandHandled {
+		t.Fatalf("marked delete with partial failure = %v, want handled", result)
+	}
+	if u.persistence.Current().ID != oldID || u.manager != manager {
+		t.Fatal("partial marked delete replaced the current session")
+	}
+	if _, err := store.Load(oldID); err != nil {
+		t.Fatal("partial marked delete removed the current snapshot", err)
+	}
+	if _, err := otherStore.Load(other.ID); err != nil {
+		t.Fatal("blocked session snapshot should remain", err)
+	}
+}

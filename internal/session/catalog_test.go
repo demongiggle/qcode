@@ -83,3 +83,77 @@ func TestCatalogManagesSessionsInTheirOwnWorkspace(t *testing.T) {
 		t.Fatal("removed unrelated directory", err)
 	}
 }
+
+func TestCatalogDeleteAllExceptKeepsExcludedAndValidates(t *testing.T) {
+	dir := t.TempDir()
+	first, err := Open(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Open(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep, _ := first.New()
+	otherFirst, _ := first.New()
+	otherSecond, _ := second.New()
+	if err := first.Save(keep); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Save(otherFirst); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Save(otherSecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Rename(keep.ID, "keep me"); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(first.dir, "metadata", "33333333333333333333333333333333.name.json")
+	if err := os.MkdirAll(filepath.Dir(orphan), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orphan, []byte("orphan"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCatalog(dir, nil, nil)
+	entries, err := c.List()
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("catalog = %+v, %v", entries, err)
+	}
+	var keepEntry Entry
+	for _, entry := range entries {
+		if entry.ID == keep.ID {
+			keepEntry = entry
+		}
+	}
+	bad := keepEntry
+	bad.ID = "not-a-session-id"
+	if err := c.DeleteAllExcept(bad); err == nil {
+		t.Fatal("accepted invalid excluded entry")
+	}
+	if _, err := second.Load(otherSecond.ID); err != nil {
+		t.Fatal("invalid exclusion deleted a session", err)
+	}
+	if err := c.DeleteAllExcept(keepEntry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Load(keep.ID); err != nil {
+		t.Fatal("excluded session was deleted", err)
+	}
+	if metadata, err := first.LoadMetadata(keep.ID); err != nil || metadata.Name != "keep me" {
+		t.Fatalf("excluded metadata = %+v, %v", metadata, err)
+	}
+	if _, err := first.Load(otherFirst.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("same-workspace session remains: %v", err)
+	}
+	if _, err := second.Load(otherSecond.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("other-workspace session remains: %v", err)
+	}
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphan metadata remains: %v", err)
+	}
+	if entries, err := c.List(); err != nil || len(entries) != 1 || entries[0].ID != keep.ID {
+		t.Fatalf("catalog after DeleteAllExcept = %+v, %v", entries, err)
+	}
+}
