@@ -43,52 +43,37 @@ const skillPlanInputPrompt = cyan + bold + "(Skill plan)> " + reset
 
 const maxStepsNoticePrefix = "Reached the maximum of "
 
+// qcodeBanner is the compact lowercase ASCII banner shown at launch:
+// 5 rows (d ascender, 3 x-height rows, q descender) in '#' block letters.
 var qcodeBanner = []string{
-	` #####    #####    #####   ######  #######`,
-	`##   ##  ##       ##   ##  ##   ## ##     `,
-	`##   ##  ##       ##   ##  ##   ## ##     `,
-	`## # ##  ##       ##   ##  ##   ## ###### `,
-	`##  ###  ##       ##   ##  ##   ## ##     `,
-	`##   ##  ##       ##   ##  ##   ## ##     `,
-	` ######   #####    #####   ######  #######`,
+	`                     ##`,
+	` ####  ####  ###   ####  ###`,
+	`#  ## #     #   # #  ## #####`,
+	` ####  ####  ###   ####  ###`,
+	`   ##`,
 }
 
 // qcodeBannerFancy is the Unicode banner used when Unicode is enabled
-// (QCODE_ASCII=0 or a UTF-8 locale). It uses rounded box-drawing glyphs
-// in an ANSI-shadow style plus a gradient-friendly rule so the header
-// feels more designed than the plain ASCII fallback above.
+// (QCODE_ASCII=0 or a UTF-8 locale). It mirrors qcodeBanner cell-for-cell
+// in the same lowercase 5-row layout, using solid block glyphs (█) for
+// the bowls and stems and half-blocks (▀, ▄) for e's top and bottom
+// curves so its horizontal bar stays distinct from the curves.
 var qcodeBannerFancy = []string{
-	` ██████╗   ██████╗   ██████╗   ██████╗   ███████╗ `,
-	`██╔═══██╗  ██╔════╝  ██╔═══██╗  ██╔══██╗  ██╔════╝`,
-	`██║   ██║  ██║       ██║   ██║  ██║  ██║  █████╗  `,
-	`██║▄▄ ██║  ██║       ██║   ██║  ██║  ██║  ██╔══╝  `,
-	`╚██████╔╝  ╚██████╗  ╚██████╔╝  ██████╔╝  ███████╗`,
-	` ╚══▀▀═╝    ╚═════╝   ╚═════╝   ╚═════╝   ╚══════╝`,
-	`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+	`                     ██`,
+	` ████  ████  ███   ████  ▀▀▀`,
+	`█  ██ █     █   █ █  ██ █████`,
+	` ████  ████  ███   ████  ▄▄▄`,
+	`   ██`,
 }
 
-// bannerColor stores the randomly chosen color palette for the banner gradient
-var bannerColor = pickBannerColor()
+// bannerColor is the fixed teal palette for the banner gradient, matching
+// the teal q in the README logo. It is deliberately not randomised so the
+// launch header looks identical on every start.
+var bannerColor = []int{23, 24, 25, 26, 31, 37, 43, 49, 50, 51}
 
 // bannerGradientStart skips the darkest shades so the banner stays readable on
 // terminals with dim palettes or low-quality displays.
 const bannerGradientStart = 4
-
-// pickBannerColor randomly selects a color palette for the mono gradient
-func pickBannerColor() []int {
-	// Color palettes: each is a progression from dark to light shades
-	palettes := [][]int{
-		{23, 24, 25, 26, 31, 37, 43, 49, 50, 51},         // cyan shades
-		{17, 18, 19, 20, 21, 56, 57, 93, 129, 201},       // blue/magenta shades
-		{22, 28, 34, 40, 46, 83, 120, 157, 194, 231},     // green shades
-		{52, 53, 89, 90, 126, 127, 163, 164, 203, 204},   // red/pink shades
-		{58, 94, 130, 166, 172, 178, 184, 186, 220, 229}, // yellow/orange shades
-		{53, 54, 55, 91, 92, 98, 99, 134, 135, 141},      // purple shades
-	}
-	// Use a simple hash of current time to pick a palette
-	now := time.Now().UnixNano()
-	return palettes[int(now)%len(palettes)]
-}
 
 type Runner interface {
 	Run(context.Context, string) error

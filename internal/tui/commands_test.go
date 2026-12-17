@@ -507,27 +507,79 @@ func TestStartNewSessionResetsRunner(t *testing.T) {
 	}
 }
 
+func widestBannerLine(banner []string) int {
+	widest := 0
+	for _, line := range banner {
+		if width := visibleWidth(line); width > widest {
+			widest = width
+		}
+	}
+	return widest
+}
+
+func assertLowercaseBannerShape(t *testing.T, lines []string) {
+	t.Helper()
+	if len(lines) != 5 {
+		t.Fatalf("banner lines = %d, want 5 (ascender, 3 x-height rows, descender)", len(lines))
+	}
+	// The first row carries only d's ascending stem and the last row only
+	// q's descending tail, so both are non-empty but mostly spaces.
+	for _, index := range []int{0, len(lines) - 1} {
+		line := lines[index]
+		nonSpace := 0
+		for _, character := range line {
+			if character != ' ' {
+				nonSpace++
+			}
+		}
+		if nonSpace == 0 || nonSpace*2 >= len([]rune(line)) {
+			t.Fatalf("banner row %d = %q, want non-empty but mostly spaces", index, line)
+		}
+	}
+}
+
 func TestHeaderLogoUsesASCIIBannerWithNarrowFallback(t *testing.T) {
-	wide := strings.Join(headerLogo(42, false), "\n")
-	if len(headerLogo(42, false)) != 7 || !strings.Contains(wide, "#") {
-		t.Fatalf("wide logo = %q", wide)
+	width := widestBannerLine(qcodeBanner)
+	lines := headerLogo(width, false)
+	if len(lines) != len(qcodeBanner) || len(lines) != 5 {
+		t.Fatalf("ASCII logo lines = %d, want %d", len(lines), len(qcodeBanner))
+	}
+	assertLowercaseBannerShape(t, lines)
+	wide := strings.Join(lines, "\n")
+	if !strings.Contains(wide, "#") {
+		t.Fatalf("wide logo = %q, want '#' block letters", wide)
 	}
 	for _, character := range wide {
 		if character > 0x7f {
 			t.Fatalf("banner contains non-ASCII character %q", character)
 		}
 	}
-	if got := headerLogo(41, false); len(got) != 1 || got[0] != "qcode" {
-		t.Fatalf("narrow logo = %v", got)
+	if got := headerLogo(width-1, false); len(got) != 1 || got[0] != "qcode" {
+		t.Fatalf("narrow logo = %v, want [qcode] fallback", got)
 	}
 }
 
 func TestHeaderLogoUsesFancyBannerWhenUnicodeEnabled(t *testing.T) {
-	wide := strings.Join(headerLogo(80, true), "\n")
-	lines := headerLogo(80, true)
-	if len(lines) != len(qcodeBannerFancy) {
+	width := widestBannerLine(qcodeBannerFancy)
+	lines := headerLogo(width, true)
+	if len(lines) != len(qcodeBannerFancy) || len(lines) != 5 {
 		t.Fatalf("fancy logo lines = %d, want %d", len(lines), len(qcodeBannerFancy))
 	}
+	assertLowercaseBannerShape(t, lines)
+	// The fancy banner mirrors the ASCII layout cell-for-cell.
+	for index, line := range lines {
+		fancyCells := []rune(line)
+		asciiCells := []rune(qcodeBanner[index])
+		if len(fancyCells) != len(asciiCells) {
+			t.Fatalf("fancy row %d has %d cells, ASCII row has %d", index, len(fancyCells), len(asciiCells))
+		}
+		for cell, character := range fancyCells {
+			if (character == ' ') != (asciiCells[cell] == ' ') {
+				t.Fatalf("fancy row %d cell %d = %q, ASCII row = %q: layouts must align", index, cell, character, asciiCells[cell])
+			}
+		}
+	}
+	wide := strings.Join(lines, "\n")
 	if strings.Contains(wide, "#") {
 		t.Fatalf("fancy logo should not use ASCII #: %q", wide)
 	}
@@ -542,15 +594,15 @@ func TestHeaderLogoUsesFancyBannerWhenUnicodeEnabled(t *testing.T) {
 		t.Fatalf("fancy logo should contain Unicode glyphs: %q", wide)
 	}
 	for _, line := range lines {
-		if visibleWidth(line) > 80 {
+		if visibleWidth(line) > width {
 			t.Fatalf("fancy line exceeds width: %q", line)
 		}
 	}
-	if got := headerLogo(49, true); len(got) != 1 || got[0] != "qcode" {
+	if got := headerLogo(width-1, true); len(got) != 1 || got[0] != "qcode" {
 		t.Fatalf("narrow fancy logo = %v, want fallback", got)
 	}
-	if got := headerLogo(50, true); len(got) != len(qcodeBannerFancy) {
-		t.Fatalf("width 50 should fit fancy logo, got %v", got)
+	if got := headerLogo(width, true); len(got) != len(qcodeBannerFancy) {
+		t.Fatalf("width %d should fit fancy logo, got %v", width, got)
 	}
 }
 
