@@ -54,6 +54,10 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 	case "edit":
 		return activity("edit", "Editing "+target(path, "file"), "Edited "+target(path, "file"), trace.ActivityWrite)
 	case "list":
+		var opts struct{ Recursive bool }
+		if json.Unmarshal(call.Arguments, &opts) == nil && opts.Recursive {
+			return localRead("Listing", "Listed", target(path, "directory")+" recursively")
+		}
 		return localRead("Listing", "Listed", target(path, "directory"))
 	case "search":
 		detail := "workspace"

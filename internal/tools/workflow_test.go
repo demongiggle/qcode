@@ -62,9 +62,7 @@ func (w *workflow) run(t testing.TB, name string) {
 	}
 	switch name {
 	case "find":
-		check(strings.Contains(call("list", "{}"), "src/"))
-		check(call("list", `{"path":"src"}`) == "pkg/")
-		check(call("list", `{"path":"src/pkg"}`) == "a_test.go")
+		check(call("list", `{"recursive":true,"include":"*_test.go"}`) == "src/pkg/a_test.go")
 	case "scope":
 		check(call("search", `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"]}`) == "src/pkg/a_test.go:3:needle")
 	case "context":
@@ -160,5 +158,55 @@ func TestFilteredSearch(t *testing.T) {
 		if _, err := r.search(context.Background(), json.RawMessage(args)); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+func TestRecursiveList(t *testing.T) {
+	r := fixture(t).r
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(r.root, "link")); err != nil {
+		t.Log(err)
+	}
+	if s := pairedRead(t, r, "list", `{"recursive":true,"exclude_dirs":[".cache"]}`); s != "src/pkg/a_test.go" {
+		t.Fatal(s)
+	}
+	if s := pairedRead(t, r, "list", `{"recursive":true,"max_results":1}`); s != ".cache/00.go\n[more files: repeat with offset=1]" {
+		t.Fatal(s)
+	}
+	if s := pairedRead(t, r, "list", `{"recursive":true,"offset":64}`); s != "src/pkg/a_test.go" {
+		t.Fatal(s)
+	}
+	if s := pairedRead(t, r, "list", `{"recursive":true,"offset":65}`); s != "no files" {
+		t.Fatal(s)
+	}
+	for _, a := range []string{`{"recursive":true,"offset":-1}`, `{"include":"*"}`, `{"recursive":true,"max_results":1001}`} {
+		if _, err := r.list(context.Background(), json.RawMessage(a)); err == nil {
+			t.Fatal(a)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.list(ctx, json.RawMessage(`{"recursive":true}`)); err != context.Canceled {
+		t.Fatal(err)
+	}
+}
+
+func TestRecursiveListBytePage(t *testing.T) {
+	r := fixture(t).r
+	for i := 0; i < 400; i++ {
+		if err := os.WriteFile(filepath.Join(r.root, fmt.Sprintf("%03d%s", i, strings.Repeat("x", 200))), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := pairedRead(t, r, "list", `{"recursive":true,"max_results":1000}`)
+	n := strings.Count(page, "\n")
+	if n == 0 || len(page) > maxOutput || !strings.HasSuffix(page, fmt.Sprintf("offset=%d]", n)) {
+		t.Fatal(n, len(page))
+	}
+	rest := pairedRead(t, r, "list", fmt.Sprintf(`{"recursive":true,"max_results":1000,"offset":%d}`, n))
+	if n+strings.Count(rest, "\n")+1 != 465 {
+		t.Fatal(n)
 	}
 }
