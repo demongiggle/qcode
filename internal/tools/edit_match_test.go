@@ -280,8 +280,7 @@ func TestEditMissReportsWhitespaceHint(t *testing.T) {
 	}
 }
 
-// TestEditMissMentionsRawBytes makes the gutter/line-ending contract visible in
-// every zero-match error.
+// Avoid attributing unrelated misses to gutters or line endings.
 func TestEditMissMentionsRawBytes(t *testing.T) {
 	registry, root := editRegistry(t)
 	writeFile(t, root, "a.txt", "alpha\n")
@@ -290,7 +289,7 @@ func TestEditMissMentionsRawBytes(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a mismatch error")
 	}
-	for _, want := range []string{"raw file text", "line-number gutter", "line endings"} {
+	for _, want := range []string{"raw file text", "no unique nearby block"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %q, want %q", err, want)
 		}
@@ -307,7 +306,7 @@ func TestEditMissReportsMultiLineHint(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a mismatch error")
 	}
-	if !strings.Contains(err.Error(), "line 1 matches the first old_text line") {
+	if !strings.Contains(err.Error(), "line 2: text differs") {
 		t.Fatalf("error = %q", err)
 	}
 }
@@ -345,5 +344,20 @@ func TestEditSchemaExposesReplaceAll(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("edit schema not found")
+	}
+}
+
+func TestHintRanksWholeBlocks(t *testing.T) {
+	s := nearMissHint([]byte("}\nwrong\nend\n}\nright\nactual\nfinish\n"), "}\nright\nexpected\nfinish")
+	for _, part := range []string{"line 4", "line 6", `- expected "expected"`, `+ actual   "actual"`} {
+		if !strings.Contains(s, part) {
+			t.Fatal(s)
+		}
+	}
+	if s := nearMissHint([]byte("\t}\n\t}\n"), "    }"); s != "" {
+		t.Fatal(s)
+	}
+	if s := nearMissHint([]byte("start\n"+strings.Repeat("a", 2000)+"\x1b\nend"), "start\nb\nend"); len(s) > 500 || strings.Contains(s, "\x1b") {
+		t.Fatal(len(s))
 	}
 }
