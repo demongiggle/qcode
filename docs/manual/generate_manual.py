@@ -766,7 +766,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "Tabs: `main` is always there. Extra agents appear as new tabs (up to 20 total).",
             "Latest prompt: a star marks up to three highlighted lines beneath the tabs. It changes when a task starts or steering is delivered. Pending input does not change it; completion keeps it, /clear and /new clear it, and /resume restores it. Small windows show fewer lines.",
-            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
+            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Parallel local reads collapse into one compact row grouping their targets, for example `Parallel Read a.txt, b.txt` (up to four targets, then an ellipsis); expanded details keep each call labelled. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
             "Execution row: Ready idle, animated spinner plus Working, Thinking, Waiting for model, or Generating response with elapsed time and queue depth, Waiting for user input for approvals/questions, plus terminal states (Completed, Cancelled, Error). The model and thinking level sit on the right and hide independently; scrolling history replaces the row with a paused hint until Page Down resumes live output.",
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
@@ -811,6 +811,7 @@ def build_pdf(images: dict[str, Path]):
             "The tab and task line show the queued task count.",
             "The newest pending steer replaces earlier pending steering. If the task ends before your steer is accepted, qcode rejects it and keeps the draft. Cancellation or failure drops undelivered steers; queued tasks still continue.",
             "Tab still completes matching slash commands. During manual /compact, Enter cannot steer and keeps your draft; Tab can queue a separate task.",
+            "When qcode requests two or more independent local reads (read, list, search, or view_image) in one response, it can run up to four at once and returns the results in request order. Mixed turns and turns needing per-action review stay sequential. A steer before the batch commits discards the staged results and replans; see Tools for the batch-release review.",
             "Use `/history` to find an old prompt. Pick one to re-read its final answer.",
             "Use `/new` to clear the active tab's conversation, latest prompt, usage, and plans; it restores web tools to on outside the sandbox and off inside it, removes added directory grants, and resets the working directory to launch. Models, selected skills, and the questions toggle stay.",
             "Use `/compact` to summarize old context, or `/compact show` to inspect the compacted context (system + summary + recent tail) in a history-style debug view. Automatic compaction starts at 80% use when capacity is known; change auto_compact_threshold or disable_auto_compact in config.toml. During manual /compact, Enter cannot steer and keeps your draft.",
@@ -871,7 +872,7 @@ def build_pdf(images: dict[str, Path]):
     numbered(pdf, [
         "On an idle agent, enter /plan and describe the change below.",
         "Answer each design-question round (scope, edge cases, validation) with a choice or a custom answer, then use /plan show to review the proposal. Request revisions if it still feels vague.",
-        "Use /plan act only when ready to implement. Review the diff and the planned checks afterward; /plan off leaves without implementing.",
+        "Use /plan act only when ready to implement. It clears prior conversation history and starts fresh from the submitted plan, so make sure the plan is self-contained first. Review the diff and the planned checks afterward; /plan off leaves without implementing.",
     ])
     code(pdf, "/plan\nPlan pagination for the search results. Inspect the current\nAPI and UI, identify compatibility concerns, and propose\nacceptance checks before changing files.\n/plan show\n/plan act")
     body(pdf, "Result to look for: an agreed plan followed by changes that meet its acceptance checks.")
@@ -921,8 +922,10 @@ def build_pdf(images: dict[str, Path]):
             ("/tool [name on|off]", "Choose file, shell, image, skill, web, directory tools."),
             ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
             ("/new", "Start a fresh conversation for the active agent."),
-            ("/resume [session-id]", "Preview, rename, pin, delete, or continue saved sessions."),
+            ("/resume [session-id]", "Preview, rename, pin, delete, or continue saved sessions in this workspace."),
+            ("/sessions", "Manage saved sessions in any workspace (terminal-only)."),
             ("/clear", "Clear the visible conversation and redraw the header."),
+            ("/coffee", "Thank-you note with the author's Ko-fi link; takes no arguments."),
             ("/history", "Browse completed prompts and responses."),
             ("/memo [text]", "Save a scratchpad memo or manage memos; put-to-prompt fills input."),
             ("/diff [N]", "View more lines of saved diff N; omit N for latest."),
@@ -996,6 +999,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             "Switching to a model that uses a different backend (wire protocol) than the previous model — including a different protocol on the same provider — keeps your history and warns that the next request may fail; run `/new` to start fresh if it does. A same-backend switch applies silently. A failed or unsupported explicit level fails before any model request.",
+            "If a saved thinking level is no longer offered by the selected model (for example after switching Ollama models), qcode drops it for the model default and warns: below the startup tip in the terminal, or on stderr in one-shot runs. An explicit `--thinking` level the model does not advertise can fail startup instead of falling back.",
             "New agent tabs label the effective thinking level as [THINK level]: your explicit choice wins, otherwise the provider default (for example high) is shown instead of hiding the segment.",
             "OpenAI, Gemini, and OpenCode Go read thinking choices and context limits from the public Models.dev catalog, cached under your cache directory (openai-model-meta-v1.json, gemini-model-meta-v1.json, opencode-go-model-meta-v1.json). Snapshots older than a day refresh automatically on the next load; refresh sooner with qcode --provider openai --update-model-meta, qcode --provider gemini --update-model-meta, or qcode --provider opencode-go --update-model-meta (a named instance refreshes its kind). A failed first fetch runs without selectable thinking; a failed refresh keeps the last valid cache. Custom --base-url endpoints do not load Models.dev metadata; qcode instead reads the wire protocol, thinking options, and context limit from the gateway's own model catalog.",
             "Ollama discovers thinking support at runtime from local model metadata and sends it through its native think field. Unknown model IDs stay usable but omit optional thinking fields.",
@@ -1052,21 +1056,21 @@ def build_pdf(images: dict[str, Path]):
             "Type `/plan` to enter. The composer border shows PLAN.",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each question carries its own 2-6 concrete choices where alternatives exist, or no choices for an open-ended answer such as a path or name (the prompt then reads `Type your answer.`); type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
             "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
-            "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
+            "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. Once implementation starts, prior conversation history and any pre-plan todo list are cleared and the agent works only from the submitted plan in a fresh context; your working directory, directory grants, tool and skill selections, provider/model/thinking, cumulative usage, and terminal scrollback are kept, and `/plan show` still shows the saved plan. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
         ],
     )
     bullets(
         pdf,
         [
             "Plan mode only advertises inspection tools (read, list, search, view_image, skills, and explicitly enabled web tools). Mutation, shell execution, extra directory grants, and sub-agent delegation are rejected at the tool boundary. Asking beats guessing: the agent inspects what is cheap to find, then asks in rounds with 2-6 concrete choices where alternatives exist.",
-            "Earlier plan revisions stay in the conversation, but only the latest submitted plan is used for the /plan act handoff.",
+            "Earlier plan revisions stay visible while you are planning, but only the latest submitted plan is used for the /plan act handoff. Because execution clears prior history, that submitted plan should carry all necessary context, decisions, file paths, and assumptions on its own.",
             "A multi-question round keeps a sticky progress area above the transcript and waits for a final confirmation review step before submitting. Use /back and /next (or Alt+Left/Alt+Right) and /1../8 to revisit and re-answer earlier questions; the current answer is shown and Enter keeps it. On the review step, confirm [Y/n] (Enter or y submits, n or /back revises, /done submits). Esc/tab deferral preserves collected answers.",
             "If a custom reply asks for clarification, the explanation reaches you before any re-ask: a questionnaire sent in the same turn as the explanation is held back once. Actions the agent batches after a questionnaire wait until your answers have been processed. Planning questions always arrive through the questionnaire — a question left in plain text is sent back once, and a repeated plain-text question ends the planning request with an error.",
         ],
     )
     tip(pdf, "`/new` clears the saved plan. Plan commands need an idle agent with no running or queued work. Answer each question round; a vague answer earns a focused follow-up before qcode submits the plan.")
     h2(pdf, "Execution checklist (/todo)")
-    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Incomplete lists persist across requests; a finished list is archived when observed and cleared when the next request starts. Sub-agents keep their own lists; /plan act keeps the todo list and /new clears both.")
+    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Incomplete lists persist across requests; a finished list is archived when observed and cleared when the next request starts. Sub-agents keep their own lists; /plan act clears any pre-plan todo list along with old conversation history, and /new clears both.")
     figure(pdf, images["todo"], "Figure 7b: Live Todo panel above the steer/queue area. Alt+T expands it; /todo show reviews the latest checklist.")
     bullets(
         pdf,
@@ -1138,10 +1142,13 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "Without the sandbox, read, list, search, and view_image may inspect paths outside the agent\u2019s directory, subject to OS permissions. write and edit still reject paths that lexically leave that directory, but symlinks and shell can reach anything your OS account allows. change_directory can select an existing directory outside the launch workspace; later write/edit confinement follows the newly selected directory.",
+            "Without the sandbox, read, list, search, and view_image may inspect paths outside the agent\u2019s directory, subject to OS permissions. write and edit still reject paths that lexically leave that directory, with one Unix exception: an absolute filename directly under /tmp (for example /tmp/qcode-release-notes.md) is allowed unsandboxed when it is a regular file owned by you with one link; new temporary files are created with mode 0600, and symlinks, nested paths, and arbitrary TMPDIR locations do not qualify. Symlinks in normal workspace paths and shell can reach anything your OS account allows. change_directory can select an existing directory outside the launch workspace; later write/edit confinement follows the newly selected directory.",
             "The model can call request_directory_access when work needs another directory. qcode asks you to review an editable path, grants it read/write for the session, and clears added grants on /new. The filesystem root cannot be granted. Non-interactive runs deny the request. Switching to an already approved directory needs no prompt; an unapproved destination needs approval before the switch or creation proceeds.",
             "/resume restores saved grants when paths remain valid under current protections, else warns and falls back to launch. /new clears added grants and resets the active directory to launch.",
-            "For large files, ask for a line range; read supports offsets and limits, and search reports matching line numbers. Name a workspace image in your prompt to inspect it with a vision model (PNG, JPEG, WEBP, GIF, 20 MiB each).",
+            "For large files, ask for a line range; read supports offsets and limits, and search reports matching line numbers. To find files by name, the agent can list recursively with a filename pattern such as *_test.go, excluded directory names, and paging; search can filter by filename pattern, prune excluded directories (.git, node_modules, and vendor are always skipped), and include up to 10 lines of context around each hit (marked with >). Keep the same filters and context when paging search results. Name a workspace image in your prompt to inspect it with a vision model (PNG, JPEG, WEBP, GIF, 20 MiB each).",
+            "Parallel local reads are automatic when one response asks for two or more independent read/list/search/view_image calls: up to four run at once and results return in request order. If qcode flags any staged result, it asks once whether to release the whole batch or withhold it; withholding (including with no reviewer available) sends only placeholders for every result, images included. A steer before the batch commits discards it and replans instead.",
+            "Editing can change up to 15 independent places in one file in a single validated write (dependent changes still need separate edits). A single-target edit can also match unique whole lines that differ only in trailing whitespace or consistent indentation, so check the diff for indentation-sensitive code. For repeated lines, the agent can read with line references (anchors) and edit by reference or reference range instead of copied text; if the file changes first, the edit is rejected as stale and the agent re-reads.",
+            "For long shell output, the agent can capture only the tail, or head plus tail, within an output budget (1024-65536 bytes) instead of the default first-64 KiB view, so final build or test diagnostics are not lost. Ask for the end of a verbose log when only the failure summary matters.",
         ],
     )
     h2(pdf, "Approvals and untrusted content")
@@ -1179,11 +1186,12 @@ def build_pdf(images: dict[str, Path]):
             "Sessions autosave about every two seconds, after agent work and commands, and on clean exit or session switch. Each launch starts its own session.",
             "Type /resume to reopen a session for this folder. The header shows Matches with a Filter row; type to filter, move with Up/Down and PgUp/PgDn, Enter to resume, Tab for Rename, Pin/Unpin, and Delete, and Ctrl+D for Delete all. A separate marker identifies the current session; selecting it keeps it open. Entries show the saved session's latest message and activity time. Pinned sessions appear first; prompt activity orders each group. Up/Down chooses an action; Enter applies it. Esc clears the filter first and then returns; Ctrl+C returns immediately. Finish or cancel running work before switching or deleting the current session. Concurrent processes can restore the same session, with the last save winning; the picker reads only preview metadata so it stays responsive with many or large sessions.",
             "Ctrl+D opens Delete all with Cancel selected by default. Cancel or Esc returns to the list with its filter and selection intact. It deletes every saved session in this workspace, including sessions hidden by the filter, along with names and pins. Other workspaces are unaffected. If the current session is saved, it starts fresh after the other removals succeed; an unsaved current conversation stays open. Failures refresh the list and retain the current conversation.",
+            "Type /sessions in the terminal to manage saved sessions in any workspace (terminal-only; the browser rejects it, so use /resume there). Each row shows its workspace folder, filtering also matches workspace paths, and the highlighted row shows the full Workspace path. Enter restores a same-workspace session in place; Enter on another workspace's session saves the current session, restarts qcode in that workspace with your original launch flags, and resumes there (browser connections do not survive the switch). Ctrl+X marks sessions across filters and Delete removes the marked set across workspaces; Ctrl+D deletes every saved session in all workspaces. Global deletions that include the current session remove the others first, so a partial failure keeps the current session and its file; finish or cancel busy agents before switching workspaces or deleting the current session.",
             "Delete requires confirmation with Cancel selected by default. Enter applies the choice; Cancel or Esc returns to actions; Ctrl+C closes the picker. Deleting another session keeps the filter and selects the next match, or the previous match if it was last. Deleting the current session clears all tabs, drafts, history, plans, usage, work history, and added directory grants, then starts fresh with the main agent's current provider, model, thinking, runtime settings, skills, and tool selections. Deletion removes the saved snapshot, custom name, and pin; another process's later autosave may recreate it.",
             "Resume restores tabs, models, the pinned latest prompt, conversation and styled output (including blank lines in the preview), diffs and expandable diff data, drafts, reading positions, tool and skill settings, context accounting, and token totals. Provider credentials come from current configuration. Existing directory grants are restored when paths remain valid; discarded grants produce a notice.",
             "Sessions containing only slash commands, unsent drafts, settings, or idle agent tabs are not saved; saving starts with user conversation or recorded agent work, including queued prompts. Previously saved empty sessions stay available for manual deletion. Demo and one-shot runs are never saved. `/new` resets only the current tab inside its session.",
             "After a crash, start qcode in the same folder and use /resume. The last good checkpoint marks unfinished work interrupted; pending tasks and steering are never resubmitted automatically. Inspect current files before continuing, since completed tool changes are not rolled back.",
-            "Sessions live outside your project: ~/.local/state/qcode/sessions on Linux (or $XDG_STATE_HOME), ~/Library/Application Support on macOS, %AppData% on Windows. They keep private file permissions. From the shell, `qcode sessions` opens a manager for saved sessions across all workspaces; picking one starts qcode in that workspace with the session selected.",
+            "Sessions live outside your project: ~/.local/state/qcode/sessions on Linux (or $XDG_STATE_HOME), ~/Library/Application Support on macOS, %AppData% on Windows. They keep private file permissions. From the shell, `qcode sessions` opens a manager for saved sessions across all workspaces; picking one starts qcode in that workspace with the session selected. Inside the terminal, `/sessions` is the same cross-workspace manager; `/resume` stays limited to the current workspace.",
         ],
     )
     h2(pdf, "Local privacy and redaction")
@@ -1215,6 +1223,7 @@ def build_pdf(images: dict[str, Path]):
             "The selected agent's latest received prompt stays below the browser header, up to three lines, while the transcript scrolls. It updates only when a task starts or steering is delivered.",
             "Beginning and Latest navigate transcript boundaries. Home/End do the same outside text fields, command panels, and the expanded pending list; text fields retain their normal editing keys.",
             "Reloading the same browser tab resumes access; a fresh browser needs a fresh link. /export downloads the same HTML as in the terminal.",
+            "The /resume selector works in the browser for this workspace's sessions. /sessions is terminal-only (switching workspace rebuilds the terminal UI), so the browser rejects it; use /resume in the browser or `qcode sessions` from a shell.",
             "Use only on networks you trust. Pure Web is plain HTTP on your LAN.",
         ],
     )
@@ -1275,9 +1284,17 @@ def build_pdf(images: dict[str, Path]):
             ("No review after main?", "/autoreview runs only for file-changing work on main with an empty queue; read-only answers and [skip review] opt out."),
             ("Directory denied?", "Approve request_directory_access or change_directory to an approved directory. The root can never be granted. /new clears added grants and resets to launch."),
             ("Compacted context?", "Run /compact show to inspect system + summary + recent tail after any compaction."),
+            ("Thinking warning at startup?", "A saved level the selected model no longer offers falls back to the model default. In the terminal the warning shows below the startup tip; one-shot runs print it to stderr. An explicit --thinking level the model does not advertise may fail startup instead."),
+            ("History cleared after /plan act?", "Expected: implementation starts in a fresh context from the submitted plan only, and any pre-plan todo list is cleared. /plan show still shows the saved plan, and your directory, grants, tools, skills, provider/model/thinking, and usage totals are kept. Make the plan self-contained before acting."),
+            ("/sessions in the browser?", "Terminal-only, because switching workspace rebuilds the terminal UI. Use the browser /resume selector for this workspace, or run qcode sessions from a shell to pick any workspace."),
+            ("Stale line reference on edit?", "The file changed after the anchored read. Ask qcode to re-read with anchors and copy the fresh references; do not reuse old ones."),
+            ("Shell output lost the end?", "The default shell capture keeps the first 64 KiB. Ask qcode to capture the tail (or head plus tail) within an output budget when final diagnostics matter."),
+            ("Read batch withheld?", "Choose Release batch to send every staged result (images included) to the model, or Withhold batch to send placeholders only. Fewer files per request avoids the staging limit."),
         ],
     )
-    tip(pdf, "Good defaults for most users: local model for drafts, stronger hosted model for final edits, Plan mode for risky changes, /autoreview for file-changing work, one agent per independent job. When Plan mode keeps asking, it is narrowing scope, edge cases, or validation: answer the round or say what to defer.")
+    if pdf.will_page_break(35):
+        pdf.add_page()
+    tip(pdf, "Good defaults for most users: local model for drafts, stronger hosted model for final edits, Plan mode for risky changes, /autoreview for file-changing work, one agent per independent job. When Plan mode keeps asking, it is narrowing scope, edge cases, or validation: answer the round or say what to defer. Before /plan act, put every decision the implementation needs into the submitted plan itself.")
 
     # 15 Cheat sheet
     h1(pdf, "15. Cheat sheet (copy this page)")
@@ -1298,7 +1315,9 @@ def build_pdf(images: dict[str, Path]):
             ("/memo [text]", "Save or manage global scratchpad memos."),
             ("/tool", "Choose file, shell, image, skill, web, directory tools."),
             ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
-            ("/resume, /new", "Reopen session / reset tab."),
+            ("/resume, /new", "Reopen session (this workspace) / reset tab."),
+            ("/sessions", "Manage sessions in any workspace (terminal-only)."),
+            ("/coffee", "Thank-you note with the author's Ko-fi link."),
             ("/history", "Find and re-read answers."),
             ("/diff [N]", "Expand saved diff N (full diff)."),
             ("/compact [show]", "Summarize context; show inspects it."),

@@ -53,6 +53,10 @@ it): Enter on another workspace's session saves the current session,
 restarts the UI in that workspace, and resumes there with the original
 launch flags preserved. Deleting the current session from `/sessions`
 throws it away and starts a fresh empty session in the same workspace.
+A Delete all or marked deletion that includes the current session removes
+the other sessions first; if that sweep fails partway, the current session
+stays open and its saved file is kept, and the picker refreshes to show
+what was removed.
 
 ## Setup wizard
 

@@ -43,12 +43,12 @@ Opt-in Linux sandbox (bubblewrap): fresh namespace per command, no network by de
 ### And the rest just fades into the background
 - **Up to 20 tabs** — one `main`, many helpers, zero context-switching pain.
 - **Steer with Enter, queue with Tab** — interrupt gracefully, line up what's next.
-- **Plan mode** — look before it leaps; read-only recon, then explicit `act`.
+- **Plan mode** — look before it leaps; read-only recon, then explicit `act` in a fresh context.
 - **Todo panel (`Alt+T`)** — quiet checklist that proves progress happened.
 - **It asks before it guesses** — up to 3 sharp questions instead of broad searches.
 - **It remembers** — global learning, skills, and MCP servers travel with you.
 - **It redacts** — keys and card numbers never make it to disk or screen.
-- **It counts** — live context/token meter, themes that match your terminal, sessions you can resume, rename, and pin.
+- **It counts** — live context/token meter, themes that match your terminal, sessions you can resume, rename, and pin in this workspace (`/resume`) or any workspace (`/sessions`).
 
 ## 🚀 Quick Start
 
@@ -90,5 +90,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - Inspired by [Pi](https://github.com/earendil-works/pi)
 - Built with Go and standard library networking
+- Enjoying qcode? Type `/coffee` in the terminal for a thank-you note with the author's Ko-fi link.
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)

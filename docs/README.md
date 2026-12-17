@@ -23,7 +23,7 @@ Choose a starting point by task. If you have a failing request or a specific err
 
 - [Add or maintain a provider](extending-providers.md) covers registration, discovery, protocol selection, replay, and regression tests.
 - [Build and release](build.md) and [regenerate the manual](manual/README.md).
-- [Run cache benchmarks](cachebench.md) and interpret the measurements.
+- [Run cache benchmarks](cachebench.md) and interpret the measurements, or [benchmark local tool workflows](tool-performance.md) for `list`, `search`, `edit`, and `shell` options.
 - [Author skills](skill-spec.md) using the [bundled examples](skills/).
 - [Bottom panel design](design/bottom-panel/qcode-bottom-panel-spec.md) describes the intended layout. Check the [interface guide](interface.md) for shipped behavior.
 

@@ -24,12 +24,14 @@ The fixture uses one five-line test file two levels deep and 64 generated Go fil
 
 ## Choosing options
 
-- To find paths, use `list` with `{"recursive":true,"include":"*_test.go","exclude_dirs":[".cache"]}`. A recursive walk costs more than following an already known path in this fixture. It avoids two scripted calls when discovering a file.
-- To see nearby code, use `search` with `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"],"context_lines":2}`. The fixture returns 134 bytes versus 86 for search plus read and 26 for the bare scoped hit. Repeating paths helps locate lines but adds bytes. Keep filters and context settings when passing the next offset.
+- To find paths, use `list` with `{"recursive":true,"include":"*_test.go","exclude_dirs":[".cache"]}`. A recursive walk costs more than following an already known path in this fixture. It avoids two scripted calls when discovering a file. Filters and paging require `recursive:true`; pages default to 100 results (maximum 1000) and continue with the `offset` printed in the result. `include` is a case-sensitive filename glob, `exclude_dirs` takes at most 32 literal directory basenames, and `.git`, `node_modules`, and `vendor` are always pruned. Symlinked entries are skipped in recursive listings, and incomplete listings say how many paths were skipped.
+- To see nearby code, use `search` with `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"],"context_lines":2}`. The fixture returns 134 bytes versus 86 for search plus read and 26 for the bare scoped hit. Repeating paths helps locate lines but adds bytes. Keep filters and context settings when passing the next offset; offsets count matching lines, not context lines. `context_lines` is 0-10 lines on each side (`>` marks the hit), filenames are filtered before files are opened, and excluded directories are pruned during the walk. A page that does not fit reports `[context trimmed to fit output limit]` after the hits it kept.
 - To edit one file, use `edit` with `{"path":"a.txt","old_text":"one","new_text":"ONE","additional_edits":[{"old_text":"two","new_text":"TWO"}]}`. Validation precedes one write. This does not protect against concurrent external changes or interrupted writes.
 - For a verbose build, use `shell` with `{"command":"go test ./...","output_mode":"head_tail","max_output_bytes":8192}`. Split mode keeps roughly one quarter from the beginning and the rest from the end. Use `tail` when only final diagnostics matter. Explicit budgets include the omission notice. Without either option the existing 64 KiB prefix behavior is unchanged. Capture adds two allocations in this fixture but keeps the failure visible with less memory.
 
 The four registry workflows together use four calls versus nine at baseline. Enabled schema JSON grew by 1,639 bytes. Actual token usage, cache effects and model turns depend on the provider and workload. The timing data excludes model and network latency.
+
+The table stops at the Issue 172 `final` rows. Anchored edits (below) and the `/tmp` write exception added tool parameters and behavior after those rows were measured, so treat the `final` schema size as the pre-anchor baseline and re-run the benchmark on your own machine before quoting current schema bytes.
 
 ## Editing repeated or whitespace-sensitive lines
 

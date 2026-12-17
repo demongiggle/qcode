@@ -93,7 +93,10 @@ qcode --provider ollama --model qwen3:8b --thinking on prompt "reply with OK"
 ```
 
 qcode discovers thinking capability from Ollama's runtime metadata and preserves
-Ollama's default behavior when no explicit level is selected.
+Ollama's default behavior when no explicit level is selected. If a saved or
+configured level is no longer advertised by the selected model, the level is
+dropped for the model default with a warning — below the startup tip in the
+terminal, on stderr in one-shot runs (see [Interface](interface.md)).
 
 ### Context window
 
@@ -140,7 +143,10 @@ and key, not an endpoint saved in a session checkpoint.
 Tools, images, and thinking output depend on the selected model. qcode offers
 thinking controls and automatic context sizing when Cloud metadata provides them.
 When it doesn't, chat still works with the model's default thinking behavior;
-you can supply `--context-window` if you know the limit.
+you can supply `--context-window` if you know the limit. A saved level the
+model does not advertise falls back to that default with a warning below the
+startup tip (stderr in one-shot runs); an explicit `--thinking` level the
+model does not advertise fails startup instead.
 
 If you previously configured a named instance called `ollama-cloud`, rename
 that instance and update references to it before upgrading: the name is now

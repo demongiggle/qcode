@@ -14,6 +14,11 @@ tool approvals and prompt-injection
 warnings, cross-backend model-switch warnings and /provider switching, ChatGPT subscription login,
 iterative Plan-mode question rounds, slash-command subcommand hints with Tab completion,
 word-wrapped composer drafts, latest-message /resume previews and snapshot-busy retries,
+cross-workspace `/sessions` (and terminal-only rejection in the browser), the `/coffee`
+thank-you command, the fresh-context `/plan act` handoff, parallel local reads with
+batch release, recursive filename listing, search filters and context, multi-part and
+anchored edits, shell tail/head-plus-tail capture, the unsandboxed direct-`/tmp` write
+exception, and startup thinking-level warnings shown below the tip,
 provider/instance switching with `qcode --list-providers`,
 local redaction, terminal themes,
 transcript boundary navigation, token totals, workspace path shortening, skill

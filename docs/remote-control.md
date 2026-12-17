@@ -188,7 +188,9 @@ Serve strips the path prefix. URLs with a trailing slash also work.
   `POST /api/v1/actions`. Browser close confirmation sends `/agent close <id> --yes`.
 - Other slash commands go to `POST /api/v1/actions` and run through the terminal
   command loop. The endpoint rejects bare `/exit` and `/quit`, `/provider` with
-  or without arguments, and lines starting with `/remote`.
+  or without arguments, `/sessions`, and lines starting with `/remote`.
+  `/sessions` is terminal-only because switching workspaces rebuilds the
+  terminal UI; in the browser, use the `/resume` selector above instead.
 
 Selectors can be filtered, and model selection opens a second selector when the
 chosen model supports adjustable thinking levels. Skill/tool selectors preserve

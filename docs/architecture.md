@@ -4,7 +4,7 @@ A user prompt can take several model turns. For example, an agent might ask the 
 
 ## From startup to the first turn
 
-1. The [CLI](../cmd/qcode/main.go) parses launch options and loads configuration. The [provider builder](../cmd/qcode/providers.go) resolves a named instance, credentials, endpoint, and any cached model metadata. A profile called `lab` can use the `openai` adapter and a custom gateway.
+1. The [CLI](../cmd/qcode/main.go) parses launch options and loads configuration. The [provider builder](../cmd/qcode/providers.go) resolves a named instance, credentials, endpoint, and any cached model metadata. A profile called `lab` can use the `openai` adapter and a custom gateway. Non-fatal thinking-level fallbacks collected during preparation are held as startup warnings (`reportStartupWarning` in `main.go`) for the terminal to render below its tip, instead of printing to stderr where the first redraw would cover them; one-shot runs still print them.
 2. The [agent manager](../internal/agent/manager.go) coordinates agents and their work. In the terminal, [command dispatch](../internal/tui/command_dispatch.go) handles commands such as `/model` locally. Ordinary prompts reach [runWithInput](../internal/agent/run.go).
 3. For a normal turn, [prepareNormalRequest](../internal/agent/prepared_request.go) combines conversation history, enabled tools, and current guidance. The agent uses the prepared request for context estimates. A rendered transcript alone cannot reproduce every field the model received.
 4. [modelTurn](../internal/agent/run.go) sends an [llm.Request](../internal/llm/types.go) through the selected provider. The adapter selects a protocol, encodes the request, and parses the response stream. [Stream output](../internal/agent/stream_output.go) handles display while the agent collects the completed message and usage.
@@ -14,6 +14,8 @@ A user prompt can take several model turns. For example, an agent might ask the 
 The agent stores assistant text, tool calls, and results using shared message types. Each tool result points back to a call ID. A provider can also return opaque reasoning data needed on the next turn. The destination adapter decides whether it can replay those bytes. This matters when the provider instance stays the same but the selected model changes protocol. See [the Muse failure](history/muse-replay.md).
 
 [runTurns](../internal/agent/run.go) handles follow-up turns, steering, and mode-specific decisions. In plan mode, an assistant asking a question in prose and a structured questionnaire take different paths. Inspect the parsed message before changing the terminal renderer.
+
+When one response requests two or more independent local reads (`read`, `list`, `search`, `view_image`), [executeReadBatch in read_batch.go](../internal/agent/read_batch.go) can run up to four concurrently after per-action authorization, staging results until the whole batch commits in request order or is discarded for a pending steer; see the [trust model](trust-model.md#local-read-batches). `/plan act` goes through `StartPlanImplementation` in [manager.go](../internal/agent/manager.go), which resets the agent for plan execution (`resetForPlanExecution` in [agent.go](../internal/agent/agent.go)) before submitting the plan as the only implementation context.
 
 ## What survives a restart
 

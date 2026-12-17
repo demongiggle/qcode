@@ -51,7 +51,9 @@ a switch never silently grants access. Without sandboxing, `read`, `list`,
 `search`, and `view_image` can inspect paths outside the current directory using
 absolute or parent-relative paths, subject to operating-system permissions.
 Agents can also switch outside the launch workspace; `write` and `edit` remain
-lexically confined to the selected directory.
+lexically confined to the selected directory, with one Unix exception
+unsandboxed: an absolute filename directly under `/tmp` (an owned regular
+file with one link; new files are `0600`). See the [trust model](trust-model.md#without-the-sandbox).
 
 `create_agent` accepts optional `model`, `task`, `cwd`, and `thinking_level`. Omitting `model` inherits the caller's current
 model. Omitting `cwd` inherits the caller's current
