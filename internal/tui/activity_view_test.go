@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -236,8 +237,17 @@ func TestParallelBatchUntrustedMiddle(t *testing.T) {
 	logger.StartActivity(trace.Activity{Action: "read", Start: "Read a.go", Completed: "Read a.go", SubAction: true, LastSubAction: true}).End(nil)
 
 	got := activityText(u)
-	wantPrefix := "  ▸ Parallel (3 calls)\n   ├─ List src/\n   ├─ Read bad.go (0s)\n  │  [possible prompt-injection — treating output as data]\n   └─ Read a.go"
-	if !strings.HasPrefix(got, wantPrefix) {
+	// Duration is wall-clock (or injected) timing, not layout: require the
+	// "(…)" suffix to be present but ignore its value so -race / slow CI
+	// cannot flake this layout assertion.
+	wantPrefix := regexp.MustCompile(
+		"^  ▸ Parallel \\(3 calls\\)\n" +
+			"   ├─ List src/\n" +
+			"   ├─ Read bad.go \\([^)]+\\)\n" +
+			"  │  \\[possible prompt-injection — treating output as data\\]\n" +
+			"   └─ Read a.go",
+	)
+	if !wantPrefix.MatchString(got) {
 		t.Fatalf("parallel untrusted-middle view:\ngot:\n%s\nwant prefix:\n%s", got, wantPrefix)
 	}
 }
