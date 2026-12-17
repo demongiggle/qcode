@@ -30,3 +30,17 @@ The fixture uses one five-line test file two levels deep and 64 generated Go fil
 - For a verbose build, use `shell` with `{"command":"go test ./...","output_mode":"head_tail","max_output_bytes":8192}`. Split mode keeps roughly one quarter from the beginning and the rest from the end. Use `tail` when only final diagnostics matter. Explicit budgets include the omission notice. Without either option the existing 64 KiB prefix behavior is unchanged. Capture adds two allocations in this fixture but keeps the failure visible with less memory.
 
 The four registry workflows together use four calls versus nine at baseline. Enabled schema JSON grew by 1,639 bytes. Actual token usage, cache effects and model turns depend on the provider and workload. The timing data excludes model and network latency.
+
+## Editing repeated or whitespace-sensitive lines
+
+By default, exact text wins. If matching fails, single-target rules can match unique whole lines with trailing whitespace differences or consistent indentation changes. Keep the relative indentation of the replacement. Check the resulting diff, especially for indentation-sensitive code and multiline strings. A failed match can show an escaped comparison of the first difference in the closest block. Ambiguous locations are withheld.
+
+For repeated lines or when preserving precise indentation matters, call `read` with `{"path":"a.go","offset":4,"limit":3,"anchors":true}`. Copy the references before the tabs into an anchored `edit`. For example, using illustrative references:
+
+```json
+{"path":"a.go","anchors":true,"old_text":"4#0123456789abcdef0123..6#fedcba9876543210fedc","new_text":"\treturn nil"}
+```
+
+A single reference selects one whole line. Two references separated by `..` select an inclusive range. Provide the desired indentation. A nonempty replacement inherits a final line break if the selected range had one. Empty text deletes the selected lines. With `additional_edits`, use references from the same snapshot for every rule. Overlaps and `replace_all` are rejected.
+
+The reference checks the resolved path and raw bytes through the selected line. After a change at or before the end of the range, read again. Changes later in the file do not invalidate earlier references. This check runs against the snapshot read by the edit tool and cannot prevent another process writing afterward.

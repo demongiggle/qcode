@@ -15,6 +15,7 @@ func (r *Registry) edit(ctx context.Context, arguments json.RawMessage) (string,
 }
 
 type editRule struct {
+	span    *editMatch
 	OldText string  `json:"old_text"`
 	NewText *string `json:"new_text"`
 }
@@ -24,6 +25,7 @@ func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) 
 		Path string `json:"path"`
 		editRule
 		Additional []editRule `json:"additional_edits"`
+		Anchors    bool       `json:"anchors"`
 		ReplaceAll bool       `json:"replace_all"`
 	}
 	if err := decode(arguments, &args); err != nil {
@@ -45,6 +47,16 @@ func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) 
 	data, err := r.readFile(path)
 	if err != nil {
 		return ExecutionResult{}, err
+	}
+	if args.Anchors {
+		if args.ReplaceAll {
+			return ExecutionResult{}, errors.New("anchors cannot use replace_all")
+		}
+		rules := append([]editRule{args.editRule}, args.Additional...)
+		if err := bindAnchors(data, path, rules); err != nil {
+			return ExecutionResult{}, err
+		}
+		args.editRule, args.Additional = rules[0], rules[1:]
 	}
 	updated, tolerance, err := applyRules(data, args.editRule, args.Additional, args.ReplaceAll)
 	if err != nil {
@@ -86,6 +98,11 @@ func applyRules(data []byte, first editRule, extra []editRule, all bool) ([]byte
 	for i, rule := range append([]editRule{first}, extra...) {
 		if batch && (rule.OldText == "" || rule.NewText == nil) {
 			return nil, 0, fmt.Errorf("rule %d requires nonempty old_text and explicit new_text", i+1)
+		}
+		if rule.span != nil {
+			m := *rule.span
+			changes = append(changes, change{m, anchoredText(*rule.NewText, data[m.start:m.end]), i + 1})
+			continue
 		}
 		matches, tol := locateEditMatches(data, rule.OldText)
 		if len(matches) == 0 && !all {
