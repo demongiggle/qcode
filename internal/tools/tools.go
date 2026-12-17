@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"math"
@@ -108,15 +109,17 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 		"max_results": integerProperty(prompt.WebResultsParameter),
 	}, "query")}, r.webSearch)
 	r.add(llm.Tool{Name: "read", Description: prompt.ReadTool, Parameters: objectSchema(map[string]any{
-		"path":   stringProperty(prompt.PathParameter),
-		"offset": integerProperty(prompt.OffsetParameter),
-		"limit":  integerProperty(prompt.LimitParameter),
+		"path":    stringProperty(prompt.PathParameter),
+		"anchors": booleanProperty("Prefix lines with references for anchored edits"),
+		"offset":  integerProperty(prompt.OffsetParameter),
+		"limit":   integerProperty(prompt.LimitParameter),
 	}, "path")}, r.read)
 	r.add(llm.Tool{Name: "write", Description: prompt.WriteTool, Parameters: objectSchema(map[string]any{
 		"path": stringProperty(prompt.PathParameter), "content": stringProperty(prompt.ContentParameter),
 	}, "path", "content")}, r.write)
 	r.add(llm.Tool{Name: "edit", Description: prompt.EditTool, Parameters: objectSchema(map[string]any{
 		"path": stringProperty(prompt.PathParameter), "old_text": stringProperty(prompt.OldTextParameter), "new_text": stringProperty(prompt.NewTextParameter),
+		"anchors":          booleanProperty("Use read references in every old_text: one ref or first..last inclusive. Replaces whole lines. Empty new_text deletes. No replace_all."),
 		"additional_edits": map[string]any{"type": "array", "maxItems": 15, "items": objectSchema(map[string]any{"old_text": stringProperty("Unique original text"), "new_text": stringProperty("Replacement")}, "old_text", "new_text")},
 		"replace_all":      booleanProperty(prompt.ReplaceAllParameter),
 	}, "path", "old_text", "new_text")}, r.edit)
@@ -698,6 +701,11 @@ func (r *Registry) readAt(ctx context.Context, path string, args readArgs, expec
 	}
 	var out strings.Builder
 	scanner := textScanner(file)
+	var h hash.Hash
+	if args.Anchors {
+		h = anchorHash(path)
+		scanner.Split(rawLine)
+	}
 	number, emitted := 0, 0
 	for scanner.Scan() {
 		number++
@@ -707,10 +715,19 @@ func (r *Registry) readAt(ctx context.Context, path string, args readArgs, expec
 		if strings.IndexByte(scanner.Text(), 0) >= 0 {
 			return "", errors.New("file appears to be binary; use view_image for supported image files")
 		}
+		if h != nil {
+			h.Write(scanner.Bytes())
+		}
 		if number < offset {
 			continue
 		}
-		line := fmt.Sprintf("%6d\t%s\n", number, scanner.Text())
+		var line string
+		if h != nil {
+			body, _ := splitLineEOL(scanner.Text())
+			line = lineRef(h, number) + "\t" + body + "\n"
+		} else {
+			line = fmt.Sprintf("%6d\t%s\n", number, scanner.Text())
+		}
 		if emitted >= limit || out.Len()+len(line) > maxOutput-512 && emitted > 0 {
 			fmt.Fprintf(&out, "[use offset=%d to continue]\n", number)
 			return out.String(), nil

@@ -15,10 +15,11 @@ type pathArgs struct {
 }
 
 type readArgs struct {
-	Path   string          `json:"path"`
-	Offset flexibleInteger `json:"offset"`
-	Line   flexibleInteger `json:"line"` // qcode 0.1 compatibility.
-	Limit  flexibleInteger `json:"limit"`
+	Anchors bool            `json:"anchors"`
+	Path    string          `json:"path"`
+	Offset  flexibleInteger `json:"offset"`
+	Line    flexibleInteger `json:"line"` // qcode 0.1 compatibility.
+	Limit   flexibleInteger `json:"limit"`
 }
 
 type searchArgs struct {
