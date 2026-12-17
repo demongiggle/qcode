@@ -15,3 +15,18 @@ The fixture uses one five-line test file two levels deep and 64 generated Go fil
 | 169 | find | 1 | 17 | 7137 | 60155 | 11086 | 202 |
 | 170 | context | 1 | 134 | 7292 | 35118 | 71214 | 73 |
 | 171 | edit | 1 | 24 | 7756 | 159780 | 5450 | 81 |
+| 172 | log | 0 | 8179 | 7972 | 6718 | 22755 | 7 |
+| final | find | 1 | 17 | 7972 | 63525 | 11079 | 202 |
+| final | scope | 1 | 26 | 7972 | 37265 | 71068 | 78 |
+| final | context | 1 | 134 | 7972 | 36323 | 71361 | 73 |
+| final | edit | 1 | 24 | 7972 | 139189 | 5451 | 81 |
+| final | log | 0 | 8179 | 7972 | 6256 | 22753 | 7 |
+
+## Choosing options
+
+- To find paths, use `list` with `{"recursive":true,"include":"*_test.go","exclude_dirs":[".cache"]}`. A recursive walk costs more than following an already known path in this fixture. It avoids two scripted calls when discovering a file.
+- To see nearby code, use `search` with `{"pattern":"needle","include":"*.go","exclude_dirs":[".cache"],"context_lines":2}`. The fixture returns 134 bytes versus 86 for search plus read and 26 for the bare scoped hit. Repeating paths helps locate lines but adds bytes. Keep filters and context settings when passing the next offset.
+- To edit one file, use `edit` with `{"path":"a.txt","old_text":"one","new_text":"ONE","additional_edits":[{"old_text":"two","new_text":"TWO"}]}`. Validation precedes one write. This does not protect against concurrent external changes or interrupted writes.
+- For a verbose build, use `shell` with `{"command":"go test ./...","output_mode":"head_tail","max_output_bytes":8192}`. Split mode keeps roughly one quarter from the beginning and the rest from the end. Use `tail` when only final diagnostics matter. Explicit budgets include the omission notice. Without either option the existing 64 KiB prefix behavior is unchanged. Capture adds two allocations in this fixture but keeps the failure visible with less memory.
+
+The four registry workflows together use four calls versus nine at baseline. Enabled schema JSON grew by 1,639 bytes. Actual token usage, cache effects and model turns depend on the provider and workload. The timing data excludes model and network latency.
