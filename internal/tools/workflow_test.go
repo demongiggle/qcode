@@ -72,9 +72,7 @@ func (w *workflow) run(t testing.TB, name string) {
 			check(strings.Contains(s, word))
 		}
 	case "edit":
-		for _, word := range []string{"one", "two", "four"} {
-			call("edit", fmt.Sprintf(`{"path":"src/pkg/a_test.go","old_text":"%s","new_text":"%s"}`, word, strings.ToUpper(word)))
-		}
+		call("edit", `{"path":"src/pkg/a_test.go","old_text":"one","new_text":"ONE","additional_edits":[{"old_text":"two","new_text":"TWO"},{"old_text":"four","new_text":"FOUR"}]}`)
 		data, err := os.ReadFile(filepath.Join(w.r.root, "src/pkg/a_test.go"))
 		check(err == nil && string(data) == "ONE\nTWO\nneedle\nFOUR\nfive\n")
 	case "log":
@@ -232,5 +230,63 @@ func TestSearchWindows(t *testing.T) {
 	s = pairedRead(t, r, "search", `{"path":"src","pattern":"hit","context_lines":1}`)
 	if len(s) > maxOutput || !strings.Contains(s, fmt.Sprintf("offset=%d;", strings.Count(s, ":> hit"))) {
 		t.Fatal(len(s))
+	}
+}
+
+func TestBatchValidation(t *testing.T) {
+	r := fixture(t).r
+	for _, rule := range []string{
+		`{"old_text":"absent","new_text":"new"}`,
+		`{"old_text":"changed","new_text":"later"}`,
+		`{"old_text":"one","new_text":"duplicate"}`,
+		`{"old_text":"ne","new_text":"overlap"}`,
+		`{"old_text":"o","new_text":"ambiguous"}`,
+		`{"old_text":"two"}`,
+	} {
+		result, err := r.editDetailed(context.Background(), json.RawMessage(`{"path":"src/pkg/a_test.go","old_text":"one","new_text":"changed","additional_edits":[`+rule+`]}`))
+		if err == nil || !strings.Contains(err.Error(), "rule 2") || len(result.ChangedFiles) != 0 || result.Diff != "" {
+			t.Fatal(rule, result, err)
+		}
+		data, err := os.ReadFile(filepath.Join(r.root, "src/pkg/a_test.go"))
+		if err != nil || string(data) != source {
+			t.Fatal(err, string(data))
+		}
+	}
+}
+func TestBatchOrder(t *testing.T) {
+	r := fixture(t).r
+	path := filepath.Join(r.root, "f")
+	if err := os.WriteFile(path, []byte("ab零\r\nend\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.editDetailed(context.Background(), json.RawMessage(`{"path":"f","old_text":"零\n","new_text":"三\n","additional_edits":[{"old_text":"a","new_text":""},{"old_text":"b","new_text":"B"}]}`))
+	if err != nil || len(result.ChangedFiles) != 1 || result.Diff == "" {
+		t.Fatal(result, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "B三\r\nend\n" {
+		t.Fatal(err, string(data))
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal(info, err)
+	}
+}
+
+func TestBatchLimits(t *testing.T) {
+	r := fixture(t).r
+	rule := map[string]string{"old_text": "two", "new_text": "TWO"}
+	for _, tc := range []struct {
+		count int
+		all   bool
+	}{{16, false}, {1, true}} {
+		var extra []map[string]string
+		for i := 0; i < tc.count; i++ {
+			extra = append(extra, rule)
+		}
+		_, err := call(t, r, "edit", map[string]any{"path": "src/pkg/a_test.go", "old_text": "one", "new_text": "ONE", "additional_edits": extra, "replace_all": tc.all})
+		if err == nil || !strings.Contains(err.Error(), "additional_edits") {
+			t.Fatal(err)
+		}
 	}
 }

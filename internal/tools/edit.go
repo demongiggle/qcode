@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 )
 
 func (r *Registry) edit(ctx context.Context, arguments json.RawMessage) (string, error) {
@@ -13,12 +14,17 @@ func (r *Registry) edit(ctx context.Context, arguments json.RawMessage) (string,
 	return result.Output, err
 }
 
+type editRule struct {
+	OldText string  `json:"old_text"`
+	NewText *string `json:"new_text"`
+}
+
 func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) (ExecutionResult, error) {
 	var args struct {
-		Path       string `json:"path"`
-		OldText    string `json:"old_text"`
-		NewText    string `json:"new_text"`
-		ReplaceAll bool   `json:"replace_all"`
+		Path string `json:"path"`
+		editRule
+		Additional []editRule `json:"additional_edits"`
+		ReplaceAll bool       `json:"replace_all"`
 	}
 	if err := decode(arguments, &args); err != nil {
 		return ExecutionResult{}, err
@@ -26,7 +32,10 @@ func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) 
 	if err := ctx.Err(); err != nil {
 		return ExecutionResult{}, err
 	}
-	if args.OldText == "" {
+	if len(args.Additional) > 15 || len(args.Additional) > 0 && args.ReplaceAll {
+		return ExecutionResult{}, errors.New("additional_edits accepts up to 15 rules and cannot use replace_all")
+	}
+	if len(args.Additional) == 0 && args.OldText == "" {
 		return ExecutionResult{}, errors.New("old_text must not be empty")
 	}
 	path, err := r.resolveForWrite(ctx, args.Path)
@@ -37,29 +46,7 @@ func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) 
 	if err != nil {
 		return ExecutionResult{}, err
 	}
-	matches, tolerance := locateEditMatches(data, args.OldText)
-	if len(matches) == 0 {
-		return ExecutionResult{}, missingOldTextError(data, args.OldText)
-	}
-	if len(matches) > 1 && !args.ReplaceAll {
-		return ExecutionResult{}, fmt.Errorf("old_text must occur exactly once; found %d occurrences; include more surrounding lines to select one, or set replace_all=true", len(matches))
-	}
-	base := args.NewText
-	if tolerance&editTolerateGutter != 0 {
-		base = stripGutters(base)
-	}
-	replacements := make([][]byte, 0, len(matches))
-	for _, match := range matches {
-		replacement := []byte(base)
-		if tolerance != 0 {
-			// A tolerated mismatch means the model could not see the file's
-			// real line endings, so align new_text with each matched span
-			// rather than with the first one.
-			replacement = withLineEnding(base, lineEndingAt(data, match.start))
-		}
-		replacements = append(replacements, replacement)
-	}
-	updated, err := spliceMatches(data, matches, replacements)
+	updated, tolerance, err := applyRules(data, args.editRule, args.Additional, args.ReplaceAll)
 	if err != nil {
 		return ExecutionResult{}, err
 	}
@@ -83,4 +70,64 @@ func editNoteSuffix(note string) string {
 		return ""
 	}
 	return " (" + note + ")"
+}
+
+// All spans refer to the same original bytes. Never resolve a rule against
+// the output of another replacement.
+func applyRules(data []byte, first editRule, extra []editRule, all bool) ([]byte, editTolerance, error) {
+	type change struct {
+		editMatch
+		text []byte
+		rule int
+	}
+	var changes []change
+	var tolerance editTolerance
+	batch := len(extra) > 0
+	for i, rule := range append([]editRule{first}, extra...) {
+		if batch && (rule.OldText == "" || rule.NewText == nil) {
+			return nil, 0, fmt.Errorf("rule %d requires nonempty old_text and explicit new_text", i+1)
+		}
+		matches, tol := locateEditMatches(data, rule.OldText)
+		if len(matches) == 0 {
+			err := missingOldTextError(data, rule.OldText)
+			if batch {
+				err = fmt.Errorf("rule %d: %w", i+1, err)
+			}
+			return nil, 0, err
+		}
+		if len(matches) > 1 && !all {
+			if batch {
+				return nil, 0, fmt.Errorf("rule %d: old_text must occur exactly once; found %d occurrences", i+1, len(matches))
+			}
+			return nil, 0, fmt.Errorf("old_text must occur exactly once; found %d occurrences; include more surrounding lines to select one, or set replace_all=true", len(matches))
+		}
+		tolerance |= tol
+		base := ""
+		if rule.NewText != nil {
+			base = *rule.NewText
+		}
+		if tol&editTolerateGutter != 0 {
+			base = stripGutters(base)
+		}
+		for _, m := range matches {
+			text := []byte(base)
+			if tol != 0 {
+				text = withLineEnding(base, lineEndingAt(data, m.start))
+			}
+			changes = append(changes, change{m, text, i + 1})
+		}
+	}
+	if batch {
+		sort.Slice(changes, func(i, j int) bool { return changes[i].start < changes[j].start })
+	}
+	spans := make([]editMatch, len(changes))
+	replacements := make([][]byte, len(changes))
+	for i, c := range changes {
+		if i > 0 && changes[i-1].end > c.start {
+			return nil, 0, fmt.Errorf("rule %d overlaps rule %d", c.rule, changes[i-1].rule)
+		}
+		spans[i], replacements[i] = c.editMatch, c.text
+	}
+	updated, err := spliceMatches(data, spans, replacements)
+	return updated, tolerance, err
 }
