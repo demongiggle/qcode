@@ -20,10 +20,18 @@ const (
 	editTolerateGutter editTolerance = 1 << iota
 	editTolerateLineEndings
 	editTolerateTrailing
+	editTolerateIndent
 )
 
 // note describes a tolerated difference for the tool output.
 func (t editTolerance) note() string {
+	if t&editTolerateIndent != 0 {
+		note := "matched with indentation adjustment"
+		if other := (t &^ editTolerateIndent).note(); other != "" {
+			note += "; " + other
+		}
+		return note
+	}
 	if t&editTolerateTrailing != 0 {
 		note := "matched ignoring trailing whitespace"
 		if other := (t &^ editTolerateTrailing).note(); other != "" {

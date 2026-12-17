@@ -89,7 +89,10 @@ func applyRules(data []byte, first editRule, extra []editRule, all bool) ([]byte
 		}
 		matches, tol := locateEditMatches(data, rule.OldText)
 		if len(matches) == 0 && !all {
-			matches, tol = spaceMatches(data, rule.OldText)
+			matches, tol = spaceMatches(data, rule.OldText, false)
+			if len(matches) == 0 {
+				matches, tol = spaceMatches(data, rule.OldText, true)
+			}
 			if len(matches) > 1 {
 				return nil, 0, fmt.Errorf("rule %d: ambiguous whitespace match (%d occurrences); include more surrounding lines", i+1, len(matches))
 			}
@@ -116,6 +119,17 @@ func applyRules(data []byte, first editRule, extra []editRule, all bool) ([]byte
 			base = stripGutters(base)
 		}
 		for _, m := range matches {
+			if tol&editTolerateIndent != 0 {
+				old := rule.OldText
+				if tol&editTolerateGutter != 0 {
+					old = stripGutters(old)
+				}
+				adjusted, ok := adjustIndent(old, string(data[m.start:m.end]), base)
+				if !ok {
+					return nil, 0, fmt.Errorf("rule %d: inconsistent indentation; %w", i+1, missingOldTextError(data, rule.OldText))
+				}
+				base = adjusted
+			}
 			text := []byte(base)
 			if tol != 0 {
 				text = withLineEnding(base, lineEndingAt(data, m.start))
