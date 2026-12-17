@@ -30,6 +30,16 @@ func NewGroup(out io.Writer) io.Writer {
 	return out
 }
 
+// NewSubGroup creates an inline group for a sub-action belonging to the
+// preceding parent activity (for example, one call in a parallel batch).
+// Ordinary writers retain their plain output behavior.
+func NewSubGroup(out io.Writer) io.Writer {
+	if writer, ok := out.(interface{ NewSubActionGroup() io.Writer }); ok && Grouped(out) {
+		return writer.NewSubActionGroup()
+	}
+	return NewGroup(out)
+}
+
 // PrintNotice lets interactive displays present a notice as a distinct group.
 // Ordinary writers retain their plain line of output.
 func PrintNotice(out io.Writer, message string) {

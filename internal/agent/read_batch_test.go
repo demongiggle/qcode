@@ -95,7 +95,8 @@ func TestReadBatchFieldNotes(t *testing.T) {
 	}}
 	m := NewAgentManager(context.Background(), 2)
 	defer m.Shutdown()
-	a := New(p, "fixture", m.WrapToolset("main", registry, true), trace.New(io.Discard, false), io.Discard, 6)
+	var traceOut bytes.Buffer
+	a := New(p, "fixture", m.WrapToolset("main", registry, true), trace.New(&traceOut, false), io.Discard, 6)
 	var progress []string
 	a.progressRecorder = func(event *session.Progress) {
 		if event != nil && strings.HasPrefix(event.Summary, "Parallel ") {
@@ -112,18 +113,38 @@ func TestReadBatchFieldNotes(t *testing.T) {
 	if len(progress) != 1 || progress[0] != "Parallel Read + List + Search + View Image (6 calls)" {
 		t.Fatalf("parallel progress: %q", progress)
 	}
-	if len(activities) != len(calls)+5 {
+	if len(activities) != len(calls)+6 {
 		t.Fatalf("unexpected activities: %+v", activities)
 	}
-	for i, event := range activities {
-		if strings.HasPrefix(event.Summary, "Parallel ") != (i < len(calls)) {
-			t.Errorf("unexpected batch label at %d: %q", i, event.Summary)
+	if got := activities[0]; got.Action != "parallel" || got.Summary != "Parallel (6 calls)" || got.Success {
+		t.Errorf("parallel parent activity = %+v", got)
+	}
+	for i, event := range activities[1:] {
+		if strings.HasPrefix(event.Summary, "Parallel ") {
+			t.Errorf("unexpected repeated Parallel prefix at %d: %q", i+1, event.Summary)
 		}
 	}
-	for i, want := range []string{"Parallel Read alpha.txt", "Parallel List .", `Parallel Search workspace for "NEEDS_REVIEW"`, "Parallel View Image north.png"} {
-		if got := activities[i]; got.Action != calls[i].Name || got.Summary != want {
-			t.Errorf("activity %d = %+v, want %q", i, got, want)
+	for i, want := range []string{"Read alpha.txt", "List .", `Search workspace for "NEEDS_REVIEW"`, "View Image north.png", "View Image south.png", "Read missing.txt"} {
+		if got := activities[i+1]; got.Action != calls[i].Name || got.Summary != want {
+			t.Errorf("activity %d = %+v, want %q", i+1, got, want)
 		}
+	}
+	rendered := traceOut.String()
+	for _, want := range []string{
+		"✓ Parallel (6 calls)",
+		"\n  • Read alpha.txt",
+		"\n  • List .",
+		"\n  • Search workspace for \"NEEDS_REVIEW\"",
+		"\n  • View Image north.png",
+		"\n  • View Image south.png",
+		"\n  ✗ Read missing.txt",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("trace output missing %q:\n%s", want, rendered)
+		}
+	}
+	if strings.Contains(rendered, "Parallel Read") || strings.Contains(rendered, "Parallel List") || strings.Contains(rendered, "Parallel Search") || strings.Contains(rendered, "Parallel View Image") {
+		t.Errorf("trace output repeated Parallel prefix:\n%s", rendered)
 	}
 	if len(p.requests) != 5 {
 		t.Fatalf("requests=%d", len(p.requests))

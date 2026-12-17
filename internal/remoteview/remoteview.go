@@ -27,9 +27,10 @@ var (
 // CompactRow references the corresponding detailed line. Label replaces the
 // line for a collapsed action and otherwise the browser reuses its text.
 type CompactRow struct {
-	Index int    `json:"index"`
-	Label string `json:"label,omitempty"`
-	Tone  string `json:"tone,omitempty"`
+	Index     int    `json:"index"`
+	Label     string `json:"label,omitempty"`
+	Tone      string `json:"tone,omitempty"`
+	SubAction bool   `json:"sub_action,omitempty"`
 }
 
 // AgentView is a transport-safe snapshot of one agent tab.

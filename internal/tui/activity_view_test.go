@@ -29,63 +29,212 @@ func activityText(u *UI) string {
 func TestParallelActivityViews(t *testing.T) {
 	u, _ := persistenceUI(t)
 	u.view.fixedInput = true
+	u.view.unicode = true
 	logger := trace.NewAnimated(u.views["main"].display, false)
 	logger.SetVerbose(true)
-	for _, item := range []struct{ action, label string }{
-		{"list", "Parallel List src/"},
-		{"read", "Parallel Read a.go"},
-		{"read", "Parallel Read b.go"},
-		{"read", "Read c.go"},
+	logger.StartActivity(trace.Activity{Action: "parallel", Start: "Parallel (5 calls)", Completed: "Parallel (5 calls)"}).End(nil)
+	for _, item := range []struct {
+		action, label string
+		sub           bool
+	}{
+		{"list", "List src/", true},
+		{"read", "Read a.go", true},
+		{"search", `Search workspace for "foo"`, true},
+		{"read", "Read b.go", true},
+		{"view_image", "View Image north.png", true},
+		{"read", "Read c.go", false},
 	} {
-		span := logger.StartActivity(trace.Activity{Action: item.action, Start: item.label, Completed: item.label})
+		span := logger.StartActivity(trace.Activity{Action: item.action, Start: item.label, Completed: item.label, SubAction: item.sub})
 		span.EndWithOutput(nil, "sample output")
 	}
-	if got := activityText(u); got != "  ▸ Parallel List src/\n  ▸ Parallel Read a.go, b.go\n  ▸ Read c.go" {
-		t.Fatalf("simple view: %q", got)
+	wantCompact := strings.Join([]string{
+		"  ▸ Parallel (5 calls)",
+		"    • List src/",
+		"    • Read a.go, b.go",
+		`    • Search workspace for "foo"`,
+		"    • View Image north.png",
+		"  ▸ Read c.go",
+	}, "\n")
+	if got := activityText(u); got != wantCompact {
+		t.Fatalf("simple view:\ngot:\n%s\nwant:\n%s", got, wantCompact)
 	}
+
+	u.view.unicode = false
+	wantASCII := strings.Join([]string{
+		"  > Parallel (5 calls)",
+		"    - List src/",
+		"    - Read a.go, b.go",
+		`    - Search workspace for "foo"`,
+		"    - View Image north.png",
+		"  > Read c.go",
+	}, "\n")
+	if got := activityText(u); got != wantASCII {
+		t.Fatalf("ascii view:\ngot:\n%s\nwant:\n%s", got, wantASCII)
+	}
+	u.view.unicode = true
+
+	// Browser remote presentation carries sub_action flags and grouped labels.
+	remote := u.RemotePresentation()
+	var mainCompact []RemoteCompactRow
+	for _, view := range remote.Views {
+		if view.ID == "main" && view.CompactRows != nil {
+			for _, row := range *view.CompactRows {
+				if row.Label != "" {
+					mainCompact = append(mainCompact, row)
+				}
+			}
+		}
+	}
+	wantRemote := []struct {
+		label string
+		sub   bool
+	}{
+		{"Parallel (5 calls)", false},
+		{"List src/", true},
+		{"Read a.go, b.go", true},
+		{`Search workspace for "foo"`, true},
+		{"View Image north.png", true},
+		{"Read c.go", false},
+	}
+	if len(mainCompact) != len(wantRemote) {
+		t.Fatalf("remote compact rows = %+v, want %d", mainCompact, len(wantRemote))
+	}
+	for i, want := range wantRemote {
+		if mainCompact[i].Label != want.label || mainCompact[i].SubAction != want.sub {
+			t.Errorf("remote row %d = %+v, want label=%q sub=%v", i, mainCompact[i], want.label, want.sub)
+		}
+	}
+
+	// Session persistence preserves sub_action marks across save/restore.
+	data, err := json.Marshal(u.snapshotPresentation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, _ := persistenceUI(t)
+	if err := restored.RestorePresentation(data); err != nil {
+		t.Fatal(err)
+	}
+	restored.view.fixedInput = true
+	restored.view.unicode = true
+	if got := activityText(restored); got != wantCompact {
+		t.Fatalf("restored parallel view:\ngot:\n%s\nwant:\n%s", got, wantCompact)
+	}
+
 	u.termView().ToggleActivityDetails()
 	got := activityText(u)
-	if !strings.Contains(got, "Parallel List src/") || !strings.Contains(got, "Parallel Read a.go") ||
-		!strings.Contains(got, "Parallel Read b.go") || strings.Count(got, "sample output") != 4 {
-		t.Fatalf("detail view: %q", got)
+	for _, want := range []string{
+		"✓ Parallel (5 calls)",
+		"  • List src/",
+		"  • Read a.go",
+		"  • Read b.go",
+		`  • Search workspace for "foo"`,
+		"  • View Image north.png",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("detail view missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "sample output") != 6 {
+		t.Fatalf("detail view sample output count = %d:\n%s", strings.Count(got, "sample output"), got)
+	}
+	if strings.Contains(got, "Parallel Read") || strings.Contains(got, "Parallel List") {
+		t.Fatalf("detail view repeated Parallel prefix:\n%s", got)
 	}
 }
 
 func TestCompactParallelTargets(t *testing.T) {
 	u, _ := persistenceUI(t)
 	u.view.fixedInput = true
+	u.view.unicode = true
 	u.view.width = 80
 	logger := trace.NewAnimated(u.views["main"].display, false)
 	for _, item := range []struct{ action, prefix string }{
-		{"read", "Parallel Read "},
-		{"list", "Parallel List "},
-		{"search", "Parallel Search workspace for "},
-		{"view_image", "Parallel View Image "},
+		{"read", "Read "},
+		{"list", "List "},
+		{"search", "Search workspace for "},
+		{"view_image", "View Image "},
 	} {
+		logger.StartActivity(trace.Activity{Action: "parallel", Start: "Parallel (6 calls)", Completed: "Parallel (6 calls)"}).End(nil)
 		for _, target := range []string{"one", "two", "two", "three", "four", "five"} {
 			label := item.prefix + target
-			logger.StartActivity(trace.Activity{Action: item.action, Start: label, Completed: label}).End(nil)
+			logger.StartActivity(trace.Activity{Action: item.action, Start: label, Completed: label, SubAction: true}).End(nil)
 		}
-		if got := activityText(u); !strings.HasSuffix(got, item.prefix+"one, two, three, four, …") {
+		if got := activityText(u); !strings.HasSuffix(got, "    • "+item.prefix+"one, two, three, four, …") {
 			t.Fatalf("%s grouping: %q", item.action, got)
 		}
 	}
-	u.view.width = 34
-	if got := activityText(u); !strings.HasPrefix(got, "  ▸ Parallel Read one, two, …\n") {
+	// Separate parallel batches keep distinct parent headers.
+	if got := activityText(u); strings.Count(got, "  ▸ Parallel (6 calls)") != 4 {
+		t.Fatalf("expected 4 parallel batch headers, got:\n%s", got)
+	}
+	u.view.width = 28
+	if got := activityText(u); !strings.HasPrefix(got, "  ▸ Parallel (6 calls)\n    • Read one, two, …\n") {
 		t.Fatalf("narrow view: %q", got)
+	}
+}
+
+func TestParallelBatchFailureAndHintPlacement(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	u.view.unicode = true
+	u.view.width = 80
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	logger.StartActivity(trace.Activity{Action: "parallel", Start: "Parallel (4 calls)", Completed: "Parallel (4 calls)"}).End(nil)
+	logger.StartActivity(trace.Activity{Action: "list", Start: "List src/", Completed: "List src/", SubAction: true}).End(nil)
+	logger.StartActivity(trace.Activity{Action: "read", Start: "Read missing.go", Completed: "Read missing.go", SubAction: true}).End(errors.New("no such file"))
+	logger.StartActivity(trace.Activity{Action: "read", Start: "Read a.go", Completed: "Read a.go", SubAction: true}).End(nil)
+	logger.StartActivity(trace.Activity{Action: "read", Start: "Read b.go", Completed: "Read b.go", SubAction: true}).End(nil)
+
+	u.view.mu.Lock()
+	var processingLines []string
+	for _, line := range u.termView().DisplaySnapshotLocked(true).lines {
+		if text := plainHistoryText(line.text); text != "" {
+			processingLines = append(processingLines, text)
+		}
+	}
+	u.view.mu.Unlock()
+	if len(processingLines) != 4 {
+		t.Fatalf("lines = %q", processingLines)
+	}
+	if processingLines[0] != "  ▸ Parallel (4 calls)" ||
+		processingLines[1] != "    • List src/" ||
+		!strings.HasPrefix(processingLines[2], "  ✗ Read missing.go: no such file") ||
+		processingLines[3] != "    • Read a.go, b.go  ctrl+o details" {
+		t.Fatalf("parallel failure/hint layout = %q", processingLines)
+	}
+}
+
+func TestLegacyParallelMarksStillGroup(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	u.view.unicode = true
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	for _, item := range []struct{ action, label string }{
+		{"list", "Parallel List src/"},
+		{"read", "Parallel Read a.go"},
+		{"read", "Parallel Read b.go"},
+		{"read", "Read c.go"},
+	} {
+		logger.StartActivity(trace.Activity{Action: item.action, Start: item.label, Completed: item.label}).End(nil)
+	}
+	if got := activityText(u); got != "  ▸ Parallel List src/\n  ▸ Parallel Read a.go, b.go\n  ▸ Read c.go" {
+		t.Fatalf("legacy parallel view: %q", got)
 	}
 }
 
 func TestParallelActivityWidth(t *testing.T) {
 	targets := []string{"config.go", "foo.go", "very-long-filename.go"}
-	if got := parallelActivityLabel("Parallel Read ", targets, 35, false); got != "Parallel Read config.go, ..." {
-		t.Fatalf("narrow ASCII row: %q", got)
+	if got := parallelActivityLabel("Read ", targets, 26, false); got != "Read config.go, ..." {
+		t.Fatalf("narrow ASCII sub-row: %q", got)
 	}
-	if got := parallelActivityLabel("Parallel Read ", targets, 36, false); got != "Parallel Read config.go, foo.go, ..." {
-		t.Fatalf("ASCII row: %q", got)
+	if got := parallelActivityLabel("Read ", targets, 27, false); got != "Read config.go, foo.go, ..." {
+		t.Fatalf("ASCII sub-row: %q", got)
 	}
-	if got := parallelActivityLabel("Parallel Read ", []string{"中文檔案.go"}, 19, true); got != "Parallel Read 中文…" {
+	if got := parallelActivityLabel("Read ", []string{"中文檔案.go"}, 10, true); got != "Read 中文…" {
 		t.Fatalf("wide characters: %q", got)
+	}
+	if got := parallelActivityLabel("Parallel Read ", targets, 35, false); got != "Parallel Read config.go, ..." {
+		t.Fatalf("legacy narrow ASCII row: %q", got)
 	}
 }
 

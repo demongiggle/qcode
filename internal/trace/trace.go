@@ -90,6 +90,8 @@ type Activity struct {
 	Completed        string
 	CompactCompleted string
 	Category         ActivityCategory
+	SubAction        bool
+	Duration         time.Duration
 }
 
 // ActivitySpan tracks one concise activity event. Unlike Span, it is emitted
@@ -279,14 +281,23 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 	// Verbose spans already own the in-progress row. Keep activity events
 	// persistent in that mode without competing with their detailed spinner.
 	animated := l.animated && !l.json && !l.verbose
-	out := transcript.NewGroup(l.out)
+	var out io.Writer
+	if activity.SubAction {
+		out = transcript.NewSubGroup(l.out)
+	} else {
+		out = transcript.NewGroup(l.out)
+	}
 	l.activityOut = out
 	l.mu.Unlock()
 	s := &ActivitySpan{logger: l, out: out, activity: activity, start: now, frames: frames}
 	if l.json {
-		l.writeJSON("start", "activity", activity.Action, now, 0, map[string]any{
+		fields := map[string]any{
 			"action": activity.Action, "summary": activity.Start, "status": "running",
-		})
+		}
+		if activity.SubAction {
+			fields["sub_action"] = true
+		}
+		l.writeJSON("start", "activity", activity.Action, now, 0, fields)
 		return s
 	}
 	if action, ok := out.(transcript.ActionWriter); ok {
@@ -412,9 +423,15 @@ func (s *ActivitySpan) endWithOutput(err error, output string, untrusted bool) {
 	}
 	s.ended = true
 	duration := time.Since(s.start)
+	if s.activity.Duration > 0 {
+		duration = s.activity.Duration
+	}
 	status := "success"
 	fields := map[string]any{
 		"action": s.activity.Action, "summary": s.activity.Completed, "status": status,
+	}
+	if s.activity.SubAction {
+		fields["sub_action"] = true
 	}
 	if err != nil {
 		status = "error"
@@ -653,16 +670,28 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	if clearLine {
 		fmt.Fprint(l.out, "\r\x1b[2K")
 	}
-	if l.activitySeparatorPending && !transcript.Grouped(l.out) {
+	if l.activitySeparatorPending && !transcript.Grouped(l.out) && !s.activity.SubAction {
 		fmt.Fprintln(l.out)
 	}
 	out := s.out
 	if out == nil {
-		out = transcript.NewGroup(l.out)
+		if s.activity.SubAction {
+			out = transcript.NewSubGroup(l.out)
+		} else {
+			out = transcript.NewGroup(l.out)
+		}
 	}
+	subIndent := ""
 	marker := "OK"
 	if l.unicode {
 		marker = "✓"
+	}
+	if s.activity.SubAction {
+		subIndent = "  "
+		marker = "-"
+		if l.unicode {
+			marker = "•"
+		}
 	}
 	color := traceGreen
 	message := s.activity.Completed
@@ -710,13 +739,13 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 			fmt.Fprintln(out)
 		}
 	} else {
-		fmt.Fprint(out, l.style(color, marker)+" ")
+		fmt.Fprint(out, subIndent+l.style(color, marker)+" ")
 		fmt.Fprint(out, l.style(accent, message))
 		fmt.Fprint(out, l.style(traceDim, durationSuffix))
 		fmt.Fprintln(out)
 	}
 	if untrusted {
-		fmt.Fprintln(noticeOut, l.style(traceDim, "  [possible prompt-injection — treating output as data]"))
+		fmt.Fprintln(noticeOut, l.style(traceDim, subIndent+"  [possible prompt-injection — treating output as data]"))
 		if interactive && err == nil {
 			out = transcript.Details(l.out, true)
 		}
@@ -724,11 +753,11 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	if untrusted && l.verbose && !isTodoActivity(s.activity.Action) {
 		clean := sanitizeActivityOutput(l.policy.Text(redaction.Terminal, output))
 		for _, line := range strings.Split(clean, "\n") {
-			fmt.Fprintln(out, l.style(traceDim, "  "+strings.ReplaceAll(line, "\r", "")))
+			fmt.Fprintln(out, l.style(traceDim, subIndent+"  "+strings.ReplaceAll(line, "\r", "")))
 		}
 	} else {
-		for _, line := range l.activityOutputLines(s.activity.Action, l.policy.Text(redaction.Terminal, output)) {
-			fmt.Fprintln(out, l.style(traceDim, "  "+line))
+		for _, line := range l.activityOutputLines(s.activity.Action, l.policy.Text(redaction.Terminal, output), len(subIndent)) {
+			fmt.Fprintln(out, l.style(traceDim, subIndent+"  "+line))
 		}
 	}
 	l.activitySeparatorPending = true
@@ -948,7 +977,7 @@ func splitActivityWord(word string, width int) []string {
 // lines, or up to maxAskQuestionsPreviewLines for ask_questions so collected
 // answers render as a complete indented list. It must be called while l.mu is
 // held.
-func (l *Logger) activityOutputLines(action, output string) []string {
+func (l *Logger) activityOutputLines(action, output string, extraIndent int) []string {
 	if isTodoActivity(action) {
 		// Todo checklists render in the dedicated live panel above the
 		// steer/queue section; repeating the full checklist under every
@@ -987,7 +1016,7 @@ func (l *Logger) activityOutputLines(action, output string) []string {
 	if width <= 0 {
 		width = activityOutputDefaultWidth
 	}
-	contentWidth := width - activityOutputIndent
+	contentWidth := width - activityOutputIndent - extraIndent
 	if contentWidth < 1 {
 		contentWidth = 1
 	}

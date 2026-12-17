@@ -26,6 +26,7 @@ type outputGroup struct {
 	preview   string
 	partial   bool
 	inline    bool
+	subAction bool
 }
 
 func (d *agentDisplay) NewOutputGroup() io.Writer {

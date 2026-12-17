@@ -39,8 +39,10 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 
 	localRead := func(start, completed, detail string) trace.Activity {
 		if parallel {
-			start = "Parallel " + parallelToolName(call.Name)
-			completed = start
+			name := parallelToolName(call.Name)
+			result := activity(call.Name, name+" "+detail, name+" "+detail, trace.ActivityRead)
+			result.SubAction = true
+			return result
 		}
 		return activity(call.Name, start+" "+detail, completed+" "+detail, trace.ActivityRead)
 	}

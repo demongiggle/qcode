@@ -14,10 +14,15 @@ import (
 type actionMark struct {
 	Operation string `json:"operation,omitempty"`
 	Label     string `json:"label,omitempty"`
+	SubAction bool   `json:"sub_action,omitempty"`
 }
 
 func (d *agentDisplay) NewDetailGroup(inline bool) io.Writer {
 	return &outputGroup{display: d, mark: &actionMark{}, inline: inline}
+}
+
+func (d *agentDisplay) NewSubActionGroup() io.Writer {
+	return &outputGroup{display: d, inline: true, subAction: true}
 }
 
 func (g *outputGroup) StartAction(operation, label, summary string) {
@@ -32,7 +37,7 @@ func (g *outputGroup) StartAction(operation, label, summary string) {
 		d.history.mu.Unlock()
 	}
 	g.label = d.actionLabel(label)
-	g.mark = &actionMark{Operation: operation, Label: d.actionLabel(summary)}
+	g.mark = &actionMark{Operation: operation, Label: d.actionLabel(summary), SubAction: g.subAction}
 	d.live = g
 	d.activityChangedLocked()
 }
@@ -68,7 +73,7 @@ func (g *outputGroup) EndAction(completed string) {
 	}
 	g.mark = nil
 	if completed != "" {
-		g.mark = &actionMark{Operation: g.operation, Label: d.actionLabel(completed)}
+		g.mark = &actionMark{Operation: g.operation, Label: d.actionLabel(completed), SubAction: g.subAction}
 	}
 	d.activityChangedLocked()
 }
@@ -153,19 +158,107 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		return raw
 	}
 	result := historySnapshot{style: raw.style, cursor: raw.cursor, lines: make([]historyLine, 0, len(raw.lines)+1)}
+	type subActionGroup struct {
+		resultIndex int
+		operation   string
+		prefix      string
+		label       string
+		targets     []string
+	}
 	lastAction, lastPrefix := "", ""
 	actionIndex := -1
+	parallelIndex := -1
 	var commands, targets []string
+	var subGroups []subActionGroup
 	color := width > 0 && d.ui.view.ColorEnabled()
+	lastActionRow := func() int {
+		if len(subGroups) > 0 {
+			return subGroups[len(subGroups)-1].resultIndex
+		}
+		if parallelIndex >= 0 {
+			return parallelIndex
+		}
+		return actionIndex
+	}
 	finishAction := func(hint string) {
 		if actionIndex >= 0 && (width > 0 || len(targets) > 0) {
 			line := &result.lines[actionIndex]
-			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.view.unicode, color, targets...)
+			line.text = formatActivityRow(lastAction, line.text, "", hint, width, d.ui.view.unicode, color, false, targets...)
+		}
+		if parallelIndex >= 0 && width > 0 {
+			headerHint := ""
+			if len(subGroups) == 0 {
+				headerHint = hint
+			}
+			line := &result.lines[parallelIndex]
+			line.text = formatActivityRow("parallel", line.text, "", headerHint, width, d.ui.view.unicode, color, false)
+		}
+		for i, g := range subGroups {
+			rowHint := ""
+			if i == len(subGroups)-1 {
+				rowHint = hint
+			}
+			if width > 0 || len(g.targets) > 0 {
+				line := &result.lines[g.resultIndex]
+				text := g.label
+				if len(g.targets) > 0 {
+					text = g.prefix
+				}
+				line.text = formatActivityRow(g.operation, text, "", rowHint, width, d.ui.view.unicode, color, true, g.targets...)
+			}
 		}
 		actionIndex = -1
+		parallelIndex = -1
 		targets = nil
+		subGroups = nil
 	}
-	addAction := func(id uint64, operation, label string, live bool) {
+	addAction := func(id uint64, operation, label string, subAction, live bool) {
+		if subAction {
+			if actionIndex >= 0 {
+				result.lines = result.lines[:actionIndex+1]
+				finishAction("")
+			} else if last := lastActionRow(); last >= 0 {
+				result.lines = result.lines[:last+1]
+			}
+			prefix, target := parallelSubActionTarget(operation, label)
+			for i := range subGroups {
+				g := &subGroups[i]
+				if prefix != "" && g.operation == operation && g.prefix == prefix {
+					// Retain one extra target to signal overflow, even for remote views.
+					if len(g.targets) <= maxParallelTargets && !slices.Contains(g.targets, target) {
+						g.targets = append(g.targets, target)
+					}
+					lastAction, lastPrefix = "", ""
+					return
+				}
+				if prefix == "" && g.operation == operation && g.prefix == "" && g.label == label {
+					lastAction, lastPrefix = "", ""
+					return
+				}
+			}
+			result.lines = append(result.lines, historyLine{id, label})
+			g := subActionGroup{resultIndex: len(result.lines) - 1, operation: operation, prefix: prefix, label: label}
+			if prefix != "" {
+				g.targets = []string{target}
+			}
+			subGroups = append(subGroups, g)
+			lastAction, lastPrefix = "", ""
+			return
+		}
+		if operation == "parallel" {
+			if last := lastActionRow(); last >= 0 {
+				result.lines = result.lines[:last+1]
+				finishAction("")
+			}
+			result.lines = append(result.lines, historyLine{id, label})
+			parallelIndex = len(result.lines) - 1
+			lastAction, lastPrefix = "", ""
+			return
+		}
+		if parallelIndex >= 0 || len(subGroups) > 0 {
+			result.lines = result.lines[:lastActionRow()+1]
+			finishAction("")
+		}
 		if operation == "shell" && !live {
 			if actionIndex < 0 || lastAction != "shell" {
 				commands = nil
@@ -186,7 +279,7 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		}
 		prefix, target := parallelActivityTarget(operation, label)
 		line := historyLine{id, label}
-		// A sequential call must not replace the preceding parallel group.
+		// A sequential call must not replace the preceding legacy parallel group.
 		if actionIndex >= 0 && lastAction == operation && lastPrefix == prefix {
 			result.lines = result.lines[:actionIndex+1]
 			result.lines[actionIndex] = line
@@ -223,16 +316,18 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 				continue
 			}
 			if mark.Label != "" {
-				addAction(line.id, mark.Operation, mark.Label, false)
+				addAction(line.id, mark.Operation, mark.Label, mark.SubAction, false)
 			}
 			continue
 		}
-		if line.text != "" && actionIndex >= 0 {
-			// Keep one blank line between activity and the next answer.
-			if len(result.lines) > actionIndex+2 {
-				result.lines = result.lines[:actionIndex+2]
+		if line.text != "" {
+			if last := lastActionRow(); last >= 0 {
+				// Keep one blank line between activity and the next answer.
+				if len(result.lines) > last+2 {
+					result.lines = result.lines[:last+2]
+				}
+				finishAction("")
 			}
-			finishAction("")
 		}
 		result.lines = append(result.lines, line)
 	}
@@ -241,7 +336,7 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		if len(result.lines) > 0 && result.lines[len(result.lines)-1].text == "" {
 			result.lines = result.lines[:len(result.lines)-1]
 		}
-		addAction(nextID, live.operation, live.label, true)
+		addAction(nextID, live.operation, live.label, live.subAction, true)
 		result.live = true
 	}
 	hint := ""
@@ -275,6 +370,31 @@ func activityTone(operation string) string {
 }
 
 const maxParallelTargets = 4
+
+func parallelSubActionTarget(operation, label string) (string, string) {
+	switch operation {
+	case "read":
+		if target, ok := strings.CutPrefix(label, "Read "); ok && target != "" {
+			return "Read ", target
+		}
+	case "list":
+		if target, ok := strings.CutPrefix(label, "List "); ok && target != "" {
+			return "List ", target
+		}
+	case "search":
+		if target, ok := strings.CutPrefix(label, "Search workspace for "); ok && target != "" {
+			return "Search workspace for ", target
+		}
+		if target, ok := strings.CutPrefix(label, "Search "); ok && target != "" {
+			return "Search ", target
+		}
+	case "view_image":
+		if target, ok := strings.CutPrefix(label, "View Image "); ok && target != "" {
+			return "View Image ", target
+		}
+	}
+	return "", ""
+}
 
 func parallelActivityTarget(operation, label string) (string, string) {
 	var prefix string
@@ -313,11 +433,14 @@ func parallelActivityLabel(prefix string, targets []string, width int, unicode b
 
 // Keep the marker distinct from the assistant's filled Markdown bullet.
 // The hint yields to the action and spinner on narrow terminals.
-func formatActivityRow(operation, label, spinner, hint string, width int, unicode, color bool, targets ...string) string {
+func formatActivityRow(operation, label, spinner, hint string, width int, unicode, color, subAction bool, targets ...string) string {
 	if width == 0 && len(targets) > 0 {
 		return parallelActivityLabel(label, targets, 0, true)
 	}
 	prefix := interfaceGlyph(unicode, "  ▸ ", "  > ")
+	if subAction {
+		prefix = interfaceGlyph(unicode, "    • ", "    - ")
+	}
 	if !unicode {
 		ascii := strings.NewReplacer(" · ", " - ", "…", "...")
 		label = ascii.Replace(label)
@@ -331,6 +454,9 @@ func formatActivityRow(operation, label, spinner, hint string, width int, unicod
 	if width <= visibleWidth(prefix)+visibleWidth(spinner) {
 		if spinner != "" {
 			return truncateDiffLine(strings.TrimSpace(spinner), width, unicode)
+		}
+		if len(targets) > 0 {
+			label = parallelActivityLabel(label, targets, 0, unicode)
 		}
 		return truncateDiffLine(strings.TrimSpace(prefix)+" "+label, width, unicode)
 	}

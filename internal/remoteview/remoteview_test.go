@@ -10,7 +10,10 @@ import (
 
 func TestPresentationAndCatalogJSONRoundTrip(t *testing.T) {
 	now := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
-	rows := []CompactRow{{Index: 0, Label: "Edited a.go", Tone: "edit"}}
+	rows := []CompactRow{
+		{Index: 0, Label: "Edited a.go", Tone: "edit"},
+		{Index: 1, Label: "Read b.go", Tone: "tool", SubAction: true},
+	}
 	orig := Presentation{
 		Sequence:         42,
 		Active:           "main",
@@ -50,7 +53,7 @@ func TestPresentationAndCatalogJSONRoundTrip(t *testing.T) {
 	if decoded.Sequence != orig.Sequence || decoded.Active != orig.Active || len(decoded.Views) != 1 || decoded.Views[0].LatestPrompt != "do work" {
 		t.Fatalf("decoded presentation = %+v", decoded)
 	}
-	if decoded.Views[0].CompactRows == nil || len(*decoded.Views[0].CompactRows) != 1 || (*decoded.Views[0].CompactRows)[0].Tone != "edit" {
+	if decoded.Views[0].CompactRows == nil || len(*decoded.Views[0].CompactRows) != 2 || (*decoded.Views[0].CompactRows)[0].Tone != "edit" || !(*decoded.Views[0].CompactRows)[1].SubAction {
 		t.Fatalf("decoded compact_rows = %+v", decoded.Views[0].CompactRows)
 	}
 

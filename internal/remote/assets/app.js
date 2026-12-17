@@ -188,9 +188,10 @@ document.addEventListener('keydown',e=>{
 });
 function renderLatestPrompt(view){const text=String(view&&view.latest_prompt||''),presentation=snapshot&&snapshot.presentation||{};latestPromptText.textContent=text;latestPromptMarker.textContent=presentation.prompt_marker||'✦';latestPrompt.hidden=!text;latestPrompt.style.color=presentation.prompt_color||'var(--prompt)';latestPrompt.style.backgroundColor=presentation.prompt_background||'var(--prompt-background)'}
 function renderTranscript(v){
-  function eventLabel(label){
+  function eventLabel(label, sub){
     const split=label.indexOf(' '), end=split<0?label.length:split;
-    return '<span class="action-label">  ▸ '+escapeHTML(label.slice(0,end))+'</span>'+escapeHTML(label.slice(end));
+    const marker=sub?'    • ':'  ▸ ';
+    return '<span class="action-label">'+marker+escapeHTML(label.slice(0,end))+'</span>'+escapeHTML(label.slice(end));
   }
   const detailed=!!activityDetails[active], cutoff=cleared[active]||0;
   detailsToggle.hidden=true;
@@ -204,7 +205,7 @@ function renderTranscript(v){
     for(let i=rows.length-1;i>=0;i--){
       if(rows[i].label || v.lines[rows[i].index]){tailEvent=!!rows[i].label;break}
     }
-    html=rows.map(row=>row.label?'<span class="action-summary" data-tone="'+escapeHTML(row.tone||'tool')+'"><span class="action-summary-text">'+eventLabel(row.label)+'</span></span>':ansiHTML(v.lines[row.index])).join('\n');
+    html=rows.map(row=>row.label?'<span class="action-summary" data-tone="'+escapeHTML(row.tone||'tool')+'"><span class="action-summary-text">'+eventLabel(row.label, row.sub_action)+'</span></span>':ansiHTML(v.lines[row.index])).join('\n');
   }else if(v){
     html=ansiHTML(v.lines.slice(start).join('\n'));
   }

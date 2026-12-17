@@ -67,6 +67,9 @@ activityDetails.main=false;main.live_action='';render();
 assert.equal(detailsToggle.hidden,true); // The last line is an answer.
 main.compact_rows=[{index:1,label:'Shell · git diff',tone:'shell'}];render();
 assert.equal(detailsToggle.hidden,false);assert.equal(out.children[out.children.length-1],detailsToggle);
+main.compact_rows=[{index:0,label:'Parallel (3 calls)',tone:'tool'},{index:1,label:'Read a.go, b.go',tone:'tool',sub_action:true}];render();
+assert.match(out.innerHTML,/  ▸ Parallel<\/span> \(3 calls\)<\/span><\/span>\n.*    • Read<\/span> a.go, b.go<\/span><\/span>$/);
+assert.equal(detailsToggle.hidden,false);assert.equal(out.children[out.children.length-1],detailsToggle);
 main.compact_rows.push({index:2});
 main.status='completed';main.live_action='';render();assert.equal(detailsToggle.hidden,true);
 cleared.main=2;activityDetails.main=false;render();assert.equal(out.innerHTML,'answer');

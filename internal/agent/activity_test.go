@@ -75,3 +75,26 @@ func TestToolActivityShellCommandIsSingleLineAndFull(t *testing.T) {
 		t.Fatalf("shell completed did not keep the full command: %q", got.Completed)
 	}
 }
+
+func TestToolActivityParallelSubActionsOmitParallelPrefix(t *testing.T) {
+	tests := []struct {
+		name string
+		call llm.ToolCall
+		want string
+	}{
+		{"read", activityCall("read", `{"path":"a.go"}`), "Read a.go"},
+		{"list", activityCall("list", `{"path":"src"}`), "List src"},
+		{"list recursive", activityCall("list", `{"path":"src","recursive":true}`), "List src recursively"},
+		{"search", activityCall("search", `{"pattern":"needle"}`), `Search workspace for "needle"`},
+		{"search empty", activityCall("search", `{}`), "Search workspace"},
+		{"view image", activityCall("view_image", `{"path":"pic.png"}`), "View Image pic.png"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toolActivity(tc.call, true)
+			if !got.SubAction || got.Start != tc.want || got.Completed != tc.want || got.Category != trace.ActivityRead {
+				t.Fatalf("parallel activity = %+v, want SubAction=true label=%q", got, tc.want)
+			}
+		})
+	}
+}

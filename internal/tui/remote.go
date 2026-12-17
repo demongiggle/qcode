@@ -214,6 +214,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 						mark = *d.history.currentMark
 					}
 					row.Tone = activityTone(mark.Operation)
+					row.SubAction = mark.SubAction
 				}
 				rows = append(rows, row)
 			}

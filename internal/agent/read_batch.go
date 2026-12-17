@@ -7,9 +7,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"qcode/internal/llm"
 	"qcode/internal/session"
+	"qcode/internal/trace"
 	"qcode/internal/trust"
 )
 
@@ -31,6 +33,7 @@ type readSlot struct {
 	run        func(context.Context) (llm.ToolResult, error)
 	result     llm.ToolResult
 	err        error
+	duration   time.Duration
 	text       string
 	suspicious bool
 }
@@ -148,7 +151,9 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	}
 	r.input.setToolCall("")
 	a.reportProgress(b.progressSummary())
+	started := time.Now()
 	overflow := b.dispatch(ctx, r.input, &turn)
+	batchDuration := time.Since(started)
 	if err := ctx.Err(); err != nil {
 		return turn, err
 	}
@@ -202,8 +207,26 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		return r.discardReads(ctx, b, turn, skippedRead)
 	}
 	a.publishContext()
+	batchLabel := fmt.Sprintf("Parallel (%d calls)", len(b.slots))
+	a.progressTask.Suspend()
+	parent := a.trace.StartActivity(trace.Activity{
+		Action:    "parallel",
+		Start:     batchLabel,
+		Completed: batchLabel,
+		Category:  trace.ActivityRead,
+		Duration:  batchDuration,
+	})
+	parent.End(nil)
+	batchOK := true
 	for _, slot := range b.slots {
-		details, activity, span := a.startToolActivity(slot.call, true)
+		if slot.err != nil {
+			batchOK = false
+			break
+		}
+	}
+	a.recordActivity(session.WorkActivity{Action: "parallel", Summary: batchLabel, Success: batchOK})
+	for _, slot := range b.slots {
+		details, activity, span := a.startToolActivity(slot.call, true, slot.duration)
 		span.End(slot.err)
 		if slot.suspicious {
 			a.noteSuspicious("tool:"+slot.call.Name, slot.text)
@@ -234,7 +257,9 @@ func (b *readBatch) dispatch(ctx context.Context, input *taskInput, turn *toolTu
 			turn.nextSteer = input.readBoundary(ctx, func() {
 				running++
 				go func() {
+					slotStart := time.Now()
 					slot.result, slot.err = slot.run(ctx)
+					slot.duration = time.Since(slotStart)
 					done <- index
 				}()
 			})
