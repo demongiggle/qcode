@@ -88,6 +88,12 @@ func applyRules(data []byte, first editRule, extra []editRule, all bool) ([]byte
 			return nil, 0, fmt.Errorf("rule %d requires nonempty old_text and explicit new_text", i+1)
 		}
 		matches, tol := locateEditMatches(data, rule.OldText)
+		if len(matches) == 0 && !all {
+			matches, tol = spaceMatches(data, rule.OldText)
+			if len(matches) > 1 {
+				return nil, 0, fmt.Errorf("rule %d: ambiguous whitespace match (%d occurrences); include more surrounding lines", i+1, len(matches))
+			}
+		}
 		if len(matches) == 0 {
 			err := missingOldTextError(data, rule.OldText)
 			if batch {
