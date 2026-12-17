@@ -57,6 +57,7 @@ type cliTerminal struct {
 	cmd     *exec.Cmd
 	chunks  chan string
 	pending string
+	seen    string
 }
 
 func startTerminal(t *testing.T, home, root, ready string, args ...string) *cliTerminal {
@@ -123,6 +124,7 @@ func (c *cliTerminal) expect(want string) {
 		case s, ok := <-c.chunks:
 			if ok {
 				c.pending += s
+				c.seen += s
 				continue
 			}
 		case <-timer.C:
@@ -273,4 +275,56 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	selected.expect(`accepted "fresh conversation"`)
 	selected.checkPreferences(5)
 	selected.quit("/quit")
+
+	// Exercise the in-app /sessions cross-workspace switch: seed a saved
+	// session in workspace B, then switch to it from workspace A without
+	// leaving the process. The switch must save A, rebuild the UI in B,
+	// and suppress the exit banner until the final quit.
+	rootB := filepath.Join(t.TempDir(), "workspace-b-proj")
+	if err := os.MkdirAll(rootB, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rootA := t.TempDir()
+	seeded := startTerminal(t, home, rootB, "Ask anything...")
+	seeded.send("prompt from workspace b\r")
+	seeded.expect(`accepted "prompt from workspace b"`)
+	seeded.expect("Completed in")
+	seeded.quit("/quit")
+
+	started := startTerminal(t, home, rootA, "Ask anything...")
+	started.send("prompt from workspace a\r")
+	started.expect(`accepted "prompt from workspace a"`)
+	started.expect("Completed in")
+	started.send("/sessions\r")
+	started.expect("Marked:")
+	switchMarker := len(started.seen)
+	started.send("workspace-b-proj\r")
+	started.expect(`accepted "prompt from workspace b"`)
+	if strings.Contains(started.seen[switchMarker:], "Session saved!") {
+		t.Fatalf("exit banner printed before the cross-workspace switch completed")
+	}
+	started.send("/bash pwd\r")
+	started.expect("workspace-b-proj")
+	started.send("another prompt in b\r")
+	started.expect(`accepted "another prompt in b"`)
+	started.expect("Completed in")
+	started.quit("/quit")
+
+	storeA, err := session.Open(filepath.Join(home, "state", "qcode", "sessions"), rootA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entriesA, err := storeA.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundA := false
+	for _, entry := range entriesA {
+		if strings.Contains(entry.Preview, "prompt from workspace a") {
+			foundA = true
+		}
+	}
+	if !foundA {
+		t.Fatalf("workspace A session was not saved across the switch: %+v", entriesA)
+	}
 }

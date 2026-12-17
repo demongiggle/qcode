@@ -59,6 +59,7 @@ func TestSlashCommandMatchingPreservesLiteralPrompts(t *testing.T) {
 	for _, line := range []string{
 		"/QUIT", "/quit extra", "/exit extra", "/clear extra", "/new extra",
 		"/verbose extra", "/resume\tsession", "/resume\nsession", "/memo\ntext", "/unknown",
+		"/sessions extra", "/SESSIONS",
 	} {
 		if command := parseSlashCommand(line); command.spec != nil {
 			t.Errorf("%q should pass through to the agent", line)
@@ -87,6 +88,7 @@ func TestSubmittedSlashCommandsPreserveDraftAndEchoRules(t *testing.T) {
 		{line: "  /memo\ttwo  spaces  ", output: "Memo saved (1 total).", keepDraft: true},
 		{line: "/history\textra", output: "Usage: /history"},
 		{line: "/resume one two", output: "Usage: /resume [session-id]"},
+		{line: "/sessions", output: "Session management is unavailable."},
 		{line: "/quit", shouldEcho: true, exit: true},
 		{line: "/exit", shouldEcho: true, exit: true},
 	} {
@@ -115,12 +117,12 @@ func TestSubmittedSlashCommandsPreserveDraftAndEchoRules(t *testing.T) {
 }
 
 func TestRemoteCommandRestrictionsPreserveExistingForms(t *testing.T) {
-	for _, line := range []string{"/exit", "/quit", "/provider", "/provider\topenai", "/remote off", "/remotely"} {
+	for _, line := range []string{"/exit", "/quit", "/provider", "/provider\topenai", "/remote off", "/remotely", "/sessions"} {
 		if !remoteCommandRestricted(line) {
 			t.Errorf("%q should be terminal-only", line)
 		}
 	}
-	for _, line := range []string{"/exit extra", "/quit extra", "/PROVIDER", "/clear", "/history", "/resume 123", "/unknown", "literal prompt"} {
+	for _, line := range []string{"/exit extra", "/quit extra", "/PROVIDER", "/clear", "/history", "/resume 123", "/unknown", "literal prompt", "/sessions extra", "/SESSIONS"} {
 		if remoteCommandRestricted(line) {
 			t.Errorf("%q should be accepted by the browser command endpoint", line)
 		}

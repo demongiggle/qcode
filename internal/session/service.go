@@ -199,6 +199,23 @@ func (s *Service) listLocked() ([]Entry, error) {
 	return entries, nil
 }
 
+// BusyAgent returns the ID of a running, approval-waiting, or closing
+// agent, or "" when every agent can be handed off safely.
+func (s *Service) BusyAgent() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return busyAgent(s.adapter.Agents())
+}
+
+// DeleteCurrentWith runs the prepare-fresh-then-remove-then-install handoff
+// with a caller-supplied removal, so global deletions that include the
+// current session share the local Delete/DeleteAll semantics.
+func (s *Service) DeleteCurrentWith(remove func() error) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteCurrentLocked(remove)
+}
+
 func (s *Service) Resume(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

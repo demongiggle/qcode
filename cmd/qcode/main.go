@@ -97,7 +97,6 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	policy, _ := redaction.New(redaction.Config{}, redaction.EnvironmentValues())
 	diagnosticsOut := &redaction.DiagnosticWriter{Policy: policy, Sink: redaction.Terminal, Out: stderr}
 	defer func() { runErr = policy.Error(redaction.Terminal, runErr) }()
-	var redactionConfig redaction.Config
 	if qcodeupdate.IsReplacementCommand(arguments) {
 		return qcodeupdate.RunReplacement(arguments, stdout)
 	}
@@ -124,16 +123,38 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		return runSetup(arguments[1:], stdin, stdout, diagnosticsOut, isTerminal)
 	}
 	var selectedSession *tui.SavedSessionSelection
-	var startupInput io.Reader = stdin
 	if len(arguments) > 0 && arguments[0] == "sessions" {
 		selection, err := runSessions(arguments[1:], stdin, stdout, diagnosticsOut)
 		if err != nil || selection == nil {
 			return err
 		}
 		selectedSession = selection
-		startupInput = selection.Input()
 		arguments = []string{"--cwd", selection.Workspace}
 	}
+
+	for {
+		switchSelection, err := runInteractive(arguments, stdin, stdout, stderr, diagnosticsOut, selectedSession)
+		if err != nil || switchSelection == nil {
+			return err
+		}
+		selectedSession = switchSelection
+		arguments = withWorkspaceArg(arguments, switchSelection.Workspace)
+	}
+}
+
+// runInteractive runs one full pass of flag parsing through the terminal
+// UI. It returns a non-nil selection only when /sessions asked to continue
+// in another workspace, so the caller can rebuild the UI there.
+func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnosticsOut *redaction.DiagnosticWriter, selected *tui.SavedSessionSelection) (switchSelection *tui.SavedSessionSelection, runErr error) {
+	policy, _ := redaction.New(redaction.Config{}, redaction.EnvironmentValues())
+	diagnosticsOut.Policy = policy
+	defer func() { runErr = policy.Error(redaction.Terminal, runErr) }()
+	var redactionConfig redaction.Config
+	var startupInput io.Reader = stdin
+	if selected != nil {
+		startupInput = selected.Input()
+	}
+	selectedSession := selected
 
 	opts := options{learningBudget: learning.DefaultBudget, autoCompactThreshold: agent.DefaultAutoCompactThreshold}
 	var configPaths []string
@@ -172,47 +193,47 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	}
 	if err := flags.Parse(arguments); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	args := flags.Args()
 	interactive := len(args) == 0
 	const promptUsage = "usage: qcode [options] prompt \"message\"  (or pipe input to qcode prompt)"
 	if !interactive && args[0] != "prompt" {
-		return errors.New("unexpected positional argument. Use `qcode prompt \"message\"` for one-shot mode")
+		return nil, errors.New("unexpected positional argument. Use `qcode prompt \"message\"` for one-shot mode")
 	}
 	if len(args) > 2 {
-		return errors.New(promptUsage)
+		return nil, errors.New(promptUsage)
 	}
 	if opts.contextWindow < 0 {
-		return fmt.Errorf("context-window must be non-negative")
+		return nil, fmt.Errorf("context-window must be non-negative")
 	}
 	if opts.verbose && opts.jsonEvents {
-		return errors.New("--verbose and --json-events cannot be combined")
+		return nil, errors.New("--verbose and --json-events cannot be combined")
 	}
 	if opts.showVersion {
 		fmt.Fprintln(stdout, version)
-		return nil
+		return nil, nil
 	}
 	if opts.listProviders {
 		cfg, _, diagnostics, err := config.Load()
 		policy.RegisterSecrets(cfg.Secrets()...)
 		writeConfigDiagnostics(diagnosticsOut, diagnostics, err)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return listConfiguredProviders(stdout, cfg, policy)
+		return nil, listConfiguredProviders(stdout, cfg, policy)
 	}
 	if interactive && !opts.updateModelMeta && (!term.IsTerminal(int(stdin.Fd())) || !term.IsTerminal(int(stdout.Fd()))) {
-		return errors.New("interactive mode requires a terminal. Use `qcode prompt` for one-shot mode")
+		return nil, errors.New("interactive mode requires a terminal. Use `qcode prompt` for one-shot mode")
 	}
 	if !opts.demo {
 		cfg, inspectedPaths, diagnostics, err := config.Load()
 		policy.RegisterSecrets(cfg.Secrets()...)
 		writeConfigDiagnostics(diagnosticsOut, diagnostics, err)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		loadedConfig = cfg
 		configPaths = inspectedPaths
@@ -230,45 +251,45 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		}
 		applyConfig(&opts, cfg, setFlags)
 		if err := enforceStartupConfigCheck(diagnosticsOut, startupInput, stdin, stdout, stderr, opts.jsonEvents, opts.provider, opts.apiKey); err != nil {
-			return err
+			return nil, err
 		}
 	} else if len(sandboxCommandPathFlags) > 0 {
 		opts.sandboxCommandPaths = append([]string(nil), sandboxCommandPathFlags...)
 	}
 	policy, err := redaction.New(redactionConfig, append(append(redaction.EnvironmentValues(), loadedConfig.Secrets()...), opts.apiKey))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	diagnosticsOut.Policy = policy
 	if opts.updateModelMeta {
 		kind, err := resolveProviderKind(loadedConfig, opts.provider)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if kind != "openai" && kind != "opencode-go" && kind != "gemini" {
-			return errors.New("--update-model-meta requires --provider openai, opencode-go, or gemini")
+			return nil, errors.New("--update-model-meta requires --provider openai, opencode-go, or gemini")
 		}
 		cachePath, err := llm.ProviderModelMetaCachePath(kind)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		meta, err := llm.RefreshProviderModelMeta(ctx, cachePath, kind, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		fmt.Fprintf(stdout, "Updated %s thinking metadata and context limits (%d models).\n", opts.provider, len(meta.Models))
-		return nil
+		return nil, nil
 	}
 	if !opts.demo && providerKind(loadedConfig, opts.provider) == llm.OllamaCloudKind && strings.TrimSpace(opts.model) == "" {
-		return fmt.Errorf("provider %s requires a model: pass --model, set QCODE_MODEL, or select a model in `qcode setup`", opts.provider)
+		return nil, fmt.Errorf("provider %s requires a model: pass --model, set QCODE_MODEL, or select a model in `qcode setup`", opts.provider)
 	}
 	if !opts.demo && opts.model == "" {
-		return errors.New("model must not be empty")
+		return nil, errors.New("model must not be empty")
 	}
 	if opts.agentTimeout <= 0 {
-		return errors.New("agent-timeout must be a positive duration")
+		return nil, errors.New("agent-timeout must be a positive duration")
 	}
 
 	var promptText string
@@ -276,29 +297,29 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	case 2:
 		promptText = strings.TrimSpace(args[1])
 		if promptText == "" {
-			return errors.New("prompt message must not be empty")
+			return nil, errors.New("prompt message must not be empty")
 		}
 	case 1:
 		stat, err := stdin.Stat()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if stat.Mode()&os.ModeCharDevice != 0 {
-			return errors.New(promptUsage)
+			return nil, errors.New(promptUsage)
 		}
 		data, err := io.ReadAll(stdin)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		promptText = strings.TrimSpace(string(data))
 		if promptText == "" {
-			return errors.New("stdin contained no prompt")
+			return nil, errors.New("stdin contained no prompt")
 		}
 	}
 
 	root, err := filepath.Abs(opts.root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	questionsAvailable := interactive && !opts.jsonEvents
 	protectedPaths := append([]string(nil), configPaths...)
@@ -375,7 +396,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	}
 	registry, err := tools.NewWithOptions(root, tools.Options{MCP: mcpManager, Sandbox: sandboxActive, BubblewrapPath: sandboxPath, ProtectedPaths: protectedPaths, SandboxCommandPaths: sandboxCommandPaths, Skills: skillSelection, SearchBackend: opts.searchBackend, InsecureSkipTLSVerify: opts.dangerSkipTLSVerify})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	providers := &providerBuilder{config: loadedConfig, launchProvider: opts.provider,
 		launch: llm.Config{BaseURL: opts.baseURL, APIKey: opts.apiKey, InsecureSkipVerify: opts.dangerSkipTLSVerify},
@@ -391,14 +412,14 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	} else {
 		prepared, prepareErr := providers.prepareWithThinking(context.Background(), opts.provider, nil, opts.model, opts.thinking)
 		if prepareErr != nil {
-			return prepareErr
+			return nil, prepareErr
 		}
 		provider = prepared.Provider
 		if llm.Kind(provider) == llm.OllamaCloudKind {
 			opts.baseURL = prepared.Endpoint
 			if !thinkingAllowed(provider.(llm.ThinkingProvider).ThinkingCapability(opts.model), opts.thinking) {
 				if opts.explicitThinking {
-					return fmt.Errorf("Ollama Cloud model %q does not advertise thinking level %q; omit --thinking (or QCODE_THINKING) to use the model default", opts.model, opts.thinking)
+					return nil, fmt.Errorf("Ollama Cloud model %q does not advertise thinking level %q; omit --thinking (or QCODE_THINKING) to use the model default", opts.model, opts.thinking)
 				}
 				reportStartupWarning("WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
 				opts.thinking = ""
@@ -434,7 +455,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	if !interactive {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		return runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
+		return nil, runOneShot(ctx, promptText, provider, opts.model, opts.thinking, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, autoloadSkills, autoloadAlwaysBodies, policy)
 	}
 
 	if opts.verbose {
@@ -450,7 +471,7 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 		ui = tui.New(stdin, stdout, nil, opts.provider, opts.model, root)
 	}
 	if err := applyStartupPreferences(ui, opts, providers); err != nil {
-		return err
+		return nil, err
 	}
 	services := startupUIServices{
 		loadSkills: func() ([]prompt.SkillSummary, error) {
@@ -619,13 +640,13 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	}
 	configureFactory(ui, host, nil)
 	if _, err := host.CreateMain(opts.model); err != nil {
-		return err
+		return nil, err
 	}
 	if opts.demo {
 		// Seed the scripted collaborator so the demo's delegate_task call
 		// exercises a successful background coordination event.
 		if _, err := host.Create(opts.model); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	runner, _ := host.Agent("main")
@@ -633,13 +654,15 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 	if !opts.demo {
 		directory, err := session.DefaultDirectory()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		store, err := session.Open(directory, root)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		store.SetSnapshotFilter(func(snap session.Snapshot) (session.Snapshot, error) { return filterSessionSnapshot(policy, snap) })
+		catalog := session.NewCatalog(directory, func(snap session.Snapshot) (session.Snapshot, error) { return filterSessionSnapshot(policy, snap) }, func(name string) string { return policy.Text(redaction.Persistence, name) })
+		ui.SetSessionCatalog(catalog)
 		sessionFactory := func(views tui.AgentViewTarget) control.SessionHostFactory {
 			return func(saved map[string]agent.SavedState) *control.Host {
 				replacement := control.NewHost(context.Background(), agent.DefaultMaxAgents)
@@ -664,10 +687,65 @@ func run(arguments []string, stdin *os.File, stdout, stderr *os.File) (runErr er
 				return host, nil
 			},
 		}); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return ui.Run(context.Background())
+	err = ui.Run(context.Background())
+	switchRequested := ui.HasPendingSessionSwitch()
+	if selection := ui.TakeSessionSwitch(); selection != nil {
+		return selection, nil
+	}
+	if switchRequested && ui.SessionSaveFailed() {
+		return nil, fmt.Errorf("cannot switch sessions: failed to save the current session")
+	}
+	return nil, err
+}
+
+// withWorkspaceArg rewrites the launch --cwd for the next interactive pass:
+// flag tokens are scanned (stopping at the first positional argument or
+// "--"), any existing --cwd value is dropped, and the new workspace is
+// appended to the flag segment so every other launch flag is preserved.
+func withWorkspaceArg(args []string, workspace string) []string {
+	out := make([]string, 0, len(args)+2)
+	i := 0
+	for ; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || len(arg) < 2 || arg[0] != '-' {
+			break
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			if name[:eq] != "cwd" {
+				out = append(out, arg)
+			}
+			continue
+		}
+		if name == "cwd" {
+			if i+1 < len(args) {
+				i++ // Drop the flag and its value.
+			}
+			continue
+		}
+		out = append(out, arg)
+		if launchFlagTakesValue(name) && i+1 < len(args) {
+			i++
+			out = append(out, args[i])
+		}
+	}
+	out = append(out, "--cwd", workspace)
+	out = append(out, args[i:]...)
+	return out
+}
+
+// launchFlagTakesValue names the non-boolean flags defined by runInteractive,
+// so their values are not mistaken for the first positional argument.
+func launchFlagTakesValue(name string) bool {
+	switch name {
+	case "provider", "model", "thinking", "base-url", "api-key", "cwd",
+		"context-window", "max-steps", "agent-timeout", "sandbox-command-path":
+		return true
+	}
+	return false
 }
 
 // runOneShot parameter order mirrors the flag definitions: jsonEvents then

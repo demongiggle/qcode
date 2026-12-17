@@ -266,6 +266,10 @@ type UI struct {
 	runtimePreferences RuntimePreferenceWriters
 	memoStore          memoStore
 	persistence        *sessionPersistence
+	sessionCatalog     *session.Catalog
+	// sessionSwitch, when set by /sessions, asks the process to rebuild the
+	// UI in another workspace instead of exiting.
+	sessionSwitch *SavedSessionSelection
 }
 
 // SetSkillCatalog configures the optional /skill selector.
@@ -680,7 +684,11 @@ func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
 		u.inputController.SetBracketedPasteMode(false)
 		u.termView().TeardownStatusBar()
 		_ = term.Restore(int(u.inputController.In().Fd()), state)
-		u.termView().PrintExitMessage()
+		// A cross-workspace switch rebuilds the UI immediately; only a
+		// failed departing save still needs its banner line.
+		if u.sessionSwitch == nil || u.SessionSaveFailed() {
+			u.termView().PrintExitMessage()
+		}
 	}
 	return teardown, nil
 }

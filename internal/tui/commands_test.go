@@ -247,14 +247,14 @@ func TestMatchingSlashCommands(t *testing.T) {
 		want []string
 	}{
 		{line: "", want: nil},
-		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/learn", "/maxsteps", "/memo", "/model", "/new", "/plan", "/provider", "/resume", "/remote", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
+		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/learn", "/maxsteps", "/memo", "/model", "/new", "/plan", "/provider", "/resume", "/remote", "/sessions", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
 		{line: "/d", want: []string{"/diff"}},
 		{line: "/h", want: []string{"/help", "/history"}},
 		{line: "/m", want: []string{"/maxsteps", "/memo", "/model"}},
 		{line: "/me", want: []string{"/memo"}},
 		{line: "/max", want: []string{"/maxsteps"}},
 		{line: "/n", want: []string{"/new"}},
-		{line: "/s", want: []string{"/skill", "/skillplan", "/statusline"}},
+		{line: "/s", want: []string{"/sessions", "/skill", "/skillplan", "/statusline"}},
 		{line: "/ski", want: []string{"/skill", "/skillplan"}},
 		{line: "/skillp", want: []string{"/skillplan"}},
 		{line: "/st", want: []string{"/statusline"}},
@@ -1070,8 +1070,8 @@ func TestSlashSuggestionsPanel(t *testing.T) {
 	}
 
 	suggestions = slashSuggestions("/s")
-	if len(suggestions) != 3 {
-		t.Fatalf("/s suggestions = %+v, want 3 command rows", suggestions)
+	if len(suggestions) != 4 {
+		t.Fatalf("/s suggestions = %+v, want 4 command rows", suggestions)
 	}
 	for _, suggestion := range suggestions {
 		if suggestion.subcommand {
@@ -1126,7 +1126,7 @@ func TestSlashTabCompletionSubcommand(t *testing.T) {
 	output.Reset()
 	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
 	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/s", len("/s"), '\t')
-	if !ok || line != "/skill" {
+	if !ok || line != "/sessions" {
 		t.Fatalf("/s tab should complete first command = %q, %d, %v", line, pos, ok)
 	}
 

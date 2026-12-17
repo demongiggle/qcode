@@ -270,6 +270,16 @@ func init() {
 			},
 		},
 		{
+			name: "/sessions", usage: "/sessions", description: "Manage saved sessions in any workspace",
+			examples:     []string{"/sessions"},
+			match:        commandExact,
+			presentation: commandQuiet,
+			localOnly:    true,
+			run: func(u *UI, _ context.Context, _ commandInvocation) commandResult {
+				return u.manageSessions()
+			},
+		},
+		{
 			name: "/skill", usage: "/skill [name[,name...]]", description: "Choose skills for the agent",
 			arguments: []helpArgument{{name: "name[,name...]", description: "Skills to enable; omit it to open the picker, or use none to clear them."}},
 			examples:  []string{"/skill", "/skill review,testing", "/skill none"},

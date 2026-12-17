@@ -96,12 +96,17 @@ func (u *UI) selectSession(entries []session.Entry) (string, bool, error) {
 	return u.pickSession(entries, nil)
 }
 
-func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (string, bool, error) {
-	size := func() (int, int) {
+// sessionPickerSize reports the embedded command view size under the view lock.
+func (u *UI) sessionPickerSize() func() (int, int) {
+	return func() (int, int) {
 		u.view.mu.Lock()
 		defer u.view.mu.Unlock()
 		return u.view.width, u.termView().CommandViewHeightLocked()
 	}
+}
+
+func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (string, bool, error) {
+	size := u.sessionPickerSize()
 	width, height := size()
 	if width < 1 || height < 2 {
 		return "", false, fmt.Errorf("enlarge the terminal to select a session")
@@ -115,6 +120,25 @@ func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (st
 		options.deleteAllSessions = u.deleteAllSessions
 		options.refresh = p.List
 	}
+	return runSessionPicker(u.inputController.Reader(), sessionPickerWriter{u}, entries, options)
+}
+
+// pickGlobalSession runs the cross-workspace manager picker in the embedded
+// command view. The caller supplies the catalog callbacks; this fills in the
+// view-derived presentation fields shared with pickSession.
+func (u *UI) pickGlobalSession(entries []session.Entry, options sessionPickerOptions) (string, bool, error) {
+	size := u.sessionPickerSize()
+	width, height := size()
+	if width < 1 || height < 2 {
+		return "", false, fmt.Errorf("enlarge the terminal to select a session")
+	}
+	options.visible = maxSessionListRows
+	options.width, options.height = width, height
+	options.color = ColorEnabled(u.view.out)
+	options.unicode = u.view.unicode
+	options.policy = u.view.redaction
+	options.size = size
+	options.manager = true
 	return runSessionPicker(u.inputController.Reader(), sessionPickerWriter{u}, entries, options)
 }
 

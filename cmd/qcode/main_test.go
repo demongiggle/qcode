@@ -597,3 +597,29 @@ func TestStartupSkillDataUnionsSelectedAndAutoload(t *testing.T) {
 		t.Fatalf("explicit selected manual should not show autoload badge: %#v", byName["manual"])
 	}
 }
+
+func TestWithWorkspaceArg(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"no args", nil, []string{"--cwd", "/ws/b"}},
+		{"replaces separate cwd", []string{"--cwd", "/ws/a"}, []string{"--cwd", "/ws/b"}},
+		{"replaces equals cwd", []string{"--provider", "p", "--cwd=/ws/a"}, []string{"--provider", "p", "--cwd", "/ws/b"}},
+		{"preserves other flags", []string{"--model", "m", "--sandbox", "--cwd", "/ws/a", "--max-steps", "9"}, []string{"--model", "m", "--sandbox", "--max-steps", "9", "--cwd", "/ws/b"}},
+		{"value that looks positional", []string{"--model", "prompt", "--cwd", "/ws/a"}, []string{"--model", "prompt", "--cwd", "/ws/b"}},
+		{"inserts before prompt positional", []string{"--provider", "p", "prompt", "hi"}, []string{"--provider", "p", "--cwd", "/ws/b", "prompt", "hi"}},
+		{"inserts before terminator", []string{"--sandbox", "--"}, []string{"--sandbox", "--cwd", "/ws/b", "--"}},
+		{"single dash cwd", []string{"-cwd", "/ws/a", "-model", "m"}, []string{"-model", "m", "--cwd", "/ws/b"}},
+		{"repeated sandbox paths", []string{"--sandbox-command-path", "/a", "--sandbox-command-path=/b", "--cwd=/ws/a"}, []string{"--sandbox-command-path", "/a", "--sandbox-command-path=/b", "--cwd", "/ws/b"}},
+		{"trailing cwd without value", []string{"--cwd"}, []string{"--cwd", "/ws/b"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := withWorkspaceArg(test.args, "/ws/b"); strings.Join(got, "\x00") != strings.Join(test.want, "\x00") {
+				t.Fatalf("withWorkspaceArg(%q) = %q, want %q", test.args, got, test.want)
+			}
+		})
+	}
+}

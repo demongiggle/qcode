@@ -47,6 +47,12 @@ preview. Pinned sessions appear first.
 
 Sessions whose original workspace is missing can still be deleted. The
 in-app `/resume` picker continues to show sessions in the current workspace.
+Inside the terminal UI, `/sessions` offers the same cross-workspace manager
+as `qcode sessions` (terminal-only, so the browser remote control rejects
+it): Enter on another workspace's session saves the current session,
+restarts the UI in that workspace, and resumes there with the original
+launch flags preserved. Deleting the current session from `/sessions`
+throws it away and starts a fresh empty session in the same workspace.
 
 ## Setup wizard
 

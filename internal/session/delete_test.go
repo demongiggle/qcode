@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -142,4 +143,125 @@ func TestDeleteSerializedWithSaveAndAllowsLaterRecreation(t *testing.T) {
 	if err != nil || metadata != (Metadata{}) {
 		t.Fatal("recreation restored deleted metadata", metadata, err)
 	}
+}
+
+// deleteCurrentAdapter is a minimal SessionAdapter for DeleteCurrentWith
+// tests: one main agent whose status and fresh-session preparation are
+// scripted per test.
+type deleteCurrentAdapter struct {
+	agents    []Summary
+	installed bool
+	discarded bool
+}
+
+func (a *deleteCurrentAdapter) Agents() []Summary { return a.agents }
+func (a *deleteCurrentAdapter) MainCheckpoint() (SavedAgent, bool) {
+	return SavedAgent{Summary: Summary{ID: "main"}}, true
+}
+func (a *deleteCurrentAdapter) Revision() uint64 { return 0 }
+func (a *deleteCurrentAdapter) Checkpoint() (Checkpoint, bool, error) {
+	return Checkpoint{}, true, nil
+}
+func (a *deleteCurrentAdapter) FlushEvents() {}
+func (a *deleteCurrentAdapter) PrepareResume(Snapshot) (PreparedSession, error) {
+	return PreparedSession{}, errors.New("unused")
+}
+func (a *deleteCurrentAdapter) PrepareFresh(SavedAgent) (PreparedSession, error) {
+	return PreparedSession{
+		Install: func() { a.installed = true },
+		Discard: func() { a.discarded = true },
+	}, nil
+}
+
+func TestBusyAgentReportsBusyStatuses(t *testing.T) {
+	for _, status := range []Status{StatusRunning, StatusWaitingForApproval, StatusClosing} {
+		adapter := &deleteCurrentAdapter{agents: []Summary{{ID: "tab", Status: status}}}
+		svc := NewService(nil, Snapshot{}, adapter)
+		if got := svc.BusyAgent(); got != "tab" {
+			t.Fatalf("BusyAgent with %s = %q, want tab", status, got)
+		}
+	}
+	adapter := &deleteCurrentAdapter{agents: []Summary{{ID: "main", Status: StatusIdle}}}
+	svc := NewService(nil, Snapshot{}, adapter)
+	if got := svc.BusyAgent(); got != "" {
+		t.Fatalf("BusyAgent idle = %q, want empty", got)
+	}
+}
+
+func TestDeleteCurrentWithBusyKeepsEverything(t *testing.T) {
+	store, err := Open(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(current); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &deleteCurrentAdapter{agents: []Summary{{ID: "main", Status: StatusRunning}}}
+	svc := NewService(store, current, adapter)
+	removed := false
+	closed, err := svc.DeleteCurrentWith(func() error { removed = true; return nil })
+	if err == nil || !strings.Contains(err.Error(), "before deleting the current session") {
+		t.Fatalf("busy delete err = %v", err)
+	}
+	if closed || removed || adapter.installed || svc.Current().ID != current.ID {
+		t.Fatalf("busy delete changed state: closed=%t removed=%t installed=%t current=%s",
+			closed, removed, adapter.installed, svc.Current().ID)
+	}
+	if _, err := store.Load(current.ID); err != nil {
+		t.Fatal("busy delete removed the saved session", err)
+	}
+}
+
+func TestDeleteCurrentWithSuccessInstallsFresh(t *testing.T) {
+	t.Run("remove succeeds", func(t *testing.T) {
+		store, err := Open(t.TempDir(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := store.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(current); err != nil {
+			t.Fatal(err)
+		}
+		adapter := &deleteCurrentAdapter{agents: []Summary{{ID: "main", Status: StatusIdle}}}
+		svc := NewService(store, current, adapter)
+		closed, err := svc.DeleteCurrentWith(func() error { return store.Delete(current.ID) })
+		if err != nil || !closed || !adapter.installed || adapter.discarded {
+			t.Fatalf("delete current = closed %t err %v installed %t discarded %t",
+				closed, err, adapter.installed, adapter.discarded)
+		}
+		if svc.Current().ID == current.ID || svc.Current().ID == "" {
+			t.Fatalf("fresh session not installed: %q", svc.Current().ID)
+		}
+		if _, err := store.Load(current.ID); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("removed session remains: %v", err)
+		}
+	})
+	t.Run("remove fails", func(t *testing.T) {
+		store, err := Open(t.TempDir(), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := store.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter := &deleteCurrentAdapter{agents: []Summary{{ID: "main", Status: StatusIdle}}}
+		svc := NewService(store, current, adapter)
+		removeErr := errors.New("remove blocked")
+		closed, err := svc.DeleteCurrentWith(func() error { return removeErr })
+		if !errors.Is(err, removeErr) || closed || adapter.installed || !adapter.discarded {
+			t.Fatalf("failed remove = closed %t err %v installed %t discarded %t",
+				closed, err, adapter.installed, adapter.discarded)
+		}
+		if svc.Current().ID != current.ID {
+			t.Fatal("failed remove replaced the current session")
+		}
+	})
 }
