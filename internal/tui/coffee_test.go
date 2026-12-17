@@ -9,6 +9,11 @@ import (
 )
 
 func TestCoffeeMessage(t *testing.T) {
+	// Pin the destination literally: asserting against coffeeURL itself
+	// cannot catch it drifting away from the author's published link.
+	if coffeeURL != "https://ko-fi.com/gigoliao" {
+		t.Fatalf("coffeeURL = %q, want https://ko-fi.com/gigoliao", coffeeURL)
+	}
 	colored := coffeeMessage(true, true)
 	if want := bold + yellow + "☕  Enjoying qcode? Buy me a coffee." + reset; !strings.Contains(colored, want) {
 		t.Fatalf("colored heading missing %q in %q", want, colored)
