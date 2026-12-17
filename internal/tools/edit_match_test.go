@@ -361,3 +361,37 @@ func TestHintRanksWholeBlocks(t *testing.T) {
 		t.Fatal(len(s))
 	}
 }
+
+func TestTrailingFallback(t *testing.T) {
+	for _, tc := range []struct {
+		src, old, new, want string
+		all                 bool
+	}{
+		{"a \t\r\nb\r\n", "a\nb", "c\nd", "c\r\nd\r\n", false},
+		{"a\nb\n", "a  \n", "x\n", "x\nb\n", false},
+		{"a  \na\n", "a\n", "b\n", "a  \nb\n", false},
+		{"a \na  \n", "a\n", "x", "", false},
+		{"a \n", "a\n", "x", "", true},
+		{"a b\n", "a  b\n", "x", "", false},
+		{"prefix a \n", "a\n", "x", "", false},
+		{"a \na \na \n", "a\na\n", "x", "", false},
+	} {
+		r, root := editRegistry(t)
+		writeFile(t, root, "f", tc.src)
+		res, err := editDetailed(t, r, map[string]any{"path": "f", "old_text": tc.old, "new_text": tc.new, "replace_all": tc.all})
+		if tc.want == "" {
+			if err == nil {
+				t.Fatal(tc)
+			}
+			tc.want = tc.src
+		} else if err != nil {
+			t.Fatal(tc, err)
+		}
+		if tc.src == "a\nb\n" && !strings.Contains(res.Output, "trailing whitespace") {
+			t.Fatal(res)
+		}
+		if s := readFile(t, root, "f"); s != tc.want {
+			t.Fatalf("%v: got %q", tc, s)
+		}
+	}
+}
