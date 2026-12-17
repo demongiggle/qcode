@@ -68,11 +68,21 @@ assert.equal(detailsToggle.hidden,true); // The last line is an answer.
 main.compact_rows=[{index:1,label:'Shell · git diff',tone:'shell'}];render();
 assert.equal(detailsToggle.hidden,false);assert.equal(out.children[out.children.length-1],detailsToggle);
 main.compact_rows=[{index:0,label:'Parallel (3 calls)',tone:'tool'},{index:1,label:'Read a.go, b.go',tone:'tool',sub_action:true}];render();
-assert.match(out.innerHTML,/  ▸ Parallel<\/span> \(3 calls\)<\/span><\/span>\n.*    • Read<\/span> a.go, b.go<\/span><\/span>$/);
+assert.match(out.innerHTML,/  ▸ Parallel<\/span> \(3 calls\)<\/span><\/span>\n.*   └─ Read<\/span> a.go, b.go<\/span><\/span>$/);
 assert.equal(detailsToggle.hidden,false);assert.equal(out.children[out.children.length-1],detailsToggle);
 main.compact_rows.push({index:2});
 main.status='completed';main.live_action='';render();assert.equal(detailsToggle.hidden,true);
 cleared.main=2;activityDetails.main=false;render();assert.equal(out.innerHTML,'answer');
+// Consecutive sub-actions: only the final child gets └─, next parent resets.
+cleared.main=0;main.lines=['p','sub a','sub b','next'];
+main.compact_rows=[{index:0,label:'Parallel (3 calls)',tone:'tool'},{index:1,label:'Read a.go',tone:'tool',sub_action:true},{index:2,label:'List .',tone:'tool',sub_action:true},{index:3,label:'Read next.go',tone:'tool'}];
+render();
+assert.match(out.innerHTML,/   ├─ Read<\/span> a\.go<\/span><\/span>\n.*   └─ List<\/span> \.<\/span><\/span>\n.*  ▸ Read<\/span> next\.go<\/span><\/span>$/);
+// A failed final child is an unlabelled plain tree line and still ends the tree.
+main.lines=['p','sub a','  └─ ✗ Read missing.go (0s)','after'];
+main.compact_rows=[{index:0,label:'Parallel (2 calls)',tone:'tool'},{index:1,label:'Read a.go',tone:'tool',sub_action:true},{index:2},{index:3,label:'Read after.go',tone:'tool'}];
+render();
+assert.match(out.innerHTML,/   ├─ Read<\/span> a\.go<\/span><\/span>\n.*  └─ ✗ Read missing\.go \(0s\)\n.*  ▸ Read<\/span> after\.go<\/span><\/span>$/);
 // Keep the saved selection on an initial connection when that agent is live.
 active='';snapshot.runtime.agents=[{id:'main'},{id:'agent-2'}];snapshot.presentation.active='agent-2';snapshot.presentation.views=[main,{id:'agent-2',lines:[]}];render();assert.equal(active,'agent-2');
 `

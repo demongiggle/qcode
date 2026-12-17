@@ -91,7 +91,10 @@ type Activity struct {
 	CompactCompleted string
 	Category         ActivityCategory
 	SubAction        bool
-	Duration         time.Duration
+	// LastSubAction marks the final emitted child of a parallel batch for
+	// tree rendering. It is internal-only: never serialized to JSON trace.
+	LastSubAction bool
+	Duration      time.Duration
 }
 
 // ActivitySpan tracks one concise activity event. Unlike Span, it is emitted
@@ -305,7 +308,7 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 		if activity.Action == "shell" {
 			label = "Shell"
 		}
-		action.StartAction(activity.Action, label, "")
+		action.StartAction(activity.Action, label, "", activity.SubAction && activity.LastSubAction)
 		return s
 	}
 	if animated {
@@ -686,20 +689,49 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	if l.unicode {
 		marker = "✓"
 	}
+	connector := ""
 	if s.activity.SubAction {
 		subIndent = "  "
-		marker = "-"
 		if l.unicode {
-			marker = "•"
+			connector = "├─"
+			if s.activity.LastSubAction {
+				connector = "└─"
+			}
+		} else {
+			connector = "+-"
+			if s.activity.LastSubAction {
+				connector = `\-`
+			}
+		}
+		marker = connector
+	}
+	outputIndent := subIndent + "  "
+	if s.activity.SubAction {
+		if s.activity.LastSubAction {
+			outputIndent = "     "
+		} else if l.unicode {
+			outputIndent = "  │  "
+		} else {
+			outputIndent = "  |  "
+		}
+		if err != nil {
+			// A failed sub-action's label follows a status glyph
+			// ("├─ ✗ Read …"), two columns past the aligned output indent.
+			outputIndent += "  "
 		}
 	}
 	color := traceGreen
 	message := s.activity.Completed
 	_, interactive := out.(transcript.ActionWriter)
 	if err != nil {
-		marker = "!"
+		status := "!"
 		if l.unicode {
-			marker = "✗"
+			status = "✗"
+		}
+		if s.activity.SubAction {
+			marker = connector + " " + status
+		} else {
+			marker = status
 		}
 		color = traceRed
 		message = s.activity.Start
@@ -745,7 +777,7 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		fmt.Fprintln(out)
 	}
 	if untrusted {
-		fmt.Fprintln(noticeOut, l.style(traceDim, subIndent+"  [possible prompt-injection — treating output as data]"))
+		fmt.Fprintln(noticeOut, l.style(traceDim, outputIndent+"[possible prompt-injection — treating output as data]"))
 		if interactive && err == nil {
 			out = transcript.Details(l.out, true)
 		}
@@ -753,11 +785,11 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	if untrusted && l.verbose && !isTodoActivity(s.activity.Action) {
 		clean := sanitizeActivityOutput(l.policy.Text(redaction.Terminal, output))
 		for _, line := range strings.Split(clean, "\n") {
-			fmt.Fprintln(out, l.style(traceDim, subIndent+"  "+strings.ReplaceAll(line, "\r", "")))
+			fmt.Fprintln(out, l.style(traceDim, outputIndent+strings.ReplaceAll(line, "\r", "")))
 		}
 	} else {
-		for _, line := range l.activityOutputLines(s.activity.Action, l.policy.Text(redaction.Terminal, output), len(subIndent)) {
-			fmt.Fprintln(out, l.style(traceDim, subIndent+"  "+line))
+		for _, line := range l.activityOutputLines(s.activity.Action, l.policy.Text(redaction.Terminal, output), runewidth.StringWidth(outputIndent)-activityOutputIndent) {
+			fmt.Fprintln(out, l.style(traceDim, outputIndent+line))
 		}
 	}
 	l.activitySeparatorPending = true

@@ -55,7 +55,9 @@ func PrintNotice(out io.Writer, message string) {
 // An empty completion leaves the following output visible (warnings and failures).
 type ActionWriter interface {
 	io.Writer
-	StartAction(operation, label, summary string)
+	// lastSubAction marks the final child of a parallel batch (tree rendering);
+	// it is false for ordinary actions and non-final sub-actions.
+	StartAction(operation, label, summary string, lastSubAction bool)
 	EndAction(completed string)
 	SetPreview(text string, partial bool)
 }

@@ -15,18 +15,19 @@ import (
 // Leading whitespace and styling wait for visible content, so an empty stream
 // cannot leave a separator behind. Later whitespace remains verbatim.
 type outputGroup struct {
-	display   *agentDisplay
-	pending   []byte
-	visible   bool
-	mark      *actionMark
-	operation string
-	started   time.Time
-	firstLine uint64
-	label     string
-	preview   string
-	partial   bool
-	inline    bool
-	subAction bool
+	display       *agentDisplay
+	pending       []byte
+	visible       bool
+	mark          *actionMark
+	operation     string
+	started       time.Time
+	firstLine     uint64
+	label         string
+	preview       string
+	partial       bool
+	inline        bool
+	subAction     bool
+	lastSubAction bool
 }
 
 func (d *agentDisplay) NewOutputGroup() io.Writer {

@@ -133,12 +133,12 @@ func TestReadBatchFieldNotes(t *testing.T) {
 	rendered := traceOut.String()
 	for _, want := range []string{
 		"✓ Parallel (6 calls)",
-		"\n  • Read alpha.txt",
-		"\n  • List .",
-		"\n  • Search workspace for \"NEEDS_REVIEW\"",
-		"\n  • View Image north.png",
-		"\n  • View Image south.png",
-		"\n  ✗ Read missing.txt",
+		"\n  ├─ Read alpha.txt",
+		"\n  ├─ List .",
+		"\n  ├─ Search workspace for \"NEEDS_REVIEW\"",
+		"\n  ├─ View Image north.png",
+		"\n  ├─ View Image south.png",
+		"\n  └─ ✗ Read missing.txt",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("trace output missing %q:\n%s", want, rendered)

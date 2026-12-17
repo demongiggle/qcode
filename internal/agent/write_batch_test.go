@@ -102,6 +102,10 @@ func TestWriteBatch(t *testing.T) {
 				if !errors.Is(err, context.Canceled) || !slices.Equal(files, []string{"b"}) || len(g.entered) != 0 {
 					t.Fatalf("cancel err=%v files=%v extra workers=%d", err, files, len(g.entered))
 				}
+				// f never started, so e is the last emitted child (cancelled).
+				if !strings.Contains(log.String(), "  └─ ✗ Write sub/e") || strings.Contains(log.String(), "Write sub/f") {
+					t.Fatalf("cancel trace last-child:\n%s", log.String())
+				}
 				if _, err := os.Stat(filepath.Join(root, files[0])); err != nil {
 					t.Fatal(err)
 				}
@@ -122,7 +126,7 @@ func TestWriteBatch(t *testing.T) {
 			if len(out.diffs) < 2 || !strings.Contains(out.diffs[0], "first") || !strings.Contains(out.diffs[1], "second") {
 				t.Fatalf("diffs %v", out.diffs)
 			}
-			if !strings.Contains(log.String(), "Parallel (6 calls)") {
+			if !strings.Contains(log.String(), "Parallel (6 calls)") || !strings.Contains(log.String(), "  └─ Write sub/f") {
 				t.Fatal(log.String())
 			}
 		})

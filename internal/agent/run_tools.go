@@ -102,7 +102,7 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	if r.identicalToolCalls[fingerprint] == maxIdenticalToolCalls-1 {
 		r.recoveryInstruction = fmt.Sprintf(repeatedToolRecoveryTemplate, call.Name, r.identicalToolCalls[fingerprint])
 	}
-	activityDetails, activity, toolSpan := a.startToolActivity(call, false, 0)
+	activityDetails, activity, toolSpan := a.startToolActivity(call, false, false, 0)
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
 	a.endToolActivity(activityDetails, activity, toolSpan, execution, toolErr)
 	if err := ctx.Err(); err != nil {
@@ -153,10 +153,11 @@ func (r *promptRun) invokeTool(ctx context.Context, call llm.ToolCall, fingerpri
 	return a.executeDetailed(ctx, call)
 }
 
-func (a *Agent) startToolActivity(call llm.ToolCall, parallel bool, duration time.Duration) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
+func (a *Agent) startToolActivity(call llm.ToolCall, parallel, lastSubAction bool, duration time.Duration) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
 	displayCall := call
 	displayCall.Arguments = a.trace.RedactArguments(call.Arguments)
 	activityDetails := toolActivity(displayCall, parallel)
+	activityDetails.LastSubAction = lastSubAction
 	activityDetails.Duration = duration
 	a.progressTask.Suspend()
 	activity := a.trace.StartActivity(activityDetails)

@@ -274,5 +274,5 @@ func (v *TerminalView) ActivityRowLocked(now time.Time, status session.Status) s
 			hint = "ctrl+o collapse"
 		}
 	}
-	return formatActivityRow(d.live.operation, d.live.label, frame, hint, v.width, v.unicode, v.ColorEnabled(), d.live.subAction)
+	return formatActivityRow(d.live.operation, d.live.label, frame, hint, v.width, v.unicode, v.ColorEnabled(), d.live.subAction, d.live.lastSubAction)
 }

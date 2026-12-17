@@ -188,10 +188,17 @@ document.addEventListener('keydown',e=>{
 });
 function renderLatestPrompt(view){const text=String(view&&view.latest_prompt||''),presentation=snapshot&&snapshot.presentation||{};latestPromptText.textContent=text;latestPromptMarker.textContent=presentation.prompt_marker||'✦';latestPrompt.hidden=!text;latestPrompt.style.color=presentation.prompt_color||'var(--prompt)';latestPrompt.style.backgroundColor=presentation.prompt_background||'var(--prompt-background)'}
 function renderTranscript(v){
-  function eventLabel(label, sub){
+  function eventLabel(label, sub, isLast){
     const split=label.indexOf(' '), end=split<0?label.length:split;
-    const marker=sub?'    • ':'  ▸ ';
+    const marker=sub?(isLast?'   └─ ':'   ├─ '):'  ▸ ';
     return '<span class="action-label">'+marker+escapeHTML(label.slice(0,end))+'</span>'+escapeHTML(label.slice(end));
+  }
+  // Failed/untrusted sub-actions arrive as unlabelled retained trace lines
+  // (tree connector, optional failure status, parallel verb, duration).
+  // They are still children of the preceding parallel group.
+  function isTreeChildLine(text){
+    const plain=String(text||'').replace(/\x1b\[[0-9;]*m/g,'');
+    return /^\s+(?:├─|└─|\+-|\\-) (?:✗ |! )?(?:Read|List|Search|View Image|Write|Edit) /.test(plain) && / \([^)]*\)\s*$/.test(plain);
   }
   const detailed=!!activityDetails[active], cutoff=cleared[active]||0;
   detailsToggle.hidden=true;
@@ -205,7 +212,17 @@ function renderTranscript(v){
     for(let i=rows.length-1;i>=0;i--){
       if(rows[i].label || v.lines[rows[i].index]){tailEvent=!!rows[i].label;break}
     }
-    html=rows.map(row=>row.label?'<span class="action-summary" data-tone="'+escapeHTML(row.tone||'tool')+'"><span class="action-summary-text">'+eventLabel(row.label, row.sub_action)+'</span></span>':ansiHTML(v.lines[row.index])).join('\n');
+    html=rows.map((row,i)=>{
+      let isLast=false;
+      if(row.sub_action){
+        isLast=true;
+        for(let j=i+1;j<rows.length;j++){
+          if(rows[j].label){isLast=!rows[j].sub_action;break}
+          if(isTreeChildLine(v.lines[rows[j].index])){isLast=false;break}
+        }
+      }
+      return row.label?'<span class="action-summary" data-tone="'+escapeHTML(row.tone||'tool')+'"><span class="action-summary-text">'+eventLabel(row.label, row.sub_action, isLast)+'</span></span>':ansiHTML(v.lines[row.index]);
+    }).join('\n');
   }else if(v){
     html=ansiHTML(v.lines.slice(start).join('\n'));
   }

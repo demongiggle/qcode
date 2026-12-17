@@ -153,8 +153,8 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	}
 	a.publishContext()
 	a.recordBatch(b.slots, batchDuration, trace.ActivityRead)
-	for _, slot := range b.slots {
-		details, activity, span := a.startToolActivity(slot.call, true, slot.duration)
+	for i, slot := range b.slots {
+		details, activity, span := a.startToolActivity(slot.call, true, i == len(b.slots)-1, slot.duration)
 		span.End(slot.err)
 		if slot.suspicious {
 			a.noteSuspicious("tool:"+slot.call.Name, slot.text)

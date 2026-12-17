@@ -455,7 +455,7 @@ func (w *MarkdownWriter) BeginThinking() {
 	w.plainLineOpen = false
 	w.thinking = true
 	if action, ok := w.renderOut.(transcript.ActionWriter); ok {
-		action.StartAction("thinking", "Thinking", "Thinking")
+		action.StartAction("thinking", "Thinking", "Thinking", false)
 	}
 	w.stateMu.Unlock()
 }

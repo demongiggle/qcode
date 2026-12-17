@@ -46,6 +46,12 @@ func (r *promptRun) tryWriteBatch(ctx context.Context, calls []llm.ToolCall) (to
 	}
 	// Unlike reads, completed mutations must be reported even after cancellation.
 	a.recordBatch(slots, elapsed, trace.ActivityWrite)
+	lastStarted := -1
+	for i, slot := range slots {
+		if slot.started {
+			lastStarted = i
+		}
+	}
 	for i, slot := range slots {
 		if !slot.started {
 			reason := "Skipped: user steering arrived before this action started."
@@ -56,7 +62,7 @@ func (r *promptRun) tryWriteBatch(ctx context.Context, calls []llm.ToolCall) (to
 			continue
 		}
 		r.identicalToolCalls[fingerprints[i]]++
-		details, activity, span := a.startToolActivity(slot.call, true, slot.duration)
+		details, activity, span := a.startToolActivity(slot.call, true, i == lastStarted, slot.duration)
 		a.endToolActivity(details, activity, span, slot.result, slot.err)
 		r.finishTool(slot.call, fingerprints[i], slot.result, slot.err, &turn)
 	}
