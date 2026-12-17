@@ -29,6 +29,9 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 	if batch, ok := r.localReadBatch(msg.ToolCalls); ok {
 		return r.executeReadBatch(ctx, batch)
 	}
+	if result, ok := r.tryWriteBatch(ctx, msg.ToolCalls); ok {
+		return result, ctx.Err()
+	}
 	planning := a.PlanMode() || a.SkillPlanMode()
 	// A custom reply may need a separate explanation before a re-ask.
 	deferPlanningAsk := r.clarificationPending && planning && strings.TrimSpace(msg.Content) != ""
@@ -90,7 +93,6 @@ func (r *promptRun) deferQuestionnaire(call llm.ToolCall) {
 
 func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *toolTurn) error {
 	a := r.agent
-	task := a.progressTask
 	r.input.setToolCall(call.ID)
 	fingerprint := a.WorkingDirectory() + "\x00" + toolFingerprint(call)
 	r.identicalToolCalls[fingerprint]++
@@ -102,29 +104,28 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	}
 	activityDetails, activity, toolSpan := a.startToolActivity(call, false, 0)
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
-	toolSpan.End(toolErr)
-	if trust.Suspicious(execution.Output) {
-		activity.EndWithUntrustedOutput(toolErr, execution.Output)
-	} else {
-		activity.EndWithOutput(toolErr, execution.Output)
-	}
-	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: activityDetails.Completed, Success: toolErr == nil})
+	a.endToolActivity(activityDetails, activity, toolSpan, execution, toolErr)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if errors.Is(toolErr, context.Canceled) {
 		return toolErr
 	}
+	r.finishTool(call, fingerprint, execution, toolErr, turn)
+	return nil
+}
+
+func (r *promptRun) finishTool(call llm.ToolCall, fingerprint string, execution llm.ToolResult, toolErr error, turn *toolTurn) {
+	a := r.agent
 	if toolErr == nil && toolMayChangeWorkspace(call.Name) {
 		currentCount := r.identicalToolCalls[fingerprint]
 		r.identicalToolCalls = map[string]int{fingerprint: currentCount}
 	}
 	if renderer, ok := a.out.(diffWriter); ok && renderer.DiffEnabled() && execution.Diff != "" {
-		task.Suspend()
+		a.progressTask.Suspend()
 		renderer.WriteDiff(a.redaction.Text(redaction.Terminal, execution.Diff))
 	}
 	r.recordToolResult(call, execution, toolErr, turn)
-	return nil
 }
 
 func (r *promptRun) invokeTool(ctx context.Context, call llm.ToolCall, fingerprint string, turn *toolTurn) (llm.ToolResult, error) {
@@ -202,4 +203,14 @@ func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult
 	}
 	a.publishContext()
 	r.input.setToolCall("")
+}
+
+func (a *Agent) endToolActivity(activityDetails trace.Activity, activity *trace.ActivitySpan, toolSpan *trace.Span, execution llm.ToolResult, toolErr error) {
+	toolSpan.End(toolErr)
+	if trust.Suspicious(execution.Output) {
+		activity.EndWithUntrustedOutput(toolErr, execution.Output)
+	} else {
+		activity.EndWithOutput(toolErr, execution.Output)
+	}
+	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: activityDetails.Completed, Success: toolErr == nil})
 }

@@ -62,6 +62,12 @@ Results stay in memory until the whole batch is ready. If the text detector flag
 
 The staging budget is 128 MiB of completed output, image bytes and errors, in addition to work already in flight. Crossing it stops new launches and withholds the batch; request fewer files at a time.
 
+## Local write batches
+
+When a response contains two or more `write` or `edit` calls, qcode can run up to four at once on independent files under the working directory. The entire response runs sequentially if it includes other tools, needs an approval, or targets overlapping paths, symlinks, or hard links to the same file. Workers recheck each target before starting.
+
+Results and diffs appear in request order. Steering or cancellation stops new launches. A write already in progress can finish, and completed changes remain on disk and in change tracking even if another call fails. External programs can still modify files during execution.
+
 ## Without the sandbox
 
 Without `--sandbox`, `read`, `list`, `search`, and `view_image` can inspect paths outside the agent's current directory, subject to operating-system permissions. Absolute paths and parent-relative paths such as `../notes.txt` are accepted; relative paths resolve against the agent's current directory (initially `--cwd`). The `write` and `edit` tools reject paths that lexically leave that directory with one exception on Unix. An absolute filename directly under `/tmp`, such as `/tmp/qcode-release-notes.md`, is allowed. New temporary files use mode `0600`. Existing targets must be regular files owned by the current user with one link. Symlinks, nested paths and arbitrary `TMPDIR` locations do not qualify. Normal workspace symlinks and the `shell` tool can still reach anything allowed by the operating-system account. The `change_directory` tool can select an existing directory outside the launch workspace; subsequent write and edit confinement follows that selected directory.

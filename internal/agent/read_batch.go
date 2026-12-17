@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
-	"strings"
 	"time"
 
 	"qcode/internal/llm"
@@ -16,7 +14,6 @@ import (
 )
 
 const (
-	readWorkers        = 4
 	maxStagedReadBytes = 128 << 20
 	withheldRead       = "Withheld: read batch not released."
 	skippedRead        = "Skipped: user steering superseded this read batch."
@@ -28,20 +25,10 @@ type localReadPreparer interface {
 	PrepareLocalRead(context.Context, string, llm.ToolCall) (func(context.Context) (llm.ToolResult, error), error)
 }
 
-type readSlot struct {
-	call       llm.ToolCall
-	run        func(context.Context) (llm.ToolResult, error)
-	result     llm.ToolResult
-	err        error
-	duration   time.Duration
-	text       string
-	suspicious bool
-}
-
 type readBatch struct {
 	source localReadPreparer
 	cwd    string
-	slots  []readSlot
+	slots  batchSlots
 }
 
 // No interaction, I/O or state change before the entire turn qualifies.
@@ -58,7 +45,7 @@ func (r *promptRun) localReadBatch(calls []llm.ToolCall) (*readBatch, bool) {
 	if !ok {
 		return nil, false
 	}
-	b := &readBatch{source: source, cwd: r.agent.WorkingDirectory(), slots: make([]readSlot, len(calls))}
+	b := &readBatch{source: source, cwd: r.agent.WorkingDirectory(), slots: make([]batchSlot, len(calls))}
 	counts := make(map[string]int, len(r.identicalToolCalls))
 	maps.Copy(counts, r.identicalToolCalls)
 	recovery := r.recoveryInstruction
@@ -85,48 +72,6 @@ func (r *promptRun) localReadBatch(calls []llm.ToolCall) (*readBatch, bool) {
 	return b, true
 }
 
-// Serialize dispatch and the single commit point with SubmitPrompt. The
-// callback only starts a goroutine or appends staged messages. No I/O,
-// approvals, publication callbacks or waits under the manager lock.
-func (c *taskInput) readBoundary(ctx context.Context, commit func()) *session.SteeringInput {
-	if c != nil {
-		c.manager.mu.Lock()
-		defer c.manager.mu.Unlock()
-		if item := c.takeLocked(false); item != nil {
-			return item
-		}
-	}
-	if ctx.Err() == nil {
-		commit()
-	}
-	return nil
-}
-
-func parallelToolName(name string) string {
-	switch name {
-	case "read":
-		return "Read"
-	case "list":
-		return "List"
-	case "search":
-		return "Search"
-	case "view_image":
-		return "View Image"
-	}
-	return ""
-}
-
-func (b *readBatch) progressSummary() string {
-	var names []string
-	for _, slot := range b.slots {
-		name := parallelToolName(slot.call.Name)
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return fmt.Sprintf("Parallel %s (%d calls)", strings.Join(names, " + "), len(b.slots))
-}
-
 func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTurn, error) {
 	var turn toolTurn
 	a := r.agent
@@ -150,9 +95,9 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		}
 	}
 	r.input.setToolCall("")
-	a.reportProgress(b.progressSummary())
+	a.reportProgress(b.slots.progressSummary())
 	started := time.Now()
-	overflow := b.dispatch(ctx, r.input, &turn)
+	overflow := b.slots.dispatch(ctx, r.input, &turn, maxStagedReadBytes)
 	batchDuration := time.Since(started)
 	if err := ctx.Err(); err != nil {
 		return turn, err
@@ -199,7 +144,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		messages = append(messages, loadedImagesMessage(images))
 	}
 	released := false
-	turn.nextSteer = r.input.readBoundary(ctx, func() {
+	turn.nextSteer = r.input.batchBoundary(ctx, func() {
 		a.messages = append(a.messages, messages...)
 		released = true
 	})
@@ -207,24 +152,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		return r.discardReads(ctx, b, turn, skippedRead)
 	}
 	a.publishContext()
-	batchLabel := fmt.Sprintf("Parallel (%d calls)", len(b.slots))
-	a.progressTask.Suspend()
-	parent := a.trace.StartActivity(trace.Activity{
-		Action:    "parallel",
-		Start:     batchLabel,
-		Completed: batchLabel,
-		Category:  trace.ActivityRead,
-		Duration:  batchDuration,
-	})
-	parent.End(nil)
-	batchOK := true
-	for _, slot := range b.slots {
-		if slot.err != nil {
-			batchOK = false
-			break
-		}
-	}
-	a.recordActivity(session.WorkActivity{Action: "parallel", Summary: batchLabel, Success: batchOK})
+	a.recordBatch(b.slots, batchDuration, trace.ActivityRead)
 	for _, slot := range b.slots {
 		details, activity, span := a.startToolActivity(slot.call, true, slot.duration)
 		span.End(slot.err)
@@ -238,46 +166,6 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	}
 	turn.nextSteer = r.input.take(false)
 	return turn, nil
-}
-
-// Jobs are launched directly, never queued in a worker pool. Joining via
-// done transfers ownership of exactly one indexed slot to the coordinator.
-func (b *readBatch) dispatch(ctx context.Context, input *taskInput, turn *toolTurn) bool {
-	done := make(chan int, readWorkers)
-	var next, running, total int
-	for {
-		for next < len(b.slots) && running < readWorkers && turn.nextSteer == nil && ctx.Err() == nil && total <= maxStagedReadBytes {
-			index := next
-			next++
-			slot := &b.slots[index]
-			if slot.err != nil {
-				total += len(slot.err.Error())
-				continue
-			}
-			turn.nextSteer = input.readBoundary(ctx, func() {
-				running++
-				go func() {
-					slotStart := time.Now()
-					slot.result, slot.err = slot.run(ctx)
-					slot.duration = time.Since(slotStart)
-					done <- index
-				}()
-			})
-		}
-		if running == 0 {
-			break
-		}
-		slot := &b.slots[<-done]
-		running--
-		total += len(slot.result.Output)
-		for _, image := range slot.result.Images {
-			total += len(image.Data)
-		}
-		if slot.err != nil {
-			total += len(slot.err.Error())
-		}
-	}
-	return total > maxStagedReadBytes
 }
 
 func (r *promptRun) discardReads(ctx context.Context, b *readBatch, turn toolTurn, reason string) (toolTurn, error) {

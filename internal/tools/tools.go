@@ -774,8 +774,10 @@ func (r *Registry) write(ctx context.Context, arguments json.RawMessage) (string
 	return result.Output, err
 }
 
+type writeArgs struct{ Path, Content string }
+
 func (r *Registry) writeDetailed(ctx context.Context, arguments json.RawMessage) (ExecutionResult, error) {
-	var args struct{ Path, Content string }
+	var args writeArgs
 	if err := decode(arguments, &args); err != nil {
 		return ExecutionResult{}, err
 	}
@@ -786,6 +788,10 @@ func (r *Registry) writeDetailed(ctx context.Context, arguments json.RawMessage)
 	if err != nil {
 		return ExecutionResult{}, err
 	}
+	return r.writeAt(ctx, path, args)
+}
+
+func (r *Registry) writeAt(ctx context.Context, path string, args writeArgs) (ExecutionResult, error) {
 	before, readErr := r.readFile(path)
 	existed := readErr == nil
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {

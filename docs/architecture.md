@@ -15,7 +15,11 @@ The agent stores assistant text, tool calls, and results using shared message ty
 
 [runTurns](../internal/agent/run.go) handles follow-up turns, steering, and mode-specific decisions. In plan mode, an assistant asking a question in prose and a structured questionnaire take different paths. Inspect the parsed message before changing the terminal renderer.
 
-When one response requests two or more independent local reads (`read`, `list`, `search`, `view_image`), [executeReadBatch in read_batch.go](../internal/agent/read_batch.go) can run up to four concurrently after per-action authorization, staging results until the whole batch commits in request order or is discarded for a pending steer; see the [trust model](trust-model.md#local-read-batches). `/plan act` goes through `StartPlanImplementation` in [manager.go](../internal/agent/manager.go), which resets the agent for plan execution (`resetForPlanExecution` in [agent.go](../internal/agent/agent.go)) before submitting the plan as the only implementation context.
+When one response requests two or more independent local reads (`read`, `list`, `search`, `view_image`), [executeReadBatch in read_batch.go](../internal/agent/read_batch.go) can run up to four concurrently after per-action authorization, staging results until the whole batch commits in request order or is discarded for a pending steer; see the [trust model](trust-model.md#local-read-batches).
+
+A response containing only `write` and `edit` calls can use the same [four-worker scheduler](../internal/agent/local_batch.go). The [write coordinator](../internal/agent/write_batch.go) holds the manager’s workspace lock through target checks, execution, and change tracking. See [local write batches](trust-model.md#local-write-batches).
+
+`/plan act` goes through `StartPlanImplementation` in [manager.go](../internal/agent/manager.go), which resets the agent for plan execution (`resetForPlanExecution` in [agent.go](../internal/agent/agent.go)) before submitting the plan as the only implementation context.
 
 ## What survives a restart
 

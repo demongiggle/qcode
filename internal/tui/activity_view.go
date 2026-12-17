@@ -373,6 +373,14 @@ const maxParallelTargets = 4
 
 func parallelSubActionTarget(operation, label string) (string, string) {
 	switch operation {
+	case "write", "edit":
+		prefix := "Write "
+		if operation == "edit" {
+			prefix = "Edit "
+		}
+		if target, ok := strings.CutPrefix(label, prefix); ok && target != "" {
+			return prefix, target
+		}
 	case "read":
 		if target, ok := strings.CutPrefix(label, "Read "); ok && target != "" {
 			return "Read ", target

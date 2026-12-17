@@ -20,30 +20,43 @@ type editRule struct {
 	NewText *string `json:"new_text"`
 }
 
-func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) (ExecutionResult, error) {
-	var args struct {
-		Path string `json:"path"`
-		editRule
-		Additional []editRule `json:"additional_edits"`
-		Anchors    bool       `json:"anchors"`
-		ReplaceAll bool       `json:"replace_all"`
+type editArgs struct {
+	Path string `json:"path"`
+	editRule
+	Additional []editRule `json:"additional_edits"`
+	Anchors    bool       `json:"anchors"`
+	ReplaceAll bool       `json:"replace_all"`
+}
+
+func (args editArgs) validate() error {
+	if len(args.Additional) > 15 || len(args.Additional) > 0 && args.ReplaceAll {
+		return errors.New("additional_edits accepts up to 15 rules and cannot use replace_all")
 	}
+	if len(args.Additional) == 0 && args.OldText == "" {
+		return errors.New("old_text must not be empty")
+	}
+	return nil
+}
+
+func (r *Registry) editDetailed(ctx context.Context, arguments json.RawMessage) (ExecutionResult, error) {
+	var args editArgs
 	if err := decode(arguments, &args); err != nil {
 		return ExecutionResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return ExecutionResult{}, err
 	}
-	if len(args.Additional) > 15 || len(args.Additional) > 0 && args.ReplaceAll {
-		return ExecutionResult{}, errors.New("additional_edits accepts up to 15 rules and cannot use replace_all")
-	}
-	if len(args.Additional) == 0 && args.OldText == "" {
-		return ExecutionResult{}, errors.New("old_text must not be empty")
+	if err := args.validate(); err != nil {
+		return ExecutionResult{}, err
 	}
 	path, err := r.resolveForWrite(ctx, args.Path)
 	if err != nil {
 		return ExecutionResult{}, err
 	}
+	return r.editAt(ctx, path, args)
+}
+
+func (r *Registry) editAt(ctx context.Context, path string, args editArgs) (ExecutionResult, error) {
 	data, err := r.readFile(path)
 	if err != nil {
 		return ExecutionResult{}, err

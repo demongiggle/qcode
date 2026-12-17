@@ -37,36 +37,36 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 		return value
 	}
 
-	localRead := func(start, completed, detail string) trace.Activity {
+	localTool := func(category trace.ActivityCategory, start, completed, detail string) trace.Activity {
 		if parallel {
 			name := parallelToolName(call.Name)
-			result := activity(call.Name, name+" "+detail, name+" "+detail, trace.ActivityRead)
+			result := activity(call.Name, name+" "+detail, name+" "+detail, category)
 			result.SubAction = true
 			return result
 		}
-		return activity(call.Name, start+" "+detail, completed+" "+detail, trace.ActivityRead)
+		return activity(call.Name, start+" "+detail, completed+" "+detail, category)
 	}
 
 	switch call.Name {
 	case "read":
 		readTarget := readActivityTarget(path, call.Arguments)
-		return localRead("Reading", "Read", target(readTarget, "file"))
+		return localTool(trace.ActivityRead, "Reading", "Read", target(readTarget, "file"))
 	case "write":
-		return activity("write", "Writing "+target(path, "file"), "Wrote "+target(path, "file"), trace.ActivityWrite)
+		return localTool(trace.ActivityWrite, "Writing", "Wrote", target(path, "file"))
 	case "edit":
-		return activity("edit", "Editing "+target(path, "file"), "Edited "+target(path, "file"), trace.ActivityWrite)
+		return localTool(trace.ActivityWrite, "Editing", "Edited", target(path, "file"))
 	case "list":
 		var opts struct{ Recursive bool }
 		if json.Unmarshal(call.Arguments, &opts) == nil && opts.Recursive {
-			return localRead("Listing", "Listed", target(path, "directory")+" recursively")
+			return localTool(trace.ActivityRead, "Listing", "Listed", target(path, "directory")+" recursively")
 		}
-		return localRead("Listing", "Listed", target(path, "directory"))
+		return localTool(trace.ActivityRead, "Listing", "Listed", target(path, "directory"))
 	case "search":
 		detail := "workspace"
 		if pattern != "" {
 			detail += " for " + quoteActivity(activityTarget(pattern))
 		}
-		return localRead("Searching", "Searched", detail)
+		return localTool(trace.ActivityRead, "Searching", "Searched", detail)
 	case "web_search":
 		if query != "" {
 			value := activityTarget(query)
@@ -85,7 +85,7 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 		result.CompactCompleted = transcript.ShellSummary(source)
 		return result
 	case "view_image":
-		return localRead("Viewing", "Viewed", target(path, "image"))
+		return localTool(trace.ActivityRead, "Viewing", "Viewed", target(path, "image"))
 	case "skill":
 		return activity("skill", "Loading skill "+target(name, "skill"), "Loaded skill "+target(name, "skill"), trace.ActivityAgent)
 	case "ask_questions":
