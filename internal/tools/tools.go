@@ -132,6 +132,8 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 	}, "pattern")}, r.search)
 	r.add(llm.Tool{Name: "shell", Description: prompt.ShellTool, Parameters: objectSchema(map[string]any{
 		"command": stringProperty(prompt.CommandParameter), "timeout_ms": integerProperty(prompt.TimeoutParameter),
+		"output_mode":      stringProperty("head (default), tail for final diagnostics, or head_tail for both"),
+		"max_output_bytes": integerProperty("Combined stdout/stderr budget, 1024-65536 bytes"),
 	}, "command")}, r.shell)
 	r.add(llm.Tool{Name: "view_image", Description: prompt.ImageTool, Parameters: objectSchema(map[string]any{
 		"path": stringProperty(prompt.PathParameter),
@@ -969,10 +971,16 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 
 func (r *Registry) shell(ctx context.Context, arguments json.RawMessage) (string, error) {
 	var args struct {
-		Command   string `json:"command"`
-		TimeoutMS int    `json:"timeout_ms"`
+		Command        string `json:"command"`
+		TimeoutMS      int    `json:"timeout_ms"`
+		OutputMode     string `json:"output_mode"`
+		MaxOutputBytes *int   `json:"max_output_bytes"`
 	}
 	if err := decode(arguments, &args); err != nil {
+		return "", err
+	}
+	output, err := newCapture(args.OutputMode, args.MaxOutputBytes)
+	if err != nil {
 		return "", err
 	}
 	if args.TimeoutMS <= 0 {
@@ -1004,10 +1012,9 @@ func (r *Registry) shell(ctx context.Context, arguments json.RawMessage) (string
 		cmd.Env = shellEnvironment()
 	}
 	cmd.Dir = cwd
-	var output limitedBuffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	err := cmd.Run()
+	cmd.Stdout = output
+	cmd.Stderr = output
+	err = cmd.Run()
 	text := output.String()
 	if commandCtx.Err() == context.DeadlineExceeded {
 		return text, fmt.Errorf("command timed out after %dms", args.TimeoutMS)

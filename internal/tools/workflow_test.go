@@ -76,11 +76,15 @@ func (w *workflow) run(t testing.TB, name string) {
 		data, err := os.ReadFile(filepath.Join(w.r.root, "src/pkg/a_test.go"))
 		check(err == nil && string(data) == "ONE\nTWO\nneedle\nFOUR\nfive\n")
 	case "log":
-		var b limitedBuffer
+		size := 8192
+		b, err := newCapture("head_tail", &size)
+		if err != nil {
+			t.Fatal(err)
+		}
 		b.Write([]byte(w.log))
 		s := b.String()
 		w.size = len(s)
-		check(strings.HasPrefix(s, "START") && !strings.Contains(s, "FAIL_END") && strings.Contains(s, "truncated"))
+		check(strings.HasPrefix(s, "START") && len(s) <= size && strings.HasSuffix(s, "FAIL_END") && strings.Contains(s, "truncated"))
 	default:
 		t.Fatal(name)
 	}
