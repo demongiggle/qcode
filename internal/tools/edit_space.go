@@ -4,8 +4,11 @@ import "strings"
 
 // Match complete lines only. Keep the byte boundaries of the original file,
 // including its final terminator only when the caller supplied one.
-func spaceMatches(data []byte, old string) ([]editMatch, editTolerance) {
+func spaceMatches(data []byte, old string, indent bool) ([]editMatch, editTolerance) {
 	tol := editTolerateTrailing
+	if indent {
+		tol = editTolerateIndent
+	}
 	if stripped, ok := stripReadGutter(old); ok {
 		old = stripped
 		tol |= editTolerateGutter
@@ -17,6 +20,9 @@ func spaceMatches(data []byte, old string) ([]editMatch, editTolerance) {
 	want := splitLinesKeepEOL(old)
 	key := func(s string) string {
 		body, _ := splitLineEOL(s)
+		if indent {
+			body = strings.TrimLeft(body, " \t")
+		}
 		return strings.TrimRight(body, " \t")
 	}
 	for i, s := range want {

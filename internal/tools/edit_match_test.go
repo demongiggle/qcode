@@ -260,26 +260,6 @@ func TestEditAmbiguousOccurrences(t *testing.T) {
 	}
 }
 
-// TestEditMissReportsWhitespaceHint covers the near-miss hint for a tab/space
-// mismatch, which the tool must not silently rewrite.
-func TestEditMissReportsWhitespaceHint(t *testing.T) {
-	registry, root := editRegistry(t)
-	writeFile(t, root, "a.go", "package a\n\nfunc main() {\n\treturn\n}\n")
-
-	_, err := editDetailed(t, registry, map[string]any{"path": "a.go", "old_text": "    return", "new_text": "\treturn nil"})
-	if err == nil {
-		t.Fatal("expected a mismatch error")
-	}
-	for _, want := range []string{"found 0 occurrences", "line 4", "surrounding whitespace"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error = %q, want %q", err, want)
-		}
-	}
-	if got := readFile(t, root, "a.go"); got != "package a\n\nfunc main() {\n\treturn\n}\n" {
-		t.Fatalf("file = %q, want unchanged", got)
-	}
-}
-
 // Avoid attributing unrelated misses to gutters or line endings.
 func TestEditMissMentionsRawBytes(t *testing.T) {
 	registry, root := editRegistry(t)
@@ -389,6 +369,34 @@ func TestTrailingFallback(t *testing.T) {
 		}
 		if tc.src == "a\nb\n" && !strings.Contains(res.Output, "trailing whitespace") {
 			t.Fatal(res)
+		}
+		if s := readFile(t, root, "f"); s != tc.want {
+			t.Fatalf("%v: got %q", tc, s)
+		}
+	}
+}
+
+func TestIndentFallback(t *testing.T) {
+	for _, tc := range []struct{ src, old, new, want string }{
+		{"\treturn\n", "    return", "    return nil", "\treturn nil\n"},
+		{"\treturn\n", "    return", "\treturn nil", "\treturn nil\n"},
+		{"\treturn\n", "    return", "return nil", "\treturn nil\n"},
+		{"\tif x {\r\n\t\ta()\r\n\t}\r\n", "    if x {\n        a()\n    }", "    if y {\n        b()\n\n        c()\n    }", "\tif y {\r\n\t\tb()\r\n\r\n\t\tc()\r\n\t}\r\n"},
+		{"\tfoo\n\tbar\n", "    foo\n        bar", "changed", ""},
+		{"\tfoo\n\t\tfoo\n", "    foo", "x", ""},
+		{"\tfoo\n", "    foo\n", "", ""},
+		{"\tfoo\n", "    FOO", "x", ""},
+	} {
+		r, root := editRegistry(t)
+		writeFile(t, root, "f", tc.src)
+		res, err := editDetailed(t, r, map[string]any{"path": "f", "old_text": tc.old, "new_text": tc.new})
+		if tc.want == "" && tc.new != "" {
+			if err == nil {
+				t.Fatal(tc)
+			}
+			tc.want = tc.src
+		} else if err != nil || !strings.Contains(res.Output, "indentation adjustment") {
+			t.Fatal(tc, err, res)
 		}
 		if s := readFile(t, root, "f"); s != tc.want {
 			t.Fatalf("%v: got %q", tc, s)
