@@ -127,7 +127,8 @@ func NewWithOptions(root string, options Options) (*Registry, error) {
 	}, "path")}, r.changeDirectory)
 	r.add(llm.Tool{Name: "search", Description: prompt.SearchTool, Parameters: objectSchema(map[string]any{
 		"pattern": stringProperty(prompt.PatternParameter), "path": stringProperty(prompt.SearchPathParameter), "max_results": integerProperty(prompt.MaxResultsParameter),
-		"offset": integerProperty(prompt.SearchOffsetParameter),
+		"offset":  integerProperty(prompt.SearchOffsetParameter),
+		"include": filterProperties()["include"], "exclude_dirs": filterProperties()["exclude_dirs"],
 	}, "pattern")}, r.search)
 	r.add(llm.Tool{Name: "shell", Description: prompt.ShellTool, Parameters: objectSchema(map[string]any{
 		"command": stringProperty(prompt.CommandParameter), "timeout_ms": integerProperty(prompt.TimeoutParameter),
@@ -828,6 +829,9 @@ func (r *Registry) search(ctx context.Context, arguments json.RawMessage) (strin
 }
 
 func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchArgs, re *regexp.Regexp, expected os.FileInfo) (string, error) {
+	if err := args.fileFilters.validate(); err != nil {
+		return "", err
+	}
 	if args.MaxResults <= 0 {
 		args.MaxResults = 100
 	}
@@ -858,9 +862,12 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 			return nil
 		}
 		if entry.IsDir() {
-			if file != path && (entry.Name() == ".git" || entry.Name() == "node_modules" || entry.Name() == "vendor") {
+			if file != path && args.skipDir(entry.Name()) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if !args.matches(entry.Name()) {
 			return nil
 		}
 		info, infoErr := entry.Info()

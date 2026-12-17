@@ -22,6 +22,7 @@ type readArgs struct {
 }
 
 type searchArgs struct {
+	fileFilters
 	Pattern, Path string
 	MaxResults    int `json:"max_results"`
 	Offset        int `json:"offset"`
