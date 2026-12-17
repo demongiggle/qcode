@@ -205,7 +205,7 @@ func matchingToolIndices(statuses []toolStatus, query string) []int {
 }
 
 func renderToolSelector(out io.Writer, statuses []toolStatus, matches []int, current, start, visible, width int, query string, color bool) {
-	setListFooter(out, "Space toggle | Enter apply | Up/Down move", filterLeaveHint(query))
+	setListFooter(out, "Space: toggle | Enter: apply | Up/Down: move", filterLeaveHint(query))
 	printSelectorRow(out, truncateDiffLine(matchSummary("Tools", len(matches), len(statuses)), width, false))
 	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {

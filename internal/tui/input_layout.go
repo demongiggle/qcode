@@ -590,7 +590,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		queueStart := panelEnd - queueHeight
 		visible := queueRows[:min(len(queueRows), queueHeight)]
 		if queue.expanded {
-			header := "Alt+Q close | Up/Down | Delete remove | Esc"
+			header := "Alt+Q: close | Up/Down: select | Delete: remove | Esc: back"
 			if v.width < 30 {
 				header = "Alt+Q PgUp/Dn"
 			}

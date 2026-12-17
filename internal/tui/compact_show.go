@@ -188,7 +188,7 @@ func showCompactDetail(in io.Reader, out io.Writer, lines []string, width, heigh
 }
 
 func renderCompactDetail(out io.Writer, pager planPager, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
 	header := "Compacted context"
 	visible := historyDetailVisible(height)
 	if pager.maxTop(visible) > 0 {

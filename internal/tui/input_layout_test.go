@@ -427,19 +427,19 @@ func TestQueuedPanelStaysVisibleAndPagesIndependently(t *testing.T) {
 	}}
 	u.view.width, u.view.height = 32, 17
 	u.termView().RenderInput(inputPrompt, "draft", 5)
-	if got := frame(); !strings.Contains(got, "Queued | Alt+Q expand") || !strings.Contains(got, "1. first queued") || !strings.Contains(got, "2. second queued") || !strings.Contains(got, "| > draft") {
+	if got := frame(); !strings.Contains(got, "Queued | Alt+Q: expand") || !strings.Contains(got, "1. first queued") || !strings.Contains(got, "2. second queued") || !strings.Contains(got, "| > draft") {
 		t.Fatalf("reserved queue area = %q", got)
 	}
 	for i := 0; i < 30; i++ {
 		u.view.display.AddLine("streamed output")
 	}
-	if !strings.Contains(frame(), "Queued | Alt+Q expand") || !strings.Contains(frame(), "1. first queued") {
+	if !strings.Contains(frame(), "Queued | Alt+Q: expand") || !strings.Contains(frame(), "1. first queued") {
 		t.Fatal("streamed output displaced queue panel")
 	}
 	u.termView().ShowPage(1)
 	historyAnchor := u.termView().ActiveViewportLocked().anchor
 	u.termView().ToggleQueuePanel()
-	if got := frame(); !strings.Contains(got, "Alt+Q close") || !strings.Contains(got, "1. first queued") {
+	if got := frame(); !strings.Contains(got, "Alt+Q: close") || !strings.Contains(got, "1. first queued") {
 		t.Fatalf("expanded panel = %q", got)
 	}
 	queueBefore := *u.termView().ActiveQueueLocked()
@@ -553,7 +553,7 @@ func TestPendingPanelSeparatesSteeringAndQueuedWork(t *testing.T) {
 				{RequestID: "second", Intent: session.IntentQueue, Source: "terminal", Actor: "local-tui", Prompt: "The commit message should be as short as possible"},
 			}}
 			u.termView().RenderInput(inputPrompt, "draft 你好", 8)
-			want := "Steer\n ╰─ adjust the button to be more flexible\n\nQueued | Alt+Q expand\n │  1. after that please commit the code\n ╰─ 2. The commit message should be as short as possible"
+			want := "Steer\n ╰─ adjust the button to be more flexible\n\nQueued | Alt+Q: expand\n │  1. after that please commit the code\n ╰─ 2. The commit message should be as short as possible"
 			if !unicodeEnabled {
 				want = strings.ReplaceAll(strings.ReplaceAll(want, "╰─", "+-"), "│", "|")
 			}
@@ -624,13 +624,13 @@ func TestQueuedPanelStateIsPerTabAndEscapesPromptControls(t *testing.T) {
 	u.activeAgent = "agent-1"
 	u.view.display = u.views["agent-1"].display
 	u.termView().RenderInput(inputPrompt, "other", 5)
-	if !strings.Contains(frame(), "Alt+Q expand") || strings.Contains(frame(), "Alt+Q close") || !strings.Contains(frame(), "other tab") {
+	if !strings.Contains(frame(), "Alt+Q: expand") || strings.Contains(frame(), "Alt+Q: close") || !strings.Contains(frame(), "other tab") {
 		t.Fatal("expanded state leaked into other tab")
 	}
 	u.activeAgent = "main"
 	u.view.display = u.views["main"].display
 	u.termView().RenderInput(inputPrompt, "draft", 5)
-	if !strings.Contains(frame(), "Alt+Q close") {
+	if !strings.Contains(frame(), "Alt+Q: close") {
 		t.Fatal("main tab lost expanded state")
 	}
 }

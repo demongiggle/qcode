@@ -93,12 +93,12 @@ func selectTheme(in io.Reader, out io.Writer, options []qtheme.Palette, current 
 	}
 	visible = selectorVisible(len(options), visible)
 	start := selectorInitialStart(selected, len(options), visible)
-	const actions = "Enter apply | Up/Down preview | PgUp/PgDn page"
+	const actions = "Enter: apply | Up/Down: preview | PgUp/PgDn: page"
 	setListFooter(out, actions, selectorLeaveHint)
 	render := func() int {
 		rows := renderThemePicker(out, options, selected, start, visible, width, budget, color)
 		if _, fixed := out.(commandViewOutput); !fixed {
-			printSelectorRow(out, listFooter(actions, "Esc/Ctrl+C back", width))
+			printSelectorRow(out, listFooter(actions, "Esc/Ctrl+C: back", width))
 			rows++
 		}
 		return rows

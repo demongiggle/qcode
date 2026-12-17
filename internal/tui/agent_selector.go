@@ -63,7 +63,7 @@ func selectAgent(in io.Reader, out io.Writer, entries []agentSelectorEntry, curr
 }
 
 func renderAgentSelector(out io.Writer, entries []agentSelectorEntry, selected, start, visible, width int, color bool) int {
-	setListFooter(out, "Enter switch | Up/Down move | PgUp/PgDn page", selectorLeaveHint)
+	setListFooter(out, "Enter: switch | Up/Down: move | PgUp/PgDn: page", selectorLeaveHint)
 	printSelectorRow(out, truncateDiffLine(fmt.Sprintf("Agents | Position: %d/%d", selected+1, len(entries)), width, false))
 	printSelectorRow(out, truncateDiffLine(fmt.Sprintf("  %-9s %-18s %-20s %s", "ID", "Name", "Provider/model", "Status"), width, false))
 	rows := 2

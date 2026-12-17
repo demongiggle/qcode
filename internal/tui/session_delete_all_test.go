@@ -240,7 +240,7 @@ func TestSessionPickerDeleteAllHotkeyHintAndScope(t *testing.T) {
 	p := sessionPicker{entries: entries, matches: options.matchingIndices(entries, "")}
 	for _, width := range []int{80, 120} {
 		lines, _ := p.render(options, width, 18)
-		for _, hint := range []string{"Ctrl+D delete all", "Tab actions", "Esc back", "Ctrl+C close"} {
+		for _, hint := range []string{"Ctrl+D: delete all", "Tab: actions", "Esc: back", "Ctrl+C: close"} {
 			if !strings.Contains(lines[len(lines)-1], hint) || visibleWidth(lines[len(lines)-1]) > width {
 				t.Fatal("footer hotkey hint does not fit", width, lines[len(lines)-1])
 			}

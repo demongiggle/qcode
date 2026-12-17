@@ -251,7 +251,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	resumed.expect(`accepted "/quit extra"`)
 	resumed.checkPreferences(7)
 	resumed.send("/resume\r")
-	resumed.expect("Ctrl+D delete all")
+	resumed.expect("Ctrl+D: delete all")
 	resumed.send("\x04")
 	resumed.expect("Delete all sessions")
 	resumed.send("\x1b[B\r")
@@ -270,7 +270,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	if err := config.NewRuntimePreferenceWriterForPath(configPath).PersistAutoreviewRuns(5); err != nil {
 		t.Fatal(err)
 	}
-	selected := startTerminal(t, home, t.TempDir(), "Enter resume", "sessions")
+	selected := startTerminal(t, home, t.TempDir(), "Enter: resume", "sessions")
 	selected.send("\r")
 	selected.expect(`accepted "fresh conversation"`)
 	selected.checkPreferences(5)

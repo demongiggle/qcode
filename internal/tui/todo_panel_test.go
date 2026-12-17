@@ -62,7 +62,7 @@ func TestTodoPanelCollapsedShowsThreeRowsAndCount(t *testing.T) {
 	u, frame := todoPanelFixture(t, runner)
 	u.termView().RenderInput(inputPrompt, "", 0)
 	got := frame()
-	if !strings.Contains(got, "Todo 1/5 | Alt+T expand") {
+	if !strings.Contains(got, "Todo 1/5 | Alt+T: expand") {
 		t.Fatalf("missing todo header with count: %q", got)
 	}
 	for _, want := range []string{"Second task", "Third task", "Fourth task"} {
@@ -142,7 +142,7 @@ func TestTodoPanelCollapsedBackfillsFinishedRowsNearEnd(t *testing.T) {
 	u, frame := todoPanelFixture(t, runner)
 	u.termView().RenderInput(inputPrompt, "", 0)
 	got := frame()
-	if !strings.Contains(got, "Todo 2/4 | Alt+T expand") {
+	if !strings.Contains(got, "Todo 2/4 | Alt+T: expand") {
 		t.Fatalf("missing todo header with count: %q", got)
 	}
 	// The last three slots are shown: the most recent finished row stays
@@ -210,7 +210,7 @@ func TestTodoPanelSitsAboveQueue(t *testing.T) {
 		if strings.Contains(line, "Fourth task") {
 			idxLastTodo = i
 		}
-		if strings.Contains(line, "Queued | Alt+Q expand") {
+		if strings.Contains(line, "Queued | Alt+Q: expand") {
 			idxQueue = i
 		}
 	}
@@ -226,7 +226,7 @@ func TestTodoPanelExpandShowsAllRows(t *testing.T) {
 	u.termView().RenderInput(inputPrompt, "", 0)
 	u.termView().ToggleTodoPanel()
 	got := frame()
-	if !strings.Contains(got, "Todo 1/5 | Alt+T close") {
+	if !strings.Contains(got, "Todo 1/5 | Alt+T: close") {
 		t.Fatalf("missing expanded header: %q", got)
 	}
 	for _, want := range []string{"Fourth task", "Fifth task"} {
@@ -235,7 +235,7 @@ func TestTodoPanelExpandShowsAllRows(t *testing.T) {
 		}
 	}
 	u.termView().ToggleTodoPanel()
-	if got := frame(); !strings.Contains(got, "Alt+T expand") || strings.Contains(got, "Fifth task") {
+	if got := frame(); !strings.Contains(got, "Alt+T: expand") || strings.Contains(got, "Fifth task") {
 		t.Fatalf("collapse did not restore preview: %q", got)
 	}
 }
@@ -256,7 +256,7 @@ func TestTodoPanelEscapeCollapses(t *testing.T) {
 	if u.views["main"].todo.expanded {
 		t.Fatal("panel still expanded after Esc")
 	}
-	if got := frame(); !strings.Contains(got, "Alt+T expand") {
+	if got := frame(); !strings.Contains(got, "Alt+T: expand") {
 		t.Fatalf("frame missing collapsed header: %q", got)
 	}
 }

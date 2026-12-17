@@ -93,9 +93,9 @@ func (v *TerminalView) DrawTaskIndicator() {
 		return
 	}
 	if v.ActiveViewportLocked().browsing {
-		message = truncateDiffLine("History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes", v.width, v.unicode)
+		message = truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode)
 		if summary.Status == session.StatusRunning {
-			message = truncateDiffLine("Running | History paused | Up/Down PgUp/PgDn | Ctrl+C cancel", v.width, v.unicode)
+			message = truncateDiffLine("Running | History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume | Ctrl+C: cancel", v.width, v.unicode)
 		}
 	}
 	if v.taskIndicatorText == message {
@@ -107,7 +107,7 @@ func (v *TerminalView) DrawTaskIndicator() {
 
 func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
 	if v.ActiveViewportLocked().browsing {
-		return truncateDiffLine("History paused | Up/Down PgUp/PgDn | PgDn to bottom resumes", v.width, v.unicode)
+		return truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode)
 	}
 	d, ok := v.display.(*agentDisplay)
 	details := !ok || d.details
@@ -221,12 +221,12 @@ func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time
 		return dim + "Closing agent | Cancellation pending" + reset
 	}
 	if summary.Status == session.StatusWaitingForApproval {
-		return dim + "Waiting for input | Ctrl+C to cancel | Enter steer | Tab queue | Esc review" + reset
+		return dim + "Waiting for input | Ctrl+C: cancel | Enter: steer | Tab: queue | Esc: review" + reset
 	}
 	if summary.Status != session.StatusRunning {
 		return ""
 	}
-	hints := "Ctrl+C to cancel | Enter steer | Tab queue"
+	hints := "Ctrl+C: cancel | Enter: steer | Tab: queue"
 	queued := ""
 	if summary.QueueDepth > 0 {
 		queued = fmt.Sprintf("%d queued", summary.QueueDepth)

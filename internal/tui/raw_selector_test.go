@@ -30,7 +30,7 @@ func TestRawSelectorUsesOnlyOutputViewport(t *testing.T) {
 	if !strings.Contains(got, fmt.Sprintf("\x1b[2;%dr\x1b[2;1H", bottom)) {
 		t.Fatalf("selector region = %q", got)
 	}
-	if !strings.Contains(got, fmt.Sprintf("\x1b[%d;1H\x1b[2K", u.view.height)+"Esc back | Ctrl+C close") {
+	if !strings.Contains(got, fmt.Sprintf("\x1b[%d;1H\x1b[2K", u.view.height)+"Esc: back | Ctrl+C: close") {
 		t.Fatalf("selector did not show its own close instruction: %q", got)
 	}
 }
@@ -138,7 +138,7 @@ func TestCommandViewsHideConversationControlsAndKeepAgentRunning(t *testing.T) {
 				t.Fatal(err)
 			}
 			modal := string(data[before:])
-			for _, text := range []string{"current task", "+- STEER", "Enter steer", "History paused"} {
+			for _, text := range []string{"current task", "+- STEER", "Enter: steer", "History paused"} {
 				if strings.Contains(modal, text) {
 					t.Fatalf("conversation control %q appeared inside command view:\n%s", text, modal)
 				}
@@ -148,7 +148,7 @@ func TestCommandViewsHideConversationControlsAndKeepAgentRunning(t *testing.T) {
 					t.Fatalf("command view did not clear conversation row %d", row)
 				}
 			}
-			if !strings.Contains(modal, "Esc back | Ctrl+C close") {
+			if !strings.Contains(modal, "Esc: back | Ctrl+C: close") {
 				t.Fatal("command view did not explain Ctrl+C")
 			}
 			if view.name == "history" {

@@ -6,9 +6,9 @@ The active agent's latest received prompt is pinned directly beneath the tabs, a
 
 The editable composer is pinned above the execution row and metrics bar from launch. It is a rounded bordered box with the input mode in the upper-left border, enabled capabilities in the upper-right border, the `❯` prompt (`>` in ASCII mode) with left/right padding for input, and keyboard hints right-aligned in a bottom interior row. The border highlights when the composer is focused. Modes and placeholders:
 
-- `PROMPT` — `Ask anything...` — starts a task; hints show `↵ send` (`Enter send` in ASCII mode), or `↵ command` plus `⇥ complete` while a slash command is being completed.
-- `STEER` — `Guide the current task...` — guides the running task; hints show `↵ steer · ⇥ queue · ^C cancel`, plus `Esc review` while an approval or question waits.
-- `QUEUE` — `Add another task...` — appears during manual `/compact` when Tab can queue work; hints show `⇥ queue`.
+- `PROMPT` — `Ask anything...` — starts a task; hints show `↵: send` (`Enter: send` in ASCII mode), or `↵: command` plus `⇥: complete` while a slash command is being completed.
+- `STEER` — `Guide the current task...` — guides the running task; hints show `↵: steer · ⇥: queue · ^C: cancel`, plus `Esc: review` while an approval or question waits.
+- `QUEUE` — `Add another task...` — appears during manual `/compact` when Tab can queue work; hints show `⇥: queue`.
 - `PLAN` and `SKILL PLAN` identify their respective editing modes; other inputs show `INPUT`.
 
 Capabilities in the border show as compact tags in order `[AR] [REMOTE] [INTERACTIVE]`, shortened to `[RMT]` and `[INT]` as width tightens and moved to an extra header row before overlapping the mode or input. `[AR]` follows `/autoreview`; `REMOTE` means browser control is enabled (not necessarily connected) and `INTERACTIVE` means questions are permitted (not necessarily waiting) — both respect `/statusline` visibility while `[AR]` never hides. No capability repeats in the metrics bar. The row below the composer shows execution state on the left alongside the active model and thinking level on the right (for example `● Ready` idle, animated spinner plus `Working`, `Thinking`, `Waiting for model`, `Generating response`, or `Waiting for user input`, `● 2 queued` when queued work waits, plus `● Completed`, `● Cancelled`, `● Error`). Model and thinking hide independently with no orphan separator, narrowing truncates the model name, and scrolling history replaces the row with a paused hint until Page Down resumes live output. Pending prompts appear in a reserved, multi-row queue area directly above the prompt. It groups pending steering separately from queued tasks, whose text stays in FIFO order; Alt+Q expands it for more room, and Page Up/Page Down scroll that expanded area. Alt+Q folds it back to the smaller queue area, where queued text remains visible. Page Up/Page Down scroll the transcript when the queue is folded. Each agent tab keeps its own queue view and draft. The queue area disappears when its pending work drains. The browser remote control has the same smaller and expanded queue above its input; its expanded list also supports mouse wheel and touch scrolling. The metrics bar is the single-line status bar at the bottom: provider, workspace, remaining context, model turns and session token totals. A typical wide row looks like `◆ Ollama Cloud │ ~/workspace/qcode │ CTX ▰▰▰▰▰▰▰▰▰▱ ~93% │ STEP 0/99999 │ ↑1.5M ↓11K Σ1.5M` (`|` separators and `I:/O:/T:` tokens in ASCII mode). `CTX` keeps its label with a 10-cell remaining-capacity meter (green above 50%, yellow at 20-50%, red below 20%, `~` when estimated); `STEP` keeps its label and is never abbreviated. Once the full row would exceed 80% of the terminal width, the workspace shortens to its last two folders with the root/home prefix preserved (`~/…/projects/qcode`, `/…/uuu/vvv`, `/.../` in ASCII mode) to keep a right-side margin; further narrowing drops the provider icon, tightens separators, clips the workspace tail, reduces the context meter to a percentage, and collapses token counts to their total before hiding workspace, token, and step fields; hidden fields consume no cells and leave no orphan separators or placeholders. Fields return as space permits. Long drafts wrap upward within the input area: the composer breaks at word boundaries so whole words stay together, and each continuation row is indented under the prompt label; only words longer than the remaining width split across rows.
@@ -30,13 +30,13 @@ The bottom panel has three stacked parts: the bordered composer, the execution r
 ```text
 ╭─ STEER ───────────────────────────────────────── [AR] [REMOTE] [INTERACTIVE] ─╮
 │ ❯ █                                                                           │
-│                                                ↵ steer · ⇥ queue · ^C cancel  │
+│                                             ↵: steer · ⇥: queue · ^C: cancel  │
 ╰───────────────────────────────────────────────────────────────────────────────╯
  ⠦ Waiting for model                                     inkling-2-small · max
  ◆ Ollama Cloud │ ~/workspace/qcode │ CTX ▰▰▰▰▰▰▰▰▰▱ ~93% │ STEP 0/99999 │ ↑1.5M ↓11K Σ1.5M
 ```
 
-The composer border names the mode (`PROMPT`, `STEER`, `QUEUE`, `PLAN`, `SKILL PLAN`) with its placeholder (`Ask anything...`, `Guide the current task...`, `Add another task...`) and right-aligned hints for the actions that fit (`↵ send`, `↵ steer`, `⇥ queue`, `⇥ complete`, `^C cancel`, `Esc review`); hints change with busy, approval, command, and compaction state, and spell out `Enter`, `Tab`, and `|` in ASCII mode. Capability tags (`[AR]`, `[REMOTE]`, `[INT]`/`[INTERACTIVE]`, `[RMT]` when narrow) share the top border in that order. The execution row pairs a state marker (`●` idle/done, animated spinner while running) with the model and thinking level on the right; it also carries queue depth (`· N queued`) or a history-paused hint. The metrics bar carries `◆ provider │ workspace │ CTX meter ~% │ STEP n/max │ ↑ ↓ Σ` with theme-muted separators and labels; see `/statusline` for hiding individual segments. Narrow terminals keep the composer usable by shortening tags and hints, then by compressing the execution and metrics rows as described above.
+The composer border names the mode (`PROMPT`, `STEER`, `QUEUE`, `PLAN`, `SKILL PLAN`) with its placeholder (`Ask anything...`, `Guide the current task...`, `Add another task...`) and right-aligned hints for the actions that fit (`↵: send`, `↵: steer`, `⇥: queue`, `⇥: complete`, `^C: cancel`, `Esc: review`); hints change with busy, approval, command, and compaction state, and spell out `Enter`, `Tab`, and `|` in ASCII mode. Capability tags (`[AR]`, `[REMOTE]`, `[INT]`/`[INTERACTIVE]`, `[RMT]` when narrow) share the top border in that order. The execution row pairs a state marker (`●` idle/done, animated spinner while running) with the model and thinking level on the right; it also carries queue depth (`· N queued`) or a history-paused hint. The metrics bar carries `◆ provider │ workspace │ CTX meter ~% │ STEP n/max │ ↑ ↓ Σ` with theme-muted separators and labels; see `/statusline` for hiding individual segments. Narrow terminals keep the composer usable by shortening tags and hints, then by compressing the execution and metrics rows as described above.
 
 ## Slash commands
 
@@ -51,10 +51,10 @@ The first row names the list and labels its counts. In a searchable list,
 second row. In a positional list such as agents, theme, or thinking level,
 the first row shows `Position: i/n` (or `Options: n` for a fixed choice)
 instead; in the agent list, the second row labels the columns instead.
-Keyboard actions appear in the footer. For example, `/tool` shows `Space toggle`
-and `Enter apply`. Esc clears the active filter first and then goes back a
-level or leaves the command; typing a filter changes `Esc back` to
-`Esc clear filter`, while Ctrl+C cancels immediately.
+Keyboard actions appear in the footer. For example, `/tool` shows `Space: toggle`
+and `Enter: apply`. Esc clears the active filter first and then goes back a
+level or leaves the command; typing a filter changes `Esc: back` to
+`Esc: clear filter`, while Ctrl+C cancels immediately.
 
 Special command views, including `/history`, plan and skill draft viewers, and
 selectors, hide the pinned prompt, composer, execution row, and metrics bar.
@@ -132,7 +132,7 @@ The terminal groups pending input under separate headings, without inline source
 Steer
  ╰─ adjust the button to be more flexible
 
-Queued | Alt+Q expand
+Queued | Alt+Q: expand
  │  1. after that please commit the code
  ╰─ 2. The commit message should be as short as possible
 ```
@@ -146,7 +146,7 @@ For multi-step work the model keeps one execution checklist per agent tab with `
 While items remain incomplete, a live panel sits directly above the steer/queue area so progress stays visible without opening a viewer:
 
 ```text
-Todo 1/3 | Alt+T expand
+Todo 1/3 | Alt+T: expand
 [ ] design retry helper
 ◐ cover timeout + invalid token cases
 [x] run focused tests

@@ -282,7 +282,7 @@ func renderModelSelector(out io.Writer, models []string, matches []int, selected
 }
 
 func renderModelSelectorWithDisabled(out io.Writer, models []string, matches []int, disabled map[string]bool, selected, start, visible, width int, query string, color bool, noun string, searchable bool) {
-	const actions = "Enter select | Up/Down move | PgUp/PgDn page"
+	const actions = "Enter: select | Up/Down: move | PgUp/PgDn: page"
 	leave := filterLeaveHint(query)
 	setListFooter(out, actions, leave)
 	title := "Select " + noun

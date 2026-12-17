@@ -15,7 +15,7 @@ Preserve all existing functionality, configuration, status information, and them
 ```text
 ╭─ STEER ───────────────────────────────────────── [AR] [REMOTE] [INTERACTIVE] ─╮
 │ ❯ █                                                                           │
-│                                                ↵ steer · ⇥ queue · ^C cancel  │
+│                                             ↵: steer · ⇥: queue · ^C: cancel  │
 ╰───────────────────────────────────────────────────────────────────────────────╯
  ● Waiting for model                                       inkling-2-small · max
  ◆ Ollama Cloud │ ~/workspace/qcode │ CTX ▰▰▰▰▰▰▰▰▰▱ ~93% │ STEP 0/99999 │ ↑1.5M ↓11K Σ1.5M
@@ -426,7 +426,7 @@ Optionally support a compact layout for users who prefer maximizing conversation
 
 ```text
 ╭─ STEER ─────────────────────────── [AR] [RMT] [INT] ─╮
-│ ❯ █                     ↵ steer · ⇥ queue · ^C cancel│
+│ ❯ █                  ↵: steer · ⇥: queue · ^C: cancel│
 ╰───────────────────────────────────────────────────────╯
  ● Waiting │ inkling-2-small · max
  Ollama Cloud │ CTX ~93% │ STEP 0/99999 │ Σ1.5M

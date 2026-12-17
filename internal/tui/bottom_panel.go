@@ -188,18 +188,18 @@ type promptFrame struct {
 func composerMode(prompt, draft string, s session.Summary, unicode bool) promptFrame {
 	enter, tab := interfaceGlyph(unicode, "↵", "Enter"), interfaceGlyph(unicode, "⇥", "Tab")
 	sep := interfaceGlyph(unicode, " · ", " | ")
-	f := promptFrame{title: "PROMPT", placeholder: "Ask anything...", style: cyan, hints: enter + " send"}
+	f := promptFrame{title: "PROMPT", placeholder: "Ask anything...", style: cyan, hints: enter + ": send"}
 	if prompt != inputPrompt && prompt != planInputPrompt && prompt != skillPlanInputPrompt {
 		return promptFrame{title: "INPUT", style: cyan}
 	}
 	busy := s.Status == session.StatusRunning || s.Status == session.StatusWaitingForApproval
 	switch {
 	case busy && s.CurrentTask == "/compact":
-		f = promptFrame{title: "QUEUE", placeholder: "Add another task...", style: magenta, hints: tab + " queue" + sep + "^C cancel"}
+		f = promptFrame{title: "QUEUE", placeholder: "Add another task...", style: magenta, hints: tab + ": queue" + sep + "^C: cancel"}
 	case busy:
-		f = promptFrame{title: "STEER", placeholder: "Guide the current task...", style: yellow, hints: enter + " steer" + sep + tab + " queue" + sep + "^C cancel"}
+		f = promptFrame{title: "STEER", placeholder: "Guide the current task...", style: yellow, hints: enter + ": steer" + sep + tab + ": queue" + sep + "^C: cancel"}
 		if s.Status == session.StatusWaitingForApproval {
-			f.hints += sep + "Esc review"
+			f.hints += sep + "Esc: review"
 		}
 	case prompt == planInputPrompt:
 		f.title = "PLAN"
@@ -214,12 +214,12 @@ func composerMode(prompt, draft string, s session.Summary, unicode bool) promptF
 		if parseSlashCommand(line).spec != nil {
 			action = "command"
 		}
-		f.hints = enter + " " + action
+		f.hints = enter + ": " + action
 		if len(slashSuggestions(draft)) > 0 {
-			f.hints += sep + tab + " complete"
+			f.hints += sep + tab + ": complete"
 		}
 		if busy {
-			f.hints += sep + "^C cancel"
+			f.hints += sep + "^C: cancel"
 		}
 	}
 	return f

@@ -111,7 +111,7 @@ func TestSelectModelEscapeClearsFilterFirst(t *testing.T) {
 func TestFilteredListKeepsNavigationInFooter(t *testing.T) {
 	u, _ := layoutFixture(t)
 	v := u.termView()
-	v.width = 48
+	v.width = 50
 	v.BeginRawSelector()
 	var body bytes.Buffer
 	writer := selectorWriter{themeWriter: themeWriter{out: &body}, view: v}
@@ -121,7 +121,7 @@ func TestFilteredListKeepsNavigationInFooter(t *testing.T) {
 	if len(lines) != 4 || lines[0] != "Select model | Matches: 0/1" || !strings.HasPrefix(lines[1], "Filter: ab") || visibleWidth(lines[1]) > v.width || strings.Contains(body.String(), "Esc") {
 		t.Fatalf("filter layout = %q", body.String())
 	}
-	if got := listFooter(v.listActions, v.listLeaveHint, v.width); got != "Enter select | Esc clear filter | Ctrl+C close" {
+	if got := listFooter(v.listActions, v.listLeaveHint, v.width); got != "Enter: select | Esc: clear filter | Ctrl+C: close" {
 		t.Fatalf("filtered footer = %q", got)
 	}
 	renderModelSelector(writer, []string{"model"}, []int{0}, 0, 0, 1, v.width, "", false, "model", true)

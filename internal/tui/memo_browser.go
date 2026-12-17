@@ -261,12 +261,12 @@ func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, 
 	if b.mode == memoModeList {
 		if len(b.memos) == 0 {
 			lines[0] = "Memos"
-			setListFooter(out, "a add", selectorLeaveHint)
+			setListFooter(out, "a: add", selectorLeaveHint)
 		} else {
-			setListFooter(out, "Enter view | a add | e edit | d delete | p put", selectorLeaveHint)
+			setListFooter(out, "Enter: view | a: add | e: edit | d: delete | p: put", selectorLeaveHint)
 		}
 	} else {
-		setListFooter(out, "Enter choose | Up/Down move", "Esc/Ctrl+C back")
+		setListFooter(out, "Enter: choose | Up/Down: move", "Esc/Ctrl+C: back")
 		switch b.mode {
 		case memoModeDeleteConfirm:
 			lines[0] = "Delete selected memo?"
@@ -377,7 +377,7 @@ func showMemoDetail(in io.Reader, out io.Writer, m memo.Memo, position, total, w
 }
 
 func renderMemoDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
 	header := fmt.Sprintf("Memo %d/%d", position, total)
 	visible := max(1, height-2)
 	if pager.maxTop(visible) > 0 {

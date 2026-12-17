@@ -95,7 +95,7 @@ func renderAllowModelsSelector(out io.Writer, models []string, matches []int, se
 			allowed++
 		}
 	}
-	setListFooter(out, "Space change role | Enter save | Up/Down move", filterLeaveHint(query))
+	setListFooter(out, "Space: change role | Enter: save | Up/Down: move", filterLeaveHint(query))
 	printSelectorRow(out, renderAllowModelsHeader(len(models), len(matches), allowed, width, provider))
 	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {

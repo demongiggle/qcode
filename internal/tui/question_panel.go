@@ -66,9 +66,9 @@ func (c *InputController) QuestionPanelRows(width, limit int, unicode, color boo
 	reviewing := panel.reviewing()
 	header := ""
 	if reviewing {
-		header = fmt.Sprintf("Review %d/%d | Submit [Y/n] | Revise /1../%d or /back | Ctrl+C cancel", total, total, total)
+		header = fmt.Sprintf("Review %d/%d | Submit: [Y/n] | Revise: /1../%d or /back | Ctrl+C: cancel", total, total, total)
 	} else {
-		header = fmt.Sprintf("Question %d/%d | %d/%d answered | /back /next /1../%d | /done submit | Ctrl+C cancel",
+		header = fmt.Sprintf("Question %d/%d | %d/%d answered | /back /next /1../%d | /done: submit | Ctrl+C: cancel",
 			panel.index+1, total, answered, total, total)
 	}
 	header = truncateDiffLine(header, width, unicode)

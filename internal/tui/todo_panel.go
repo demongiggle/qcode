@@ -190,7 +190,7 @@ func todoHeader(done, total, width int, expanded bool) string {
 	if width < 30 {
 		return fmt.Sprintf("Todo %d/%d Alt+T", done, total)
 	}
-	return fmt.Sprintf("Todo %d/%d | Alt+T %s", done, total, action)
+	return fmt.Sprintf("Todo %d/%d | Alt+T: %s", done, total, action)
 }
 
 func (v *TerminalView) ToggleTodoPanel() {

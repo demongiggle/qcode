@@ -140,7 +140,7 @@ func TestQuestionPanelRowsFitNarrowScreen(t *testing.T) {
 	if len(reviewRows) != 0 || len(oneRow) != 1 {
 		t.Fatalf("sticky limit ignored: limit0=%d limit1=%d", len(reviewRows), len(oneRow))
 	}
-	if !strings.Contains(fullReviewRows[0], "Review 3/3 | Submit [Y/n] | Revise /1../3 or /back") {
+	if !strings.Contains(fullReviewRows[0], "Review 3/3 | Submit: [Y/n] | Revise: /1../3 or /back") {
 		t.Fatalf("review sticky header = %q", fullReviewRows[0])
 	}
 	if !strings.Contains(fullReviewRows[1], "Final step: confirm [Y/n]") {

@@ -137,7 +137,7 @@ func queueHeading(title string, width int) string {
 		}
 		return title + " Alt+Q"
 	}
-	return title + " | Alt+Q expand"
+	return title + " | Alt+Q: expand"
 }
 
 func (p *queuePanel) page(rows []queuedDisplayRow, size, direction int) []queuedDisplayRow {

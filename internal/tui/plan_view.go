@@ -133,7 +133,7 @@ func renderPlanPager(out io.Writer, pager planPager, width, height int, color bo
 	if width < 1 {
 		width = 1
 	}
-	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
 	header := pager.hint
 	if pager.maxTop(height-1) > 0 {
 		first := pager.top + 1

@@ -168,7 +168,7 @@ func (b *historyBrowser) addSearchKey(key string) {
 }
 
 func renderHistoryList(out io.Writer, browser *historyBrowser, agentName string, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Enter view | Up/Down move | PgUp/PgDn page", filterLeaveHint(browser.query))
+	setListFooter(out, "Enter: view | Up/Down: move | PgUp/PgDn: page", filterLeaveHint(browser.query))
 	lines := make([]string, height)
 	lines[0] = matchSummary("History: "+sanitizeDiffLine(agentName, "<ESC>"), len(browser.matches), len(browser.records))
 	headers := min(filterHeaderRows, height-1)
@@ -277,7 +277,7 @@ func historyDetailLines(record session.WorkRecord, width int, color, unicodeEnab
 }
 
 func renderHistoryDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down scroll | PgUp/PgDn page | q close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
 	header := fmt.Sprintf("History item %d/%d", position, total)
 	visible := historyDetailVisible(height)
 	if pager.maxTop(visible) > 0 {

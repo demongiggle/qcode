@@ -12,7 +12,7 @@ import (
 const (
 	selectorPageUp    = "\x1b[5~"
 	selectorPageDown  = "\x1b[6~"
-	selectorLeaveHint = "Esc back | Ctrl+C close"
+	selectorLeaveHint = "Esc: back | Ctrl+C: close"
 )
 
 type selectorResult int
@@ -158,7 +158,7 @@ func setListFooter(out io.Writer, actions, leave string) {
 
 func filterLeaveHint(query string) string {
 	if query != "" {
-		return "Esc clear filter | Ctrl+C close"
+		return "Esc: clear filter | Ctrl+C: close"
 	}
 	return selectorLeaveHint
 }

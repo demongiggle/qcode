@@ -91,13 +91,13 @@ func TestPanelModesAndExecution(t *testing.T) {
 		status                   session.Status
 		task, title, hint, state string
 	}{
-		{session.StatusIdle, "", "PROMPT", "↵ send", "Ready"},
-		{session.StatusRunning, "task", "STEER", "↵ steer · ⇥ queue", "Working"},
-		{session.StatusRunning, "/compact", "QUEUE", "⇥ queue", "Working"},
-		{session.StatusWaitingForApproval, "task", "STEER", "Esc review", "Waiting for user input"},
-		{session.StatusFailed, "", "PROMPT", "↵ send", "Error"},
-		{session.StatusCompleted, "", "PROMPT", "↵ send", "Completed"},
-		{session.StatusCancelled, "", "PROMPT", "↵ send", "Cancelled"},
+		{session.StatusIdle, "", "PROMPT", "↵: send", "Ready"},
+		{session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
+		{session.StatusRunning, "/compact", "QUEUE", "⇥: queue", "Working"},
+		{session.StatusWaitingForApproval, "task", "STEER", "Esc: review", "Waiting for user input"},
+		{session.StatusFailed, "", "PROMPT", "↵: send", "Error"},
+		{session.StatusCompleted, "", "PROMPT", "↵: send", "Completed"},
+		{session.StatusCancelled, "", "PROMPT", "↵: send", "Cancelled"},
 	} {
 		s := session.Summary{Status: tc.status, CurrentTask: tc.task}
 		f := composerMode(inputPrompt, "", s, true)

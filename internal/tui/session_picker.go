@@ -501,7 +501,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	showManagerNavigation := global && p.mode == sessionPickerList && height >= 5
 	if showManagerNavigation {
 		footerRows++
-		lines[height-2] = "Ctrl+X mark | Del delete marked"
+		lines[height-2] = "Ctrl+X: mark | Del: delete marked"
 	}
 	if errorLine != "" && height >= 3 {
 		errorRows = 1
@@ -635,13 +635,13 @@ func sessionWorkspaceLabel(policy *redaction.Policy, entry session.Entry) string
 func (p *sessionPicker) controls() (actions, leave string) {
 	switch p.mode {
 	case sessionPickerList:
-		return "Enter resume | Tab actions | Ctrl+D delete all | Up/Down move", filterLeaveHint(p.query)
+		return "Enter: resume | Tab: actions | Ctrl+D: delete all | Up/Down: move", filterLeaveHint(p.query)
 	case sessionPickerRename:
-		return "Enter save | Left/Right move | Home/End", selectorLeaveHint
+		return "Enter: save | Left/Right: move | Home/End: start/end", selectorLeaveHint
 	case sessionPickerDelete:
-		return "Enter apply | Up/Down move", "Esc actions | Ctrl+C close"
+		return "Enter: apply | Up/Down: move", "Esc: actions | Ctrl+C: close"
 	default:
-		return "Enter apply | Up/Down move", selectorLeaveHint
+		return "Enter: apply | Up/Down: move", selectorLeaveHint
 	}
 }
 

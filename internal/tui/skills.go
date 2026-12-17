@@ -486,7 +486,7 @@ func matchingSkillIndices(skills []prompt.SkillSummary, query string) []int {
 }
 
 func renderSkillSelector(out io.Writer, skills []prompt.SkillSummary, matches []int, selected map[int]int, current, start, visible, width int, query string, color, unicode bool, src skillContextSource) {
-	setListFooter(out, "Space change mode | Enter apply | Up/Down move", filterLeaveHint(query))
+	setListFooter(out, "Space: change mode | Enter: apply | Up/Down: move", filterLeaveHint(query))
 	printSelectorRow(out, renderSkillHeader(len(skills), len(matches), selected, width))
 	printSelectorRow(out, filterLine(query, width))
 	for row := 0; row < visible; row++ {
