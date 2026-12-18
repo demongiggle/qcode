@@ -200,6 +200,14 @@ func (v *TerminalView) DrawFixedTaskIndicatorLocked(now time.Time) {
 	if manager := v.manager(); manager != nil {
 		summary, _ = manager.Summary(v.activeAgentID())
 	}
+	v.busyTipAdvanced = false
+	v.busyTipLocked(summary.Status == session.StatusRunning, now)
+	if v.busyTipAdvanced {
+		// The busy tip rotated after 20s; reproject the transcript so the
+		// new tip replaces the old one.
+		v.PaintFixedLocked(0)
+		return
+	}
 	message := v.FixedTaskIndicatorMessageLocked(summary, now)
 	activity := ""
 	if v.inputActivityRow > 0 {

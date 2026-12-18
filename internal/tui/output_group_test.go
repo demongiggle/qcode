@@ -260,7 +260,7 @@ func TestActivitySpinnerSharesTheCompletedGroupBoundary(t *testing.T) {
 			activity := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading x", Completed: "Read x"})
 			span := logger.Start("tool", "read", map[string]any{"arguments": `{"path":"x"}`})
 			u.view.fixedInput = true
-			snapshot := u.termView().DisplaySnapshotLocked(false)
+			snapshot := u.termView().DisplaySnapshotLocked(false, false)
 			if !snapshot.live || snapshot.lines[len(snapshot.lines)-1].text != "  ▸ Reading x" {
 				t.Fatalf("missing live action: %#v", snapshot)
 			}

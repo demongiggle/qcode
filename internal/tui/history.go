@@ -89,6 +89,7 @@ type historyLine struct {
 type historySnapshot struct {
 	preview bool
 	live    bool
+	liveID  uint64
 	lines   []historyLine
 	style   string
 	// Byte position in the unstyled unfinished line (carriage returns and

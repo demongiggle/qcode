@@ -510,11 +510,12 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	hasRemoteLogin := host != nil && host.HasRemoteLogin()
 	v.inputActivityRow = 0
 	if outputHeight > 0 && v.display != nil {
-		snapshot := v.DisplaySnapshotLocked(summary.Status == session.StatusRunning)
+		running := summary.Status == session.StatusRunning
+		snapshot := v.DisplaySnapshotLocked(running, running && outputHeight >= busyTipMinOutputRows)
 		page := v.ActiveViewportLocked().page(v.RenderHistoryRowsLocked(snapshot), outputHeight, historyDirection)
 		for i, row := range page {
 			screenRows[i+outputStart] = row.text
-			if snapshot.live && row.position.line == snapshot.lines[len(snapshot.lines)-1].id && !hasRemoteLogin {
+			if snapshot.live && row.position.line == snapshot.liveID && !hasRemoteLogin {
 				v.inputActivityRow = i + outputStart
 				screenRows[v.inputActivityRow] = v.ActivityRowLocked(time.Now(), summary.Status)
 			}

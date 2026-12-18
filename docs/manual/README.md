@@ -18,7 +18,7 @@ cross-workspace `/sessions` (and bare-`/sessions` rejection in the browser), the
 thank-you command, the fresh-context `/plan act` handoff, parallel local reads with
 batch release, recursive filename listing, search filters and context, multi-part and
 anchored edits, shell tail/head-plus-tail capture, the unsandboxed direct-`/tmp` write
-exception, and startup thinking-level warnings shown below the tip,
+exception, and startup thinking-level warnings shown below the header logo,
 provider/instance switching with `qcode --list-providers`,
 local redaction, terminal themes,
 transcript boundary navigation, token totals, workspace path shortening, skill

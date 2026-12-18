@@ -557,7 +557,7 @@ func (u *UI) SetStartupNotice(message string, requireChoice bool) {
 	u.startup.choice = requireChoice
 }
 
-// SetStartupWarnings displays non-fatal startup warnings below the tip.
+// SetStartupWarnings displays non-fatal startup warnings below the header logo.
 func (u *UI) SetStartupWarnings(warnings []string) {
 	u.startup.warnings = append([]string(nil), warnings...)
 }

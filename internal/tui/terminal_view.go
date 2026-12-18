@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"qcode/internal/redaction"
 	"qcode/internal/session"
@@ -62,6 +63,11 @@ type TerminalView struct {
 	inputTaskRow         int
 	panel                panelFields
 	inputActivityRow     int
+	busyTipIndex         int
+	busyTipSince         time.Time
+	busyTipShown         bool
+	busyTipSeeded        bool
+	busyTipAdvanced      bool
 
 	display        historyDisplay
 	responseWriter *MarkdownWriter
@@ -303,7 +309,6 @@ func (v *TerminalView) PrintHeader() {
 		}
 	}
 	fmt.Fprintf(v.display, "\r\n")
-	v.PrintTip()
 	if !v.statusActive {
 		fmt.Fprintf(v.display, "%s\r\n", v.StatusBar())
 	}
@@ -578,7 +583,7 @@ func (v *TerminalView) ShowScroll(direction int) bool {
 	if !vp.browsing {
 		return false
 	}
-	rows := v.RenderHistoryRowsLocked(v.DisplaySnapshotLocked(false))
+	rows := v.RenderHistoryRowsLocked(v.DisplaySnapshotLocked(false, false))
 	if len(rows) == 0 {
 		return false
 	}
@@ -604,7 +609,7 @@ func (v *TerminalView) ShowHistoryBoundary(beginning bool) bool {
 	if v.display == nil {
 		return false
 	}
-	rows := v.RenderHistoryRowsLocked(v.DisplaySnapshotLocked(false))
+	rows := v.RenderHistoryRowsLocked(v.DisplaySnapshotLocked(false, false))
 	if vp.atBottom(rows) {
 		if vp.browsing {
 			vp.browsing = false

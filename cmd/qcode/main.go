@@ -353,7 +353,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 		}
 	}
 	// Interactive sessions redraw the screen immediately, so pre-UI warnings
-	// would be covered. Keep them for the TUI to show below the startup tip.
+	// would be covered. Keep them for the TUI to show below the header logo.
 	var startupWarnings []string
 	reportStartupWarning := func(message string) {
 		if interactive {

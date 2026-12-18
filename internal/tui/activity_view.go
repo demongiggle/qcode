@@ -127,11 +127,11 @@ func (v *TerminalView) ToggleActivityDetails() {
 	}
 }
 
-func (v *TerminalView) DisplaySnapshotLocked(processing bool) historySnapshot {
+func (v *TerminalView) DisplaySnapshotLocked(processing, showTip bool) historySnapshot {
 	if d, ok := v.display.(*agentDisplay); ok && v.fixedInput {
 		d.history.mu.Lock()
 		defer d.history.mu.Unlock()
-		return d.projectLocked(d.rawViewLocked(true), d.details, v.width, processing)
+		return d.projectLocked(d.rawViewLocked(true), d.details, v.width, processing, showTip)
 	}
 	return v.display.Snapshot()
 }
@@ -154,8 +154,9 @@ func (d *agentDisplay) rawViewLocked(allowPartial bool) historySnapshot {
 
 // The projection reuses detailed line IDs so a paused viewport can find its
 // position in either view. Spinner frames never enter the archived transcript.
-func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width int, processing bool) historySnapshot {
-	if d.live == nil && d.preview == nil && (details || len(d.history.marks) == 0 && d.history.currentMark == nil) {
+func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width int, processing, showTip bool) historySnapshot {
+	tipWanted := showTip && !details
+	if d.live == nil && d.preview == nil && !tipWanted && (details || len(d.history.marks) == 0 && d.history.currentMark == nil) {
 		return raw
 	}
 	result := historySnapshot{style: raw.style, cursor: raw.cursor, lines: make([]historyLine, 0, len(raw.lines)+1)}
@@ -346,18 +347,43 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 		result.lines = append(result.lines, line)
 	}
 	nextID := raw.lines[len(raw.lines)-1].id + 1
+	liveAdded := false
 	if live := d.live; live != nil && live.label != "" && !isTodoActivityOperation(live.operation) {
 		if len(result.lines) > 0 && result.lines[len(result.lines)-1].text == "" {
 			result.lines = result.lines[:len(result.lines)-1]
 		}
 		addAction(nextID, live.operation, live.label, live.subAction, true)
 		result.live = true
+		result.liveID = nextID
+		liveAdded = true
 	}
 	hint := ""
 	if processing && !result.live && !details {
 		hint = "ctrl+o details"
 	}
 	finishAction(hint, true)
+	if tipWanted && processing && width > 0 && len(result.lines) > 0 {
+		if tip := d.ui.view.busyTipLocked(true, time.Now()); tip != "" {
+			tipID := nextID
+			if liveAdded {
+				tipID++
+			}
+			// One blank line separates the tip from the last line; an
+			// existing trailing blank already serves as the separator.
+			if strings.TrimSpace(plainHistoryText(result.lines[len(result.lines)-1].text)) != "" {
+				result.lines = append(result.lines, historyLine{tipID, ""})
+				tipID++
+			}
+			indentCells := 4
+			if liveAdded && d.live.subAction {
+				indentCells = 6
+			}
+			for _, line := range formatBusyTip(tip, width, d.ui.view.unicode, color, indentCells) {
+				result.lines = append(result.lines, historyLine{tipID, line})
+				tipID++
+			}
+		}
+	}
 	return result
 }
 

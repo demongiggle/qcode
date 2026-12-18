@@ -24,15 +24,15 @@ func TestStartupHeaderOmitsToolSummary(t *testing.T) {
 	if strings.Contains(got, "Tools enabled:") || strings.Contains(got, "Tools disabled:") {
 		t.Fatal(got)
 	}
-	if !strings.Contains(got, "Tip: ") {
-		t.Fatalf("header missing tip: %q", got)
+	if strings.Contains(got, "tip: ") {
+		t.Fatalf("header should omit the busy tip: %q", got)
 	}
 	if got := u.contextLabel(); got != "~73% left" {
 		t.Fatal(got)
 	}
 }
 
-func TestStartupWarningsRenderBelowTip(t *testing.T) {
+func TestStartupWarningsRenderInHeader(t *testing.T) {
 	var out bytes.Buffer
 	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true}}
 	warning := "WARNING: saved Ollama thinking level is unavailable; using the model default"
@@ -44,8 +44,8 @@ func TestStartupWarningsRenderBelowTip(t *testing.T) {
 	if !strings.Contains(got, yellow+warning+reset) {
 		t.Fatalf("startup output missing styled warning: %q", got)
 	}
-	if tip, notice := strings.Index(got, "Tip: "), strings.Index(got, warning); tip < 0 || notice < tip {
-		t.Fatalf("warning should render below tip: %q", got)
+	if strings.Contains(got, "tip: ") {
+		t.Fatalf("startup output should omit the busy tip: %q", got)
 	}
 }
 

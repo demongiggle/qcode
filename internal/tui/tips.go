@@ -1,19 +1,12 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
-
-	"qcode/internal/transcript"
 )
 
-// tipVivid is the vivid 256-color orange-gold used for the startup tip.
-// It is intentionally distinct from the dim/green/cyan/yellow banner text.
-const tipVivid = "\x1b[1;38;5;220m"
-
-// tipTexts holds every startup tip. Each entry is written to render as one or
-// two wrapped lines at 80 columns once prefixed with "Tip: ".
+// tipTexts holds every busy tip, shown while work is running instead of at
+// launch. formatBusyTip wraps each entry to at most two lines.
 var tipTexts = []string{
 	// Commands and terminal navigation.
 	"While busy, Enter steers the current task and Tab queues another task. The newest pending steer replaces the previous one.",
@@ -170,61 +163,90 @@ var tipTexts = []string{
 	"Run `qcode --version` to check your installed version, or `qcode update` from your shell to install the latest release.",
 }
 
-// startupTipIndex is chosen once per process launch so the header tip stays
-// stable across /clear redraws but varies between restarts.
-var startupTipIndex = pickStartupTipIndex()
+// busyTipRotation is how long one tip stays on screen while work keeps
+// running before the next tip replaces it.
+const busyTipRotation = 20 * time.Second
 
-func pickStartupTipIndex() int {
+// busyTipMinOutputRows is the smallest transcript height that shows a busy
+// tip: the last line, its blank separator, and up to two tip lines. On
+// shorter screens the live activity row keeps the space instead.
+const busyTipMinOutputRows = 4
+
+// initialBusyTipIndex seeds the rotation so the first busy tip varies
+// between launches.
+var initialBusyTipIndex = pickInitialBusyTipIndex()
+
+func pickInitialBusyTipIndex() int {
 	if len(tipTexts) == 0 {
 		return 0
 	}
 	return int(time.Now().UnixNano()%int64(len(tipTexts))) % len(tipTexts)
 }
 
-// startupTip returns the single random tip selected for this process.
-func startupTip() string {
+// busyTipLocked returns the tip for the current busy episode. A new episode
+// advances to the next tip, and a long episode advances again every
+// busyTipRotation, setting v.busyTipAdvanced so the task-indicator tick can
+// repaint the rotated tip promptly. running=false resets the episode
+// timer. The caller must hold v.mu.
+func (v *TerminalView) busyTipLocked(running bool, now time.Time) string {
 	if len(tipTexts) == 0 {
 		return ""
 	}
-	index := startupTipIndex % len(tipTexts)
-	if index < 0 {
-		index = 0
+	if !v.busyTipSeeded {
+		v.busyTipSeeded = true
+		v.busyTipIndex = initialBusyTipIndex % len(tipTexts)
 	}
-	return tipTexts[index]
-}
-
-// formatTip renders the startup tip for the given width. The result is at
-// most two visual lines and uses vivid styling only when color is enabled.
-func formatTip(width int, colorEnabled bool) string {
-	tip := startupTip()
-	if tip == "" {
+	if !running {
+		v.busyTipSince = time.Time{}
 		return ""
 	}
-	line := "Tip: " + tip
-	if width > 0 {
-		line = wrapANSI(line, width, "  ")
-		lines := strings.Split(line, "\n")
-		if len(lines) > 2 {
-			lines = lines[:2]
+	if v.busyTipSince.IsZero() {
+		if v.busyTipShown {
+			v.busyTipIndex++
 		}
-		line = strings.Join(lines, "\n")
+		v.busyTipShown = true
+		v.busyTipSince = now
+	} else if elapsed := now.Sub(v.busyTipSince); elapsed >= busyTipRotation {
+		steps := int(elapsed / busyTipRotation)
+		v.busyTipIndex += steps
+		v.busyTipSince = v.busyTipSince.Add(time.Duration(steps) * busyTipRotation)
+		v.busyTipAdvanced = true
 	}
-	if !colorEnabled {
-		return line
-	}
-	return tipVivid + line + reset
+	v.busyTipIndex %= len(tipTexts)
+	return tipTexts[v.busyTipIndex]
 }
 
-// PrintTip prints the startup tip below the header logo.
-func (v *TerminalView) PrintTip() {
-	formatted := formatTip(v.width, v.ColorEnabled())
-	if formatted == "" {
-		return
+// formatBusyTip renders one busy tip at the given width, indented
+// indentCells columns to sit under the live activity label. At most two
+// lines are returned; overflow on the second line ends with an ellipsis.
+// With color, only the "tip:" label is colored — yellow, which the theme
+// transforms to its Warning color — while the body stays grey, which the
+// theme transforms to its Muted color.
+func formatBusyTip(text string, width int, unicode, color bool, indentCells int) []string {
+	prefix := strings.Repeat(" ", indentCells)
+	line := prefix + "tip: " + text
+	if width > 0 {
+		line = wrapANSI(line, width, prefix+"     ")
 	}
-	if transcript.Grouped(v.display) {
-		v.PrintSystemMessage(formatted)
-	} else {
-		fmt.Fprintln(v.display, formatted)
-		fmt.Fprintln(v.display)
+	lines := strings.Split(line, "\n")
+	if len(lines) > 2 {
+		lines = lines[:2]
+		if width > 1 && visibleWidth(lines[1]) > width-1 {
+			lines[1] = truncateDiffLine(lines[1], width-1, unicode)
+		}
 	}
+	if !color {
+		return lines
+	}
+	for i, l := range lines {
+		trimmed := strings.TrimLeft(l, " ")
+		spaces := l[:len(l)-len(trimmed)]
+		if i == 0 {
+			body := strings.TrimPrefix(trimmed, "tip: ")
+			lines[i] = spaces + yellow + "tip:" + reset + gray + " " + body + reset
+		} else {
+			lines[i] = spaces + gray + trimmed + reset
+		}
+	}
+	return lines
 }

@@ -64,7 +64,19 @@ func TestRegionsHaveOneLineSeparator(t *testing.T) {
 				idxSteer = i
 			}
 		}
-		requireOneBlank(t, lines, idxOut, idxSteer, "output vs Steer")
+		// While running, the busy tip sits below the output: one blank row
+		// after the last output line, the tip lines, then one blank row
+		// before the Steer panel.
+		if idxOut < 0 || idxSteer < 0 {
+			t.Fatalf("output vs Steer: region not found (out=%d steer=%d)\n%s", idxOut, idxSteer, strings.Join(lines, "\n"))
+		}
+		if strings.TrimSpace(stripSeparatorANSI(lines[idxOut+1])) != "" {
+			t.Fatalf("output vs Steer: missing blank above busy tip: %q\n%s", lines[idxOut+1], strings.Join(lines, "\n"))
+		}
+		if !strings.Contains(lines[idxOut+2], "tip: ") {
+			t.Fatalf("output vs Steer: busy tip not below output:\n%s", strings.Join(lines, "\n"))
+		}
+		requireOneBlank(t, lines, idxSteer-2, idxSteer, "busy tip vs Steer")
 	})
 
 	// Output vs suggestions vs queue.

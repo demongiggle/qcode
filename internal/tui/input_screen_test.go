@@ -226,8 +226,17 @@ func TestFixedStreamingTabsDoNotOverwriteComposer(t *testing.T) {
 	if got := string(screen.rows[u.view.inputCursorRow-3]); strings.TrimSpace(got) != "" {
 		t.Fatalf("streaming output overwrote the composer separator: %q", got)
 	}
-	if got := string(screen.rows[u.view.inputCursorRow-4]); !strings.HasPrefix(got, "   "+strings.Repeat("x", 70)) {
-		t.Fatalf("tabbed output was clipped instead of fitting its measured row: %q", got)
+	// The busy tip occupies rows between the streaming output and the
+	// composer separator while running, so locate the tabbed row by content
+	// instead of a fixed offset from the cursor.
+	foundTabbed := false
+	for row := 0; row < u.view.inputCursorRow-3; row++ {
+		if strings.HasPrefix(string(screen.rows[row]), "   "+strings.Repeat("x", 70)) {
+			foundTabbed = true
+		}
+	}
+	if !foundTabbed {
+		t.Fatalf("tabbed output was clipped instead of fitting its measured row; cursor row %d, separator %q", u.view.inputCursorRow, screen.rows[u.view.inputCursorRow-3])
 	}
 	if !screen.wrap {
 		t.Fatal("fixed renderer did not restore terminal autowrap")

@@ -4,24 +4,51 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestStartupTipStableWithinProcess(t *testing.T) {
-	first := startupTip()
-	second := startupTip()
+func TestBusyTipRotatesEveryTwentySeconds(t *testing.T) {
+	v := &TerminalView{}
+	start := time.Unix(1_700_000_000, 0)
+	first := v.busyTipLocked(true, start)
 	if first == "" {
-		t.Fatal("startup tip is empty")
+		t.Fatal("busy tip is empty")
 	}
-	if first != second {
-		t.Fatalf("startup tip changed within process: %q vs %q", first, second)
+	wantIndex := initialBusyTipIndex % len(tipTexts)
+	if first != tipTexts[wantIndex] {
+		t.Fatalf("first busy tip = %q, want seeded tip %q", first, tipTexts[wantIndex])
+	}
+	if got := v.busyTipLocked(true, start.Add(19*time.Second)); got != first {
+		t.Fatalf("tip changed before 20s: %q vs %q", got, first)
+	}
+	second := v.busyTipLocked(true, start.Add(20*time.Second))
+	if want := tipTexts[(wantIndex+1)%len(tipTexts)]; second != want {
+		t.Fatalf("tip at 20s = %q, want next %q", second, want)
+	}
+	// A long jump advances by whole rotation steps, not just one.
+	third := v.busyTipLocked(true, start.Add(65*time.Second))
+	if want := tipTexts[(wantIndex+3)%len(tipTexts)]; third != want {
+		t.Fatalf("tip at 65s = %q, want %q", third, want)
 	}
 }
 
-func TestAllTipsFitOneOrTwoLines(t *testing.T) {
+func TestBusyTipAdvancesOnNewEpisode(t *testing.T) {
+	v := &TerminalView{}
+	start := time.Unix(1_700_000_000, 0)
+	first := v.busyTipLocked(true, start)
+	if got := v.busyTipLocked(false, start.Add(time.Second)); got != "" {
+		t.Fatalf("idle tip = %q, want empty", got)
+	}
+	second := v.busyTipLocked(true, start.Add(2*time.Second))
+	wantIndex := initialBusyTipIndex % len(tipTexts)
+	if want := tipTexts[(wantIndex+1)%len(tipTexts)]; second != want {
+		t.Fatalf("new episode tip = %q, want next %q (first %q)", second, want, first)
+	}
+}
+
+func TestAllBusyTipsFitTwoLinesAt80Columns(t *testing.T) {
 	for _, tip := range tipTexts {
-		line := "Tip: " + tip
-		wrapped := wrapANSI(line, 80, "  ")
-		lines := strings.Split(wrapped, "\n")
+		lines := formatBusyTip(tip, 80, true, false, 4)
 		if len(lines) < 1 || len(lines) > 2 {
 			t.Fatalf("tip renders as %d lines at width 80: %q", len(lines), tip)
 		}
@@ -29,6 +56,9 @@ func TestAllTipsFitOneOrTwoLines(t *testing.T) {
 			if visibleWidth(l) > 80 {
 				t.Fatalf("tip line exceeds width 80: %q", l)
 			}
+		}
+		if !strings.HasPrefix(lines[0], "    tip: ") {
+			t.Fatalf("first tip line = %q, want indent + tip label", lines[0])
 		}
 	}
 }
@@ -39,29 +69,30 @@ func TestTipsIncludeThemePicker(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("startup tips do not mention /theme")
+	t.Fatal("busy tips do not mention /theme")
 }
 
-func TestFormatTipColorRespectsFlag(t *testing.T) {
-	colored := formatTip(80, true)
-	if !strings.Contains(colored, tipVivid) || !strings.Contains(colored, reset) || !strings.Contains(colored, "Tip: ") {
-		t.Fatalf("colored tip missing vivid styling: %q", colored)
+func TestFormatBusyTipColorRespectsFlag(t *testing.T) {
+	tip := "Run `/help` to list commands."
+	colored := strings.Join(formatBusyTip(tip, 80, true, true, 4), "\n")
+	if !strings.Contains(colored, yellow+"tip:"+reset) || !strings.Contains(colored, gray) {
+		t.Fatalf("colored tip missing label/body styling: %q", colored)
 	}
-	plain := formatTip(80, false)
+	plain := strings.Join(formatBusyTip(tip, 80, true, false, 4), "\n")
 	if strings.Contains(plain, "\x1b") {
 		t.Fatalf("plain tip should not contain ANSI codes: %q", plain)
 	}
-	if !strings.Contains(plain, "Tip: ") {
+	if !strings.Contains(plain, "tip: ") {
 		t.Fatalf("plain tip missing prefix: %q", plain)
 	}
 }
 
-func TestFormatTipStaysWithinTwoLinesOnNarrowTerminals(t *testing.T) {
+func TestFormatBusyTipStaysWithinTwoLinesOnNarrowTerminals(t *testing.T) {
+	tip := "In pickers type to filter, move with Up/Down or PgUp/PgDn, Enter to apply, Esc clears the filter first then goes back, Ctrl+C cancels all."
 	for _, width := range []int{40, 30, 20} {
-		got := formatTip(width, false)
-		lines := strings.Split(got, "\n")
+		lines := formatBusyTip(tip, width, false, false, 4)
 		if len(lines) > 2 {
-			t.Fatalf("width %d produced %d lines: %q", width, len(lines), got)
+			t.Fatalf("width %d produced %d lines: %q", width, len(lines), lines)
 		}
 		for _, l := range lines {
 			if visibleWidth(l) > width {
@@ -71,7 +102,7 @@ func TestFormatTipStaysWithinTwoLinesOnNarrowTerminals(t *testing.T) {
 	}
 }
 
-func TestPrintHeaderShowsTipWithoutToolSummary(t *testing.T) {
+func TestPrintHeaderOmitsTip(t *testing.T) {
 	var out bytes.Buffer
 	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true}}
 	u.termView().PrintHeader()
@@ -79,22 +110,7 @@ func TestPrintHeaderShowsTipWithoutToolSummary(t *testing.T) {
 	if strings.Contains(got, "Tools enabled:") || strings.Contains(got, "Tools disabled:") {
 		t.Fatalf("header should omit tools block: %q", got)
 	}
-	tip := strings.Index(got, "Tip: ")
-	if tip < 0 {
-		t.Fatalf("header missing tip block: %q", got)
-	}
-}
-
-func TestPrintTipWritesTipLine(t *testing.T) {
-	var out bytes.Buffer
-	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80}}
-	u.termView().PrintTip()
-	got := out.String()
-	if !strings.Contains(got, "Tip: ") {
-		t.Fatalf("printTip output missing tip: %q", got)
-	}
-	// printTip with nil out must fall back to plain text without panicking.
-	if strings.Contains(got, "\x1b") {
-		t.Fatalf("nil-out tip should be plain text: %q", got)
+	if strings.Contains(got, "tip: ") {
+		t.Fatalf("header should omit the busy tip: %q", got)
 	}
 }

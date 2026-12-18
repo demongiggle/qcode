@@ -199,7 +199,7 @@ func (u *UI) RemotePresentation() RemotePresentation {
 			liveTone = activityTone(d.live.operation)
 		}
 		if d.live != nil || snapshot.preview || len(d.history.marks) > 0 || d.history.currentMark != nil {
-			clean := d.projectLocked(snapshot, false, 0, false)
+			clean := d.projectLocked(snapshot, false, 0, false, false)
 			if clean.live {
 				clean.lines = clean.lines[:len(clean.lines)-1]
 			}

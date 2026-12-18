@@ -19,7 +19,7 @@ func activityText(u *UI) string {
 	u.view.mu.Lock()
 	defer u.view.mu.Unlock()
 	var lines []string
-	for _, line := range u.termView().DisplaySnapshotLocked(false).lines {
+	for _, line := range u.termView().DisplaySnapshotLocked(false, false).lines {
 		if text := plainHistoryText(line.text); text != "" {
 			lines = append(lines, text)
 		}
@@ -188,7 +188,7 @@ func TestParallelBatchFailureAndHintPlacement(t *testing.T) {
 
 	u.view.mu.Lock()
 	var processingLines []string
-	for _, line := range u.termView().DisplaySnapshotLocked(true).lines {
+	for _, line := range u.termView().DisplaySnapshotLocked(true, false).lines {
 		if text := plainHistoryText(line.text); text != "" {
 			processingLines = append(processingLines, text)
 		}
@@ -558,5 +558,110 @@ func TestFailedEditMultilineErrorStaysCompact(t *testing.T) {
 		if !strings.Contains(details, want) {
 			t.Errorf("expanded transcript missing %q:\n%s", want, details)
 		}
+	}
+}
+
+func TestBusyTipShowsBelowLiveActivityWithBlankSeparator(t *testing.T) {
+	u, d, _ := groupedTestUI()
+	u.view.fixedInput = true
+	logger := trace.NewAnimated(d, false)
+	logger.SetWidth(u.view.width)
+	span := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading x.go", Completed: "Read x.go"})
+	defer span.End(nil)
+
+	snapshotLines := func(processing, showTip bool) []string {
+		u.view.mu.Lock()
+		defer u.view.mu.Unlock()
+		var lines []string
+		for _, line := range u.termView().DisplaySnapshotLocked(processing, showTip).lines {
+			lines = append(lines, plainHistoryText(line.text))
+		}
+		return lines
+	}
+	tipText := func(lines []string) string {
+		var parts []string
+		for i, l := range lines {
+			if strings.Contains(l, "tip: ") {
+				parts = append(parts, strings.TrimSpace(l))
+				if i+1 < len(lines) && strings.HasPrefix(lines[i+1], "         ") {
+					parts = append(parts, strings.TrimSpace(lines[i+1]))
+				}
+				break
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+
+	lines := snapshotLines(true, true)
+	idx := -1
+	for i, l := range lines {
+		if strings.Contains(l, "tip: ") {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("busy tip missing while running:\n%s", strings.Join(lines, "\n"))
+	}
+	if idx == 0 || lines[idx-1] != "" {
+		t.Fatalf("tip should follow a blank separator line:\n%s", strings.Join(lines, "\n"))
+	}
+	if idx < 2 || !strings.Contains(lines[idx-2], "Reading x.go") {
+		t.Fatalf("tip should sit below the live activity row:\n%s", strings.Join(lines, "\n"))
+	}
+	if !strings.HasPrefix(lines[idx], "    tip: ") {
+		t.Fatalf("tip line = %q, want activity-aligned indent", lines[idx])
+	}
+	first := tipText(lines)
+	if first == "" {
+		t.Fatalf("tip text empty:\n%s", strings.Join(lines, "\n"))
+	}
+
+	// After 20s of continuous running the tip rotates to the next one.
+	u.view.mu.Lock()
+	u.view.busyTipSince = time.Now().Add(-21 * time.Second)
+	u.view.mu.Unlock()
+	if got := tipText(snapshotLines(true, true)); got == first {
+		t.Fatalf("tip did not rotate after 20s: %q", got)
+	}
+
+	// Hidden when not processing, and in the expanded details view.
+	for _, lines := range [][]string{snapshotLines(false, true)} {
+		if tipText(lines) != "" {
+			t.Fatalf("tip shown while idle:\n%s", strings.Join(lines, "\n"))
+		}
+	}
+	u.termView().ToggleActivityDetails()
+	if got := tipText(snapshotLines(true, true)); got != "" {
+		t.Fatalf("tip shown in details view: %q", got)
+	}
+}
+
+func TestBusyTipPaintsBelowLiveRowOnFixedScreen(t *testing.T) {
+	u, _ := layoutFixture(t)
+	logger := trace.NewAnimated(u.view.display, false)
+	logger.SetWidth(u.view.width)
+	span := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading x.go", Completed: "Read x.go"})
+	defer span.End(nil)
+
+	u.termView().RenderInput(inputPrompt, "draft", 5)
+	var lines []string
+	for _, row := range u.view.inputScreenRows {
+		lines = append(lines, plainHistoryText(row))
+	}
+	spinnerIdx, tipIdx := -1, -1
+	for i, l := range lines {
+		if strings.Contains(l, "Reading x.go (") {
+			spinnerIdx = i
+		}
+		if strings.Contains(l, "tip: ") {
+			tipIdx = i
+		}
+	}
+	if spinnerIdx < 0 || tipIdx < 0 {
+		t.Fatalf("fixed screen missing live row or tip (spinner=%d tip=%d):\n%s", spinnerIdx, tipIdx, strings.Join(lines, "\n"))
+	}
+	if tipIdx != spinnerIdx+2 || strings.TrimSpace(lines[spinnerIdx+1]) != "" {
+		t.Fatalf("want live row, blank line, then tip; spinner=%d tip=%d:\n%s", spinnerIdx, tipIdx, strings.Join(lines, "\n"))
 	}
 }
