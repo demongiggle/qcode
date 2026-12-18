@@ -57,7 +57,7 @@ skill names. For example:
 autoload_paths = [".team/skills", "~/.config/my-skills"]
 ```
 
-A skill is a directory whose name matches `[a-z0-9-_]{1,64}` containing a regular `SKILL.md` file. The file must be within its skill root and ≤ 64 KiB. qcode reads a simple `description:` line from an initial front-matter block, or the first non-empty heading/line, for a one-line summary truncated to 160 bytes. See the [skill specification](skill-spec.md) for the authoring format.
+A skill is a directory whose name matches `[a-z0-9-_]{1,64}` containing a regular `SKILL.md` file. The file must be within its skill root and ≤ 64 KiB. qcode reads a simple `description:` line from an initial front-matter block, or the first non-empty heading/line, for a one-line summary truncated to 1024 bytes. See the [skill specification](skill-spec.md) for the authoring format.
 
 ## Selection, lazy loading, and always-load
 

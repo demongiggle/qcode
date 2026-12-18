@@ -16,6 +16,11 @@ const (
 	fileName            = "SKILL.md"
 	maxFileSize         = 64 * 1024
 	maxDescriptionBytes = 8 * 1024
+	// maxSummaryBytes bounds the one-line catalog summary. It stays large
+	// enough to keep a description's trigger clause ("Use automatically
+	// when ...") visible to the model; the previous 160-byte cap cut such
+	// clauses off mid-sentence.
+	maxSummaryBytes = 1024
 )
 
 // Skill is a discovered instruction bundle. Name and Description are safe to
@@ -525,8 +530,15 @@ func readSkill(path string) ([]byte, error) {
 
 func oneLine(value string) string {
 	value = strings.Join(strings.Fields(value), " ")
-	if len(value) > 160 {
-		return value[:157] + "..."
+	if len(value) <= maxSummaryBytes {
+		return value
 	}
-	return value
+	cut := value[:maxSummaryBytes-3]
+	for len(cut) > 0 && !utf8.ValidString(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	if idx := strings.LastIndex(cut, " "); idx > 0 {
+		cut = cut[:idx]
+	}
+	return strings.TrimSpace(cut) + "..."
 }

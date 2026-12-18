@@ -91,11 +91,13 @@ If qcode cannot find a description, it uses the first non-empty line after
 the front matter, or the first non-empty line in the file when there is no
 front matter. If there is no usable text, it displays `Workspace instructions`.
 The displayed summary is whitespace-normalized to one line and truncated to
-160 bytes when necessary.
+1024 bytes when necessary.
 
 Keep the summary specific enough for an agent to decide whether the skill
 applies. For example, prefer `Review Go changes for correctness and test
-coverage` over `Help with code`.
+coverage` over `Help with code`. Put the conditions that trigger the skill
+inside the summary limit, because the agent decides from the summary alone
+whether to load the full document.
 
 ## Writing the instruction body
 

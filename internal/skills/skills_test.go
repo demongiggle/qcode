@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestDiscoverListsSkillsAndQcodeTakesPrecedence(t *testing.T) {
@@ -167,6 +168,41 @@ func TestDiscoverReadsOnlySkillDescriptionPrefix(t *testing.T) {
 	}
 	if _, err := catalog.Load("large"); err == nil || !strings.Contains(err.Error(), "exceeds the 64 KiB limit") {
 		t.Fatalf("Load(large) error = %v", err)
+	}
+}
+
+func TestDiscoverKeepsLongDescriptionTriggerClause(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	trigger := "Use automatically when the request needs a focused review."
+	description := strings.TrimSpace(strings.Repeat("Review the change carefully. ", 12) + trigger)
+	if len(description) <= 160 {
+		t.Fatalf("test description = %d bytes, want over the old 160-byte summary cap", len(description))
+	}
+	writeSkill(t, root, ".qcode/skills/review/SKILL.md", "---\ndescription: "+description+"\n---\nagent instructions")
+
+	catalog, err := Discover(root)
+	if err != nil {
+		t.Fatalf("Discover() error = %v", err)
+	}
+	items := catalog.Skills()
+	if len(items) != 1 || items[0].Description != description {
+		t.Fatalf("skills = %#v, want the full description with its trigger clause", items)
+	}
+}
+
+func TestOneLineTruncatesLongSummarySafely(t *testing.T) {
+	got := oneLine(strings.Repeat("word ", 300))
+	if len(got) > maxSummaryBytes || !strings.HasSuffix(got, "...") {
+		t.Fatalf("oneLine() = %q (%d bytes), want at most %d bytes ending in ...", got, len(got), maxSummaryBytes)
+	}
+	if trimmed := strings.TrimSuffix(got, "..."); !strings.HasSuffix(trimmed, "word") {
+		t.Fatalf("oneLine() = %q, want truncation at a word boundary", got)
+	}
+
+	got = oneLine(strings.Repeat("café ", 300))
+	if len(got) > maxSummaryBytes || !strings.HasSuffix(got, "...") || !utf8.ValidString(got) {
+		t.Fatalf("oneLine() = %q (%d bytes), want valid UTF-8 of at most %d bytes ending in ...", got, len(got), maxSummaryBytes)
 	}
 }
 
