@@ -22,7 +22,9 @@ make test
 `make manual` regenerates the user manual PDF and illustrative PNG screens;
 see the [manual build guide](manual/README.md) for Python dependencies and
 visual checks. `make demo-record` refreshes the offline terminal recording,
-and `make demo-gif` converts it with `agg`.
+and `make demo-gif` converts it with `agg` (monokai theme, font size 24 at a
+20 fps cap, so the 120-column cast renders 1763 px wide and stays sharp when
+downscaled).
 
 ## Versioning
 

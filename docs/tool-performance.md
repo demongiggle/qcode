@@ -35,7 +35,7 @@ The table stops at the Issue 172 `final` rows. Anchored edits (below) added tool
 
 ## Editing repeated or whitespace-sensitive lines
 
-By default, exact text wins. If matching fails, single-target rules can match unique whole lines with trailing whitespace differences or consistent indentation changes. Keep the relative indentation of the replacement. Check the resulting diff, especially for indentation-sensitive code and multiline strings. A failed match can show an escaped comparison of the first difference in the closest block. Ambiguous locations are withheld.
+By default, exact text wins. If matching fails, single-target rules can match unique whole lines with trailing whitespace differences or consistent indentation changes. Keep the relative indentation of the replacement. Check the resulting diff, especially for indentation-sensitive code and multiline strings. A failed match can show an escaped comparison of the first difference in the closest block, labelled `old_text:` and `file:` with a precise reason such as leading indentation, trailing whitespace, or letter case. When a block matches except for inconsistent indentation, the failure names the differing line (the matched block start is given too) and shows both lines so the file can be re-read and copied as raw text; incompatible indentation in `new_text` instead names the replacement line to fix. Ambiguous locations are withheld.
 
 For repeated lines or when preserving precise indentation matters, call `read` with `{"path":"a.go","offset":4,"limit":3,"anchors":true}`. Copy the references before the tabs into an anchored `edit`. For example, using illustrative references:
 

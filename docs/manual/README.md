@@ -15,8 +15,9 @@ warnings, cross-backend model-switch warnings and /provider switching, ChatGPT s
 iterative Plan-mode question rounds, slash-command subcommand hints with Tab completion,
 word-wrapped composer drafts, latest-message /resume previews and snapshot-busy retries,
 cross-workspace `/sessions` (and bare-`/sessions` rejection in the browser), the `/coffee`
-thank-you command, the fresh-context `/plan act` handoff, parallel local reads with
-batch release, recursive filename listing, search filters and context, multi-part and
+thank-you command, the fresh-context `/plan act` handoff, parallel local read and
+write batches with batch release, submitted prompts rendered as inline Markdown,
+precise edit-indentation failures, recursive filename listing, search filters and context, multi-part and
 anchored edits, shell tail/head-plus-tail capture, the unsandboxed direct-`/tmp` write
 exception, and startup thinking-level warnings shown below the header logo,
 provider/instance switching with `qcode --list-providers`,
@@ -88,8 +89,8 @@ make demo-gif
 The recording uses the current binary in `--demo` mode with a temporary home
 and workspace. It shows the pinned latest prompt, the bordered composer with
 mode and hints, the execution row and single-line metrics bar, the live Todo checklist, Enter steering, Tab queueing,
-the pending panel, mocked diffs, theme previews, transcript navigation, and model
-search without calling a model or running real tools. Check representative GIF
+the pending panel, mocked diffs, theme previews, and transcript navigation
+without calling a model or running real tools. Check representative GIF
 frames against the recording after each refresh. If `agg` is missing, install it with `cargo install --git https://github.com/asciinema/agg` (or your package manager) before `make demo-gif`.
 
 ## Scope rule

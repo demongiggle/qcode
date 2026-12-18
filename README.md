@@ -18,12 +18,12 @@ qcode is a keyboard-first AI coding assistant that lives in your terminal. One s
 
 ## 🎬 Demo
 
-![qcode demo: an offline tour of pinned prompts, todo checklist, steering, queues, diffs, themes, and model search](docs/assets/demo.gif)
+![qcode demo: an offline tour of pinned prompts, todo checklist, steering, queues, diffs, and themes](docs/assets/demo.gif)
 
 ## ✨ Why qcode?
 
 ### 🪶 Small footprint, stays out of the way
-One static binary (~13 MB, `CGO_ENABLED=0`, stdlib networking only). No Electron, no daemon, no Python env to babysit. It starts instantly, streams as it thinks, and keeps your scrollback intact. Details: [Building](docs/build.md).
+One static binary (~16 MB, `CGO_ENABLED=0`, stdlib networking only). No Electron, no daemon, no Python env to babysit. It starts instantly, streams as it thinks, and keeps your scrollback intact. Details: [Building](docs/build.md).
 
 ### 📱 Your terminal, from your phone
 Run `/remote` and steer the *same* live agents from a browser — queues, approvals, todo progress included. Pick **Pure Web** on a trusted LAN, **Tailscale** for your tailnet over HTTPS, or open QR login links that expire in minutes. Walk away from your desk without abandoning the run. Details: [Browser control](docs/remote-control.md).
