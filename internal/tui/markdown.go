@@ -901,3 +901,36 @@ func renderInline(line string, baseStyle ...string) string {
 	}
 	return out.String()
 }
+
+// renderPromptInline renders inline Markdown in a submitted prompt the same
+// way LLM responses are styled, without applying block structure: heading and
+// list markers, line breaks, and fenced-code lines stay verbatim. When
+// rendering is disabled the prompt is returned verbatim.
+func renderPromptInline(text string, enabled, unicodeEnabled bool) string {
+	if !enabled {
+		return text
+	}
+	escapeLabel := "␛"
+	if !unicodeEnabled {
+		escapeLabel = "<ESC>"
+	}
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+	inFence := false
+	for i, line := range lines {
+		line = strings.ReplaceAll(line, "\x1b", escapeLabel)
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			lines[i] = line
+			continue
+		}
+		if inFence {
+			lines[i] = line
+			continue
+		}
+		lines[i] = renderInline(line)
+	}
+	return strings.Join(lines, "\n")
+}

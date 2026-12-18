@@ -1003,6 +1003,13 @@ func (u *UI) installStartObserver(manager AgentController) {
 
 // echoLine records literal user text in an agent's transcript.
 func (u *UI) echoLine(agentID, text string) {
+	u.addEchoLine(agentID, text)
+}
+
+// addEchoLine prefixes text with "> " and records it in an agent's
+// transcript. The prefix is applied to the first line only, so embedded
+// newlines keep their original line breaks.
+func (u *UI) addEchoLine(agentID, text string) {
 	u.view.mu.Lock()
 	display := u.view.display
 	if view := u.views[agentID]; view != nil {
@@ -1022,11 +1029,21 @@ func (u *UI) echoLine(agentID, text string) {
 
 // echoPrompt records a prompt when the agent engages with it. Slash commands
 // are echoed by the composer when submitted, so they are not repeated here.
+// When color is enabled the prompt renders inline Markdown like a response;
+// otherwise it stays verbatim.
 func (u *UI) echoPrompt(agentID, prompt string) {
 	if prompt == "" || strings.HasPrefix(prompt, "/") {
 		return
 	}
-	u.echoLine(agentID, prompt)
+	if !u.view.ColorEnabled() {
+		u.echoLine(agentID, prompt)
+		return
+	}
+	// Redact the raw prompt before inserting ANSI, so a secret spanning
+	// markup delimiters cannot leak or break matching.
+	redacted := u.view.redaction.Text(redaction.Terminal, prompt)
+	rendered := renderPromptInline(redacted, true, u.view.unicode)
+	u.addEchoLine(agentID, rendered)
 }
 
 func (u *UI) replaySteeringEvents() {

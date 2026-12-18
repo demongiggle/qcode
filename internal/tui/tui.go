@@ -749,8 +749,10 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 		// Slash commands and the synchronous runner echo here. Manager prompts
 		// echo when the agent starts engaging, so pending input stays out of
 		// the transcript.
-		if u.manager == nil || strings.HasPrefix(line, "/") {
+		if strings.HasPrefix(line, "/") {
 			u.echoLine(u.activeAgent, fullLine)
+		} else if u.manager == nil {
+			u.echoPrompt(u.activeAgent, fullLine)
 		}
 		u.termView().ResetPage()
 	}

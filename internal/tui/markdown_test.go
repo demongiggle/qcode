@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	qtheme "qcode/internal/theme"
 )
 
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -419,4 +421,134 @@ func TestDiffPreviewStaysWithinRowsOnNarrowTerminal(t *testing.T) {
 	if rows := strings.Count(strings.TrimSuffix(output.String(), "\n"), "\n") + 1; rows != maxDiffPreviewRows {
 		t.Fatalf("preview rows = %d: %q", rows, output.String())
 	}
+}
+
+func TestRenderPromptInline(t *testing.T) {
+	tests := []struct {
+		name   string
+		input  string
+		want   string
+		styled []string
+	}{
+		{
+			name:   "inline code",
+			input:  "run `go test` now",
+			want:   "run go test now",
+			styled: []string{cyan + "go test" + reset},
+		},
+		{
+			name:   "bold",
+			input:  "a **bold** word",
+			want:   "a bold word",
+			styled: []string{bold + "bold" + reset},
+		},
+		{
+			name:   "italic",
+			input:  "a *italic* word",
+			want:   "a italic word",
+			styled: []string{italic + "italic" + reset},
+		},
+		{
+			name:   "strikethrough",
+			input:  "a ~~old~~ word",
+			want:   "a old word",
+			styled: []string{strikethrough + "old" + reset},
+		},
+		{
+			name:  "link",
+			input: "[site](https://example.com)",
+			want:  "site (https://example.com)",
+			styled: []string{
+				underline + cyan + "site" + reset,
+				gray + " (https://example.com)" + reset,
+			},
+		},
+		{
+			name:  "image",
+			input: "![alt](https://example.com/img.png)",
+			want:  "[image: alt] (https://example.com/img.png)",
+			styled: []string{
+				magenta + "[image: alt]" + reset,
+				gray + " (https://example.com/img.png)" + reset,
+			},
+		},
+		{
+			name:  "unmatched delimiters stay literal",
+			input: "`code and *star",
+			want:  "`code and *star",
+		},
+		{
+			name:   "heading marker stays literal",
+			input:  "# Title `x`",
+			want:   "# Title x",
+			styled: []string{cyan + "x" + reset},
+		},
+		{
+			name:   "list marker stays literal",
+			input:  "- item **b**",
+			want:   "- item b",
+			styled: []string{bold + "b" + reset},
+		},
+		{
+			name:   "fenced block stays verbatim",
+			input:  "```go\nx := `y` **z**\n```\nafter `code`",
+			want:   "```go\nx := `y` **z**\n```\nafter code",
+			styled: []string{cyan + "code" + reset},
+		},
+		{
+			name:   "multiline keeps line breaks without prefixes",
+			input:  "first `a`\nsecond **b**\nthird *c*",
+			want:   "first a\nsecond b\nthird c",
+			styled: []string{cyan + "a" + reset, bold + "b" + reset, italic + "c" + reset},
+		},
+		{
+			name:   "crlf and cr normalize to line breaks",
+			input:  "a `x`\r\nb **y**\rc",
+			want:   "a x\nb y\nc",
+			styled: []string{cyan + "x" + reset, bold + "y" + reset},
+		},
+		{
+			name:  "escape byte sanitized with unicode",
+			input: "safe \x1b[2J text",
+			want:  "safe ␛[2J text",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderPromptInline(tc.input, true, true)
+			if plain := ansiPattern.ReplaceAllString(got, ""); plain != tc.want {
+				t.Fatalf("plain = %q, want %q", plain, tc.want)
+			}
+			for _, sequence := range tc.styled {
+				if !strings.Contains(got, sequence) {
+					t.Errorf("rendered %q missing style %q", got, sequence)
+				}
+			}
+		})
+	}
+
+	t.Run("disabled returns input verbatim", func(t *testing.T) {
+		input := "`code` **bold** [site](https://example.com)"
+		if got := renderPromptInline(input, false, true); got != input {
+			t.Fatalf("disabled = %q, want %q", got, input)
+		}
+	})
+
+	t.Run("escape byte sanitized in ascii mode", func(t *testing.T) {
+		got := renderPromptInline("safe \x1b[2J text", true, false)
+		if plain := ansiPattern.ReplaceAllString(got, ""); plain != "safe <ESC>[2J text" {
+			t.Fatalf("plain = %q, want %q", plain, "safe <ESC>[2J text")
+		}
+	})
+
+	t.Run("code span recolors with theme prompt color", func(t *testing.T) {
+		rendered := renderPromptInline("`x`", true, true)
+		dracula, ok := qtheme.Lookup("dracula")
+		if !ok {
+			t.Fatal("dracula palette not found")
+		}
+		if got := qtheme.TransformANSI(rendered, dracula); !strings.Contains(got, "139;233;253") {
+			t.Fatalf("themed code span = %q, want Dracula Prompt RGB 139;233;253", got)
+		}
+	})
 }
