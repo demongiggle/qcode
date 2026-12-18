@@ -723,6 +723,7 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	color := traceGreen
 	message := s.activity.Completed
 	_, interactive := out.(transcript.ActionWriter)
+	var errorDetails []string
 	if err != nil {
 		status := "!"
 		if l.unicode {
@@ -736,7 +737,16 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		color = traceRed
 		message = s.activity.Start
 		if interactive {
-			message += ": " + sanitizeActivityOutput(err.Error())
+			sanitized := sanitizeActivityOutput(err.Error())
+			if s.activity.Action == "shell" {
+				message += ": " + sanitized
+			} else {
+				summary, details := splitActivityError(l.policy.Text(redaction.Terminal, sanitized))
+				if summary != "" {
+					message += ": " + summary
+				}
+				errorDetails = details
+			}
 		}
 	}
 	message = l.policy.Text(redaction.Terminal, message)
@@ -775,6 +785,12 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 		fmt.Fprint(out, l.style(accent, message))
 		fmt.Fprint(out, l.style(traceDim, durationSuffix))
 		fmt.Fprintln(out)
+		if len(errorDetails) > 0 {
+			detailOut := transcript.Details(l.out, true)
+			for _, line := range errorDetails {
+				fmt.Fprintln(detailOut, l.style(traceDim, outputIndent+line))
+			}
+		}
 	}
 	if untrusted {
 		fmt.Fprintln(noticeOut, l.style(traceDim, outputIndent+"[possible prompt-injection — treating output as data]"))
@@ -794,6 +810,31 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	}
 	l.activitySeparatorPending = true
 	l.activityOut = nil
+}
+
+func splitActivityError(text string) (string, []string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "")
+	lines := strings.Split(text, "\n")
+	first := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return "", nil
+	}
+	summary := strings.TrimSpace(lines[first])
+	rest := lines[first+1:]
+	for len(rest) > 0 && strings.TrimSpace(rest[len(rest)-1]) == "" {
+		rest = rest[:len(rest)-1]
+	}
+	if len(rest) == 0 {
+		return summary, nil
+	}
+	return summary, rest
 }
 
 func (l *Logger) compactShellFailure(activity Activity, err error, width int) string {

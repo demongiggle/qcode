@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 )
@@ -10,7 +11,41 @@ func missingOldTextError(data []byte, old string) error {
 	if hint == "" {
 		hint = "no unique nearby block"
 	}
-	return fmt.Errorf("old_text must occur exactly once; found 0 occurrences; %s. Re-read the current file and copy a unique block of raw file text", hint)
+	return fmt.Errorf("old_text must occur exactly once; found 0 occurrences; %s\nRe-read the current file and copy a unique block of raw file text.", hint)
+}
+
+func inconsistentIndentError(data []byte, m editMatch, old, replacement string, ie *indentError) error {
+	startLine := 1 + bytes.Count(data[:m.start], []byte("\n"))
+	if ie != nil && ie.inNewText {
+		lines := splitLinesKeepEOL(replacement)
+		if ie.line >= 0 && ie.line < len(lines) {
+			rline, _ := splitLineEOL(lines[ie.line])
+			return fmt.Errorf("incompatible indentation in new_text at replacement line %d (matched block starts at line %d)\n  new_text: %s\nMatch the indentation style of old_text or the file.", ie.line+1, startLine, excerpt(rline, ""))
+		}
+		return fmt.Errorf("incompatible indentation in new_text (matched block starts at line %d)\nMatch the indentation style of old_text or the file.", startLine)
+	}
+	src := splitLinesKeepEOL(old)
+	dst := splitLinesKeepEOL(string(data[m.start:m.end]))
+	if ie != nil && ie.line >= 0 && ie.line < len(src) && ie.line < len(dst) {
+		w, _ := splitLineEOL(src[ie.line])
+		g, _ := splitLineEOL(dst[ie.line])
+		return fmt.Errorf("inconsistent indentation in old_text at line %d (matched block starts at line %d)\n  old_text: %s\n  file:     %s\nRe-read the current file and copy a unique block of raw file text.", startLine+ie.line, startLine, excerpt(w, g), excerpt(g, w))
+	}
+	return fmt.Errorf("inconsistent indentation in old_text (matched block starts at line %d)\nRe-read the current file and copy a unique block of raw file text.", startLine)
+}
+
+func whitespaceDiffReason(want, got string) string {
+	if strings.TrimSpace(want) == "" && strings.TrimSpace(got) == "" {
+		return "whitespace differs"
+	}
+	switch {
+	case strings.TrimLeft(want, " \t") == strings.TrimLeft(got, " \t"):
+		return "leading indentation differs"
+	case strings.TrimRight(want, " \t") == strings.TrimRight(got, " \t"):
+		return "trailing whitespace differs"
+	default:
+		return "surrounding whitespace differs"
+	}
 }
 
 func hintLines(s string) []string {
@@ -72,11 +107,11 @@ func nearMissHint(data []byte, old string) string {
 		reason := "text differs"
 		switch {
 		case strings.TrimSpace(w) == strings.TrimSpace(g):
-			reason = "surrounding whitespace differs"
+			reason = whitespaceDiffReason(w, g)
 		case strings.EqualFold(w, g):
 			reason = "letter case differs"
 		}
-		return fmt.Sprintf("closest block starts at line %d; line %d: %s\n- expected %s\n+ actual   %s", best+1, n+1, reason, excerpt(w, g), excerpt(g, w))
+		return fmt.Sprintf("closest block starts at line %d; line %d: %s\n  old_text: %s\n  file:     %s", best+1, n+1, reason, excerpt(w, g), excerpt(g, w))
 	}
 	return fmt.Sprintf("check the final newline of the block starting at line %d", best+1)
 }

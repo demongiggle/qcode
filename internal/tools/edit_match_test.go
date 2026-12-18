@@ -329,7 +329,7 @@ func TestEditSchemaExposesReplaceAll(t *testing.T) {
 
 func TestHintRanksWholeBlocks(t *testing.T) {
 	s := nearMissHint([]byte("}\nwrong\nend\n}\nright\nactual\nfinish\n"), "}\nright\nexpected\nfinish")
-	for _, part := range []string{"line 4", "line 6", `- expected "expected"`, `+ actual   "actual"`} {
+	for _, part := range []string{"line 4", "line 6", `  old_text: "expected"`, `  file:     "actual"`} {
 		if !strings.Contains(s, part) {
 			t.Fatal(s)
 		}
@@ -339,6 +339,18 @@ func TestHintRanksWholeBlocks(t *testing.T) {
 	}
 	if s := nearMissHint([]byte("start\n"+strings.Repeat("a", 2000)+"\x1b\nend"), "start\nb\nend"); len(s) > 500 || strings.Contains(s, "\x1b") {
 		t.Fatal(len(s))
+	}
+	for _, tc := range []struct {
+		src, old, want string
+	}{
+		{"a\n\t\t},\n", "a\n\t\t\t},\n", "leading indentation differs"},
+		{"a\n\t},  \n", "a\n\t},\n", "trailing whitespace differs"},
+		{"a\n\t},  \n", "a\n  },\n", "surrounding whitespace differs"},
+		{"a\n\t\n", "a\n  \n", "whitespace differs"},
+	} {
+		if got := nearMissHint([]byte(tc.src), tc.old); !strings.Contains(got, tc.want) {
+			t.Fatalf("%q vs %q: got %q, want %q", tc.src, tc.old, got, tc.want)
+		}
 	}
 }
 
@@ -402,4 +414,87 @@ func TestIndentFallback(t *testing.T) {
 			t.Fatalf("%v: got %q", tc, s)
 		}
 	}
+}
+
+func TestEditIndentErrors(t *testing.T) {
+	t.Run("old_text inconsistent indentation reports matched line without false zero occurrences", func(t *testing.T) {
+		r, root := editRegistry(t)
+		writeFile(t, root, "overlays.go", "package server\n\t\ta()\n\t\t},\n")
+		_, err := editDetailed(t, r, map[string]any{
+			"path":     "overlays.go",
+			"old_text": "\t\ta()\n\t\t\t},",
+			"new_text": "\t\tb()\n\t\t},",
+		})
+		if err == nil {
+			t.Fatal("expected inconsistent indentation error")
+		}
+		got := err.Error()
+		for _, want := range []string{
+			"inconsistent indentation in old_text at line 3 (matched block starts at line 2)",
+			`  old_text: "\t\t\t},"`,
+			`  file:     "\t\t},"`,
+			"\nRe-read the current file and copy a unique block of raw file text.",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("error = %q, want %q", got, want)
+			}
+		}
+		for _, bad := range []string{"rule 1:", "found 0 occurrences", "surrounding whitespace differs"} {
+			if strings.Contains(got, bad) {
+				t.Fatalf("error = %q, must not contain %q", got, bad)
+			}
+		}
+	})
+
+	t.Run("new_text incompatible indentation blames new_text instead of old_text", func(t *testing.T) {
+		r, root := editRegistry(t)
+		writeFile(t, root, "a.go", "\tif x {\n\t\ta()\n\t}\n")
+		_, err := editDetailed(t, r, map[string]any{
+			"path":     "a.go",
+			"old_text": "    if x {\n        a()\n    }",
+			"new_text": "    if x {\n      b()\n    }",
+		})
+		if err == nil {
+			t.Fatal("expected incompatible new_text indentation error")
+		}
+		got := err.Error()
+		for _, want := range []string{
+			"incompatible indentation in new_text at replacement line 2 (matched block starts at line 1)",
+			`  new_text: "      b()"`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("error = %q, want %q", got, want)
+			}
+		}
+		for _, bad := range []string{"rule 1:", "found 0 occurrences", "Re-read the current file"} {
+			if strings.Contains(got, bad) {
+				t.Fatalf("error = %q, must not contain %q", got, bad)
+			}
+		}
+	})
+
+	t.Run("single-edit ambiguous whitespace omits rule prefix, batch includes it", func(t *testing.T) {
+		r, root := editRegistry(t)
+		writeFile(t, root, "a.go", "\tfoo\n\t\tfoo\nbar\n")
+		_, err := editDetailed(t, r, map[string]any{
+			"path":     "a.go",
+			"old_text": "    foo",
+			"new_text": "x",
+		})
+		if err == nil || !strings.Contains(err.Error(), "ambiguous whitespace match (2 occurrences)") || strings.Contains(err.Error(), "rule 1:") {
+			t.Fatalf("single-edit ambiguous error = %v", err)
+		}
+
+		_, err = editDetailed(t, r, map[string]any{
+			"path":     "a.go",
+			"old_text": "bar",
+			"new_text": "BAR",
+			"additional_edits": []map[string]any{
+				{"old_text": "    foo", "new_text": "x"},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "rule 2: ambiguous whitespace match (2 occurrences)") {
+			t.Fatalf("batch ambiguous error = %v", err)
+		}
+	})
 }

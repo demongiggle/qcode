@@ -521,3 +521,42 @@ func TestFailedShellStaysCompact(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedEditMultilineErrorStaysCompact(t *testing.T) {
+	u, d, _ := groupedTestUI()
+	u.view.fixedInput = true
+	logger := trace.NewAnimated(d, false)
+	logger.SetWidth(u.view.width)
+	edit := trace.Activity{
+		Action: "edit", Start: "Editing internal/server/overlays.go", Completed: "Edited internal/server/overlays.go",
+	}
+	failure := errors.New("inconsistent indentation in old_text at line 67 (matched block starts at line 66)\n  old_text: \"\\t\\t\\t},\"\n  file:     \"\\t\\t},\"\nRe-read the current file and copy a unique block of raw file text.")
+	logger.StartActivity(edit).End(failure)
+
+	compact := activityText(u)
+	lines := strings.Split(compact, "\n")
+	if len(lines) != 1 {
+		t.Fatalf("compact view should stay single-line, got %d lines: %q", len(lines), lines)
+	}
+	wantPrefix := "✗ Editing internal/server/overlays.go: inconsistent indentation in old_text at line 67 (matched block starts at line 66) ("
+	if !strings.HasPrefix(lines[0], wantPrefix) || !strings.HasSuffix(lines[0], ")") {
+		t.Fatalf("compact line = %q, want prefix %q", lines[0], wantPrefix)
+	}
+	for _, hidden := range []string{"old_text:", "file:", "Re-read the current file"} {
+		if strings.Contains(compact, hidden) {
+			t.Fatalf("compact view should hide detail %q: %q", hidden, compact)
+		}
+	}
+
+	u.termView().ToggleActivityDetails()
+	details := activityText(u)
+	for _, want := range []string{
+		`    old_text: "\t\t\t},"`,
+		`    file:     "\t\t},"`,
+		"  Re-read the current file and copy a unique block of raw file text.",
+	} {
+		if !strings.Contains(details, want) {
+			t.Errorf("expanded transcript missing %q:\n%s", want, details)
+		}
+	}
+}

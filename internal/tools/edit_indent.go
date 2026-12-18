@@ -24,10 +24,15 @@ func margin(lines []string) string {
 	return base
 }
 
-func adjustIndent(old, actual, replacement string) (string, bool) {
+type indentError struct {
+	inNewText bool
+	line      int
+}
+
+func adjustIndent(old, actual, replacement string) (string, *indentError) {
 	src, dst := splitLinesKeepEOL(old), splitLinesKeepEOL(actual)
 	if len(src) != len(dst) {
-		return "", false
+		return "", &indentError{line: -1}
 	}
 	from, to := margin(src), margin(dst)
 	var unit, target string
@@ -38,7 +43,7 @@ func adjustIndent(old, actual, replacement string) (string, bool) {
 		a, ok := strings.CutPrefix(indentation(s), from)
 		b, valid := strings.CutPrefix(indentation(dst[i]), to)
 		if !ok || !valid || (a == "") != (b == "") {
-			return "", false
+			return "", &indentError{line: i}
 		}
 		if a != "" && (unit == "" || len(a) < len(unit)) {
 			unit, target = a, b
@@ -67,12 +72,12 @@ func adjustIndent(old, actual, replacement string) (string, bool) {
 		}
 		mapped, ok := convert(strings.TrimPrefix(indentation(s), from))
 		if !ok || to+mapped != indentation(dst[i]) {
-			return "", false
+			return "", &indentError{line: i}
 		}
 	}
 	lines := splitLinesKeepEOL(replacement)
 	if len(to) > 4096 || (len(to) > 0 && len(lines) > (16<<20)/len(to)) {
-		return "", false
+		return "", &indentError{inNewText: true, line: -1}
 	}
 	for i, s := range lines {
 		if strings.Trim(s, " \t\r\n") == "" {
@@ -82,16 +87,16 @@ func adjustIndent(old, actual, replacement string) (string, bool) {
 		if suffix, ok := strings.CutPrefix(prefix, from); ok {
 			mapped, valid := convert(suffix)
 			if !valid {
-				return "", false
+				return "", &indentError{inNewText: true, line: i}
 			}
 			lines[i] = to + mapped + s[len(prefix):]
 		} else if !strings.HasPrefix(prefix, to) {
 			// An unindented replacement inherits the matched margin.
 			if prefix != "" {
-				return "", false
+				return "", &indentError{inNewText: true, line: i}
 			}
 			lines[i] = to + s
 		}
 	}
-	return strings.Join(lines, ""), true
+	return strings.Join(lines, ""), nil
 }
