@@ -190,8 +190,10 @@ complete `SKILL.md` content after the context header described above.
 Interactive selection and autoloaded skills use the same loading format.
 Promoting a skill to always-load instead injects its full document eagerly in
 a separate block after the system prompt (same header format, wrapped as
-untrusted reference data). The `skill` tool still accepts always-loaded names
-but returns the same text with an already-loaded note.
+untrusted reference data). The `skill` tool still accepts always-loaded names.
+When the complete text already appears in the conversation, the tool returns
+a short already-loaded note instead of another copy. When the file changed,
+the tool returns the full new text.
 
 The `skill` tool refuses to load a name that was not selected for the current
 agent. Removing a skill from the selection therefore prevents its instructions

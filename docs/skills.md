@@ -79,11 +79,14 @@ Skill discovery runs when `/skill` is used, and at startup when
 prefix of each `SKILL.md` to obtain its description. Lazy skill bodies never
 enter the prompt unless the model calls the `skill` tool—this keeps context
 small. The system prompt includes a compact catalog of selected skill names
-and descriptions; full instructions are loaded on demand. Always-loaded
+and descriptions; full instructions are loaded on demand. When the complete
+skill text already appears in the conversation, a later `skill` call returns
+a short already-loaded note instead of another copy; a changed skill file
+loads in full. Always-loaded
 skills additionally inject their full `SKILL.md` (same header format as the
 `skill` tool) in a separate block after the system prompt, wrapped as
 untrusted reference data with no extra authority; calling `skill` for them
-returns the same text with an already-loaded note instead of loading anew.
+returns the same short already-loaded note while the file text is unchanged.
 
 Each `skill` result starts with the skill name, absolute resolved `SKILL.md`
 path, and base directory, followed by the original Markdown unchanged. This

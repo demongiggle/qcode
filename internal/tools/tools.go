@@ -169,9 +169,6 @@ func (r *Registry) loadSkill(_ context.Context, arguments json.RawMessage) (stri
 	if err != nil {
 		return "", err
 	}
-	if checker, ok := r.skills.(interface{ IsAlways(string) bool }); ok && checker.IsAlways(args.Name) {
-		return "Note: this skill is already always-loaded in the system prompt; the same text follows without loading anything new.\n\n" + loaded, nil
-	}
 	return loaded, nil
 }
 

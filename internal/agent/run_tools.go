@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -150,7 +151,104 @@ func (r *promptRun) invokeTool(ctx context.Context, call llm.ToolCall, fingerpri
 	if turn.nextSteer = r.input.take(false); turn.nextSteer != nil {
 		return llm.ToolResult{}, errors.New("Skipped: user steering arrived before this action started")
 	}
-	return a.executeDetailed(ctx, call)
+	execution, err := a.executeDetailed(ctx, call)
+	if err != nil {
+		return execution, err
+	}
+	return r.deduplicateSkillResult(call, execution), nil
+}
+
+// deduplicateSkillResult replaces a repeated skill load with a short note
+// when the identical complete text already exists in the retained history
+// (an earlier skill result, or the always-loaded system block). The check
+// runs against the live message list, so compaction, restore, and file
+// edits need no separate bookkeeping: a vanished or changed text simply
+// fails the equality match and loads in full.
+func (r *promptRun) deduplicateSkillResult(call llm.ToolCall, execution llm.ToolResult) llm.ToolResult {
+	if call.Name != "skill" || execution.Output == "" {
+		return execution
+	}
+	if !r.agent.skillTextInHistory(execution.Output) {
+		return execution
+	}
+	name := "skill"
+	var args struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(call.Arguments, &args) == nil && args.Name != "" {
+		name = args.Name
+	}
+	execution.Output = fmt.Sprintf("Note: skill %q is already in this conversation with identical content. The full text above remains available. Qcode did not add another copy.", name)
+	return execution
+}
+
+// alwaysLoadedSeparator joins always-loaded skill bodies in the system
+// block. It matches the separator in prompt.SystemWithAlwaysLoaded. A
+// skill body that contains the separator splits into segments and never
+// matches, so such a skill loads in full.
+const alwaysLoadedSeparator = "\n\n---\n\n"
+
+// skillTextInHistory reports whether text already exists verbatim in a
+// retained system message or skill tool result. Tool results and the
+// always-loaded block are stored trust-wrapped as JSON, so each entry is
+// unwrapped and compared for equality. Equality is required: a substring
+// match would fire when a shortened file is a prefix of the stored copy.
+func (a *Agent) skillTextInHistory(text string) bool {
+	for _, message := range a.messages {
+		switch {
+		case message.Role == "tool" && message.Name == "skill":
+			if content, ok := unwrapTrustContent(message.Content); ok {
+				if content == text {
+					return true
+				}
+			} else if message.Content == text {
+				return true
+			}
+		case message.Role == "system":
+			if content, ok := trustEnvelopeContent(message.Content, "workspace_skill_always"); ok {
+				for _, segment := range strings.Split(content, alwaysLoadedSeparator) {
+					if segment == text {
+						return true
+					}
+				}
+			} else if message.Content == text {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unwrapTrustContent returns the content field of a trust-wrapped tool
+// result. It reports false for content without a wrapped content field.
+func unwrapTrustContent(content string) (string, bool) {
+	var wrapped struct {
+		Content *string `json:"content"`
+	}
+	if json.Unmarshal([]byte(content), &wrapped) != nil || wrapped.Content == nil {
+		return "", false
+	}
+	return *wrapped.Content, true
+}
+
+// trustEnvelopeContent returns the content field of the trust envelope with
+// the given origin in content. System messages carry text before the
+// envelope. Decoding stops at the envelope end, so text after the envelope
+// does not affect the result.
+func trustEnvelopeContent(content, origin string) (string, bool) {
+	idx := strings.Index(content, `{"origin":"`+origin+`"`)
+	if idx < 0 {
+		return "", false
+	}
+	var wrapped struct {
+		Origin  string  `json:"origin"`
+		Content *string `json:"content"`
+	}
+	if json.NewDecoder(strings.NewReader(content[idx:])).Decode(&wrapped) != nil ||
+		wrapped.Origin != origin || wrapped.Content == nil {
+		return "", false
+	}
+	return *wrapped.Content, true
 }
 
 func (a *Agent) startToolActivity(call llm.ToolCall, parallel, lastSubAction bool, duration time.Duration) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
