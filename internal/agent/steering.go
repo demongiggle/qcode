@@ -190,8 +190,10 @@ func (m *AgentManager) CancelInput(id, inputID string) error {
 	}
 	if req := s.removeQueued(inputID); req != nil {
 		s.summary.QueueDepth = len(s.queue)
-		m.completeRequestLocked(req, "", context.Canceled, nil)
-		m.emitLocked(s.summary, 0)
+		if m.recordRequestLocked(req, "", context.Canceled, nil) {
+			m.emitLocked(s.summary, 0)
+			close(req.done)
+		}
 		return nil
 	}
 	return ErrRequestNotFound

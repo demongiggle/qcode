@@ -70,6 +70,8 @@ type interruptReader struct {
 	once     sync.Once
 
 	mu          sync.Mutex
+	sendMu      sync.Mutex // serializes interruptLine sends with closeData
+	dataClosed  bool
 	injectMu    sync.Mutex
 	cancel      context.CancelFunc
 	page        func(int)
@@ -239,9 +241,31 @@ func (r *interruptReader) wakeRaw() {
 	}
 }
 
+// sendData queues one byte unless readLoop has already closed data (source
+// EOF). interruptLine runs on the agent-event goroutine, which can fire long
+// after EOF; sending on the closed channel would panic.
+func (r *interruptReader) sendData(key byte) {
+	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
+	if r.dataClosed {
+		return
+	}
+	r.data <- key
+}
+
+func (r *interruptReader) closeData() {
+	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
+	if r.dataClosed {
+		return
+	}
+	r.dataClosed = true
+	close(r.data)
+}
+
 func (r *interruptReader) interruptLine() {
-	r.data <- ctrlU
-	r.data <- '\r'
+	r.sendData(ctrlU)
+	r.sendData('\r')
 }
 
 func (r *interruptReader) inject(data []byte) {
@@ -327,8 +351,8 @@ func (r *interruptReader) readLoop() {
 			r.escapeTimer.Stop()
 		}
 		r.pending = nil
-		close(r.data)
 		r.mu.Unlock()
+		r.closeData()
 	}()
 	buffer := make([]byte, 256)
 	for {

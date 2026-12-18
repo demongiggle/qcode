@@ -159,8 +159,12 @@ func (m *AgentManager) abortRequest(req *promptRequest, err error) {
 	}
 	if req := s.removeQueued(req.id); req != nil {
 		s.summary.QueueDepth = len(s.queue)
-		m.completeRequestLocked(req, "", err, nil)
-		m.emitLocked(s.summary, 0)
+		// Emit before releasing the waiter so a FlushEvents barrier sent by
+		// the just-unblocked waiter cannot overtake this notification.
+		if m.recordRequestLocked(req, "", err, nil) {
+			m.emitLocked(s.summary, 0)
+			close(req.done)
+		}
 		return
 	}
 }
@@ -178,9 +182,14 @@ func requestStatus(err error) string {
 	}
 }
 
-func (m *AgentManager) completeRequestLocked(req *promptRequest, response string, err error, files []string) {
+// recordRequestLocked records the outcome without releasing waiters. Callers
+// that emit a terminal event close req.done themselves after the event is
+// queued, so a FlushEvents barrier sent by a just-unblocked waiter cannot
+// overtake the notification. It reports whether this call recorded the
+// outcome (a previously aborted request is already finished and released).
+func (m *AgentManager) recordRequestLocked(req *promptRequest, response string, err error, files []string) bool {
 	if req.finished {
-		return
+		return false
 	}
 	m.cancelSteersLocked(req)
 	req.finished = true
@@ -192,7 +201,13 @@ func (m *AgentManager) completeRequestLocked(req *promptRequest, response string
 			Error: work.Error, Elapsed: work.Finished.Sub(work.Created),
 		})
 	}
-	close(req.done)
+	return true
+}
+
+func (m *AgentManager) completeRequestLocked(req *promptRequest, response string, err error, files []string) {
+	if m.recordRequestLocked(req, response, err, files) {
+		close(req.done)
+	}
 }
 
 func (m *AgentManager) ConsultationEvents(after uint64) []session.ConsultationEvent {

@@ -643,7 +643,13 @@ func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome 
 		// flight. Retain its actual changed files without reviving a late reply.
 		m.work[req.journalIndex].ChangedFiles = append([]string(nil), s.summary.ChangedFiles...)
 	}
-	m.completeRequestLocked(req, outcome, err, s.summary.ChangedFiles)
+	if m.recordRequestLocked(req, outcome, err, s.summary.ChangedFiles) {
+		// Release waiters only after every event emitted below (terminal,
+		// delegation callback, next-request start) is queued. Closing done
+		// first let a waiter's FlushEvents barrier overtake the terminal
+		// event, so presentation could act before the completion was handled.
+		defer close(req.done)
+	}
 	m.cancelSteersLocked(req)
 	duration := s.finishRun()
 	s.summary.ActiveTaskID = ""
@@ -725,9 +731,11 @@ func (m *AgentManager) close(ctx context.Context, id string) error {
 	s.summary.Status = StatusClosing
 	s.summary.Progress = nil
 	for _, req := range s.queue {
-		m.completeRequestLocked(req, "", context.Canceled, nil)
-		if req.source == delegationSource {
-			m.enqueueDelegationCallbackLocked(req, requestStatus(context.Canceled), "", context.Canceled.Error(), nil, 0)
+		if m.recordRequestLocked(req, "", context.Canceled, nil) {
+			if req.source == delegationSource {
+				m.enqueueDelegationCallbackLocked(req, requestStatus(context.Canceled), "", context.Canceled.Error(), nil, 0)
+			}
+			close(req.done)
 		}
 	}
 	s.queue = nil

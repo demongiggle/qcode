@@ -219,12 +219,13 @@ func TestPlanActWithModelSelectionClearsHistoryWithoutHistoryKeptWarning(t *test
 
 	// Drain any line-interrupt byte queued by QueueModeDecision before injecting
 	// selector keys, then run the provider/model/thinking picker + act flow.
+	// Keys stay buffered for the selector to consume; data is intentionally
+	// not closed, since the event watcher may still call InterruptLine.
 	h.FlushEvents()
 	u.inputController.input = newInterruptReader(strings.NewReader(""))
 	for _, key := range []byte(keys) {
 		u.inputController.input.data <- key
 	}
-	close(u.inputController.input.data)
 
 	u.handlePlanActWithModelSelection(context.Background())
 

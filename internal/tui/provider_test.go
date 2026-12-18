@@ -54,7 +54,8 @@ func newProviderUI(t *testing.T, keys string) (*UI, *control.Host, *runtimePrefe
 	for _, key := range []byte(keys) {
 		u.inputController.input.data <- key
 	}
-	close(u.inputController.input.data)
+	// Intentionally leave data open: buffered keys drive the selectors, and
+	// closing it would make a later InterruptLine send on a closed channel.
 	h := control.NewHost(context.Background(), 5)
 	u.SetAgentManager(h)
 	create := func(id, name, model string, main bool, backend session.CreationBackend) (*agent.Agent, error) {

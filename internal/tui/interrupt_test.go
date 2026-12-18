@@ -87,6 +87,19 @@ func TestInterruptReaderKeepsApplicationOpenWhenIdle(t *testing.T) {
 	_ = writer.Close()
 }
 
+// InterruptLine can fire from the agent-event goroutine long after the
+// source reached EOF and readLoop closed data; it must not panic.
+func TestInterruptReaderInterruptLineAfterEOF(t *testing.T) {
+	input, writer := io.Pipe()
+	reader := newInterruptReader(input)
+	reader.start()
+	_ = writer.Close()
+	for range reader.data {
+	}
+	reader.interruptLine()
+	reader.interruptLine()
+}
+
 func TestInterruptReaderKeepsOtherInputDuringTask(t *testing.T) {
 	reader := newInterruptReader(nil)
 	reader.setCancel(func() {})
