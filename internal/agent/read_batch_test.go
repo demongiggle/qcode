@@ -286,7 +286,7 @@ func TestReadBatchBarrierAndOrderedReplay(t *testing.T) {
 }
 
 func TestReadBatchReviewIsAtomic(t *testing.T) {
-	for _, answer := range []string{"Release batch", "Withhold batch", "unavailable", "unexpected"} {
+	for _, answer := range []string{"Share these results with the AI", "Don't share these results with the AI (recommended if unsure)", "unavailable", "unexpected"} {
 		t.Run(answer, func(t *testing.T) {
 			calls := fieldCalls()
 			p := &batchProvider{turns: [][]llm.ToolCall{calls, {readCall("later", "read", "later.txt")}}}
@@ -330,7 +330,7 @@ func TestReadBatchReviewIsAtomic(t *testing.T) {
 					if len(q) != 1 || strings.Contains(q[0].Text, "_CANARY") {
 						t.Fatal("unsafe approval")
 					}
-					if strings.Contains(q[0].Text, "Release all results") {
+					if strings.Contains(q[0].Text, "Allow the AI to see all 6 results") {
 						review++
 						assertClean()
 						return []string{answer}, nil
@@ -349,7 +349,7 @@ func TestReadBatchReviewIsAtomic(t *testing.T) {
 				t.Fatal("review granted future tool authority")
 			}
 			msgs := p.requests[1].Messages
-			if answer == "Release batch" {
+			if answer == "Share these results with the AI" {
 				if len(msgs[len(msgs)-1].Images) != 1 || !strings.Contains(msgs[len(msgs)-7].Content, "SIGNAL_CANARY") {
 					t.Fatal("approval did not publish")
 				}
@@ -572,5 +572,46 @@ func TestReadBatchConfiguredLimit(t *testing.T) {
 				t.Fatal("did not run remaining calls")
 			}
 		})
+	}
+}
+
+func TestReadBatchReleaseQuestion(t *testing.T) {
+	slots := batchSlots{
+		{call: readCall("a", "read", "src/main.go")},
+		{call: readCall("b", "read", "README.md"), suspicious: true},
+		{call: readCall("c", "read", "docs/setup.md")},
+	}
+	q := slots.releaseQuestion()
+	for _, want := range []string{
+		"Suspicious instructions detected in:\n  README.md\n\n",
+		"If you choose not to share, the AI won't receive these files either:\n  src/main.go\n  docs/setup.md",
+		"Allow the AI to see all 3 files and save their contents in the conversation history?",
+		"Sharing these files won't grant permission to perform future actions.",
+	} {
+		if !strings.Contains(q.Text, want) {
+			t.Fatalf("missing %q in %q", want, q.Text)
+		}
+	}
+	if len(q.Options) != 2 || q.Options[0] != "Don't share these files with the AI (recommended if unsure)" || q.Options[1] != "Share these files with the AI" {
+		t.Fatalf("unexpected choices: %v", q.Options)
+	}
+	slots[0].suspicious, slots[2].suspicious = true, true
+	all := slots.releaseQuestion().Text
+	if strings.Contains(all, "either") || !strings.Contains(all, "  src/main.go\n  README.md\n  docs/setup.md") {
+		t.Fatalf("unexpected all-flagged prompt: %q", all)
+	}
+}
+
+func TestReadBatchReleaseQuestionMixedResults(t *testing.T) {
+	slots := batchSlots{
+		{call: readCall("a", "search", ""), suspicious: true},
+		{call: readCall("b", "list", "src")},
+		{call: readCall("c", "view_image", "sample\n\x1b.png")},
+	}
+	q := slots.releaseQuestion()
+	for _, want := range []string{"  Search in .", "  Directory listing of src", `  sample\n\x1b.png (image)`, "all 3 results"} {
+		if !strings.Contains(q.Text, want) {
+			t.Fatalf("missing %q in %q", want, q.Text)
+		}
 	}
 }

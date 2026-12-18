@@ -79,8 +79,8 @@ func TestReadBatchSteeringWithdrawsApprovals(t *testing.T) {
 			provider := &batchHostProvider{next: make(chan llm.Request, 1)}
 			host.SetFactory(func(id, name, model string, main bool) (*agent.Agent, error) {
 				a := agent.New(provider, model, host.WrapToolset(id, tools, main), trace.New(io.Discard, false), io.Discard, 3)
-				a.SetQuestioner(func(ctx context.Context, _ []agent.Question) ([]string, error) {
-					return []string{"Release batch"}, wait(ctx)
+				a.SetQuestioner(func(ctx context.Context, questions []agent.Question) ([]string, error) {
+					return []string{questions[0].Options[1]}, wait(ctx)
 				})
 				return a, nil
 			})

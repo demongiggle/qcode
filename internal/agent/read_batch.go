@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
+	"strings"
 	"time"
 
 	"qcode/internal/llm"
@@ -126,7 +129,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		if turn.nextSteer = r.input.take(false); turn.nextSteer != nil {
 			return r.discardReads(ctx, b, turn, skippedRead)
 		}
-		if !a.approveReadRelease(ctx, len(b.slots)) {
+		if !a.approveReadRelease(ctx, b.slots) {
 			turn.nextSteer = r.input.take(false)
 			if turn.nextSteer != nil {
 				return r.discardReads(ctx, b, turn, skippedRead)
@@ -179,16 +182,67 @@ func (r *promptRun) discardReads(ctx context.Context, b *readBatch, turn toolTur
 	return turn, nil
 }
 
-func (a *Agent) approveReadRelease(ctx context.Context, count int) bool {
+func (slots batchSlots) releaseQuestion() Question {
+	var flagged, others []string
+	noun := "files"
+	for _, slot := range slots {
+		var args struct{ Path string }
+		if err := json.Unmarshal(slot.call.Arguments, &args); err != nil || args.Path == "" {
+			if err == nil && (slot.call.Name == "list" || slot.call.Name == "search") {
+				args.Path = "."
+			} else {
+				args.Path = "(path unavailable)"
+				noun = "results"
+			}
+		}
+		// Keep each path on one line without exposing the staged output or error.
+		label := strings.TrimSuffix(strings.TrimPrefix(strconv.Quote(args.Path), `"`), `"`)
+		switch slot.call.Name {
+		case "list":
+			label = "Directory listing of " + label
+			noun = "results"
+		case "search":
+			label = "Search in " + label
+			noun = "results"
+		case "view_image":
+			label += " (image)"
+		}
+		if slot.err != nil {
+			label += " (failed)"
+			noun = "results"
+		}
+		if slot.suspicious {
+			flagged = append(flagged, label)
+		} else {
+			others = append(others, label)
+		}
+	}
+
+	var text strings.Builder
+	text.WriteString("⚠ Suspicious instructions detected\n\nSome content may try to trick the AI into doing something you didn't ask for.\n\n")
+	text.WriteString("Suspicious instructions detected in:\n  " + strings.Join(flagged, "\n  "))
+	if len(others) > 0 {
+		fmt.Fprintf(&text, "\n\nIf you choose not to share, the AI won't receive these %s either:\n  %s", noun, strings.Join(others, "\n  "))
+	}
+	fmt.Fprintf(&text, "\n\nAllow the AI to see all %d %s and save their contents in the conversation history?\n\nSharing these %s won't grant permission to perform future actions.", len(slots), noun, noun)
+	return Question{
+		Text: text.String(),
+		Options: []string{
+			"Don't share these " + noun + " with the AI (recommended if unsure)",
+			"Share these " + noun + " with the AI",
+		},
+	}
+}
+
+func (a *Agent) approveReadRelease(ctx context.Context, slots batchSlots) bool {
 	a.artifactMu.RLock()
 	questioner := a.questioner
 	a.artifactMu.RUnlock()
 	if questioner == nil {
 		return false
 	}
-	answers, err := questioner(ctx, []Question{{
-		Text:    fmt.Sprintf("Possible prompt injection in a batch of %d local reads. Release all results, including images, to the model and transcript? This does not approve future tool actions.", count),
-		Options: []string{"Withhold batch", "Release batch"},
-	}})
-	return err == nil && len(answers) == 1 && answers[0] == "Release batch"
+	q := slots.releaseQuestion()
+	release := q.Options[1]
+	answers, err := questioner(ctx, []Question{q})
+	return err == nil && len(answers) == 1 && answers[0] == release
 }

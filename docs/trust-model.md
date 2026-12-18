@@ -58,7 +58,7 @@ request additional directories, or delegate work to other agents.
 
 Directory access and result release are separate decisions. qcode checks paths and obtains any necessary directory grants in request order, then rechecks the authorized targets before reading. A denied or failed read occupies its own error slot. The files are not a point-in-time filesystem snapshot; a directory's contents can change while it is being searched.
 
-Results stay in memory until the whole batch is ready. If the text detector flags any output or error, qcode asks once whether to **Release batch** or **Withhold batch**. This review covers every result, including sibling images. It does not analyze image pixels or approve future tool calls. Without an explicit release (including when there is no interactive reviewer), the model and history receive only placeholders. Even verbose mode does not show withheld payloads.
+Results stay in memory until the whole batch is ready. If the text detector flags any output or error, qcode lists the flagged sources separately and asks once whether to share all results with the AI or share none. This review covers every result, including sibling images. It does not analyze image pixels or approve future tool calls. Without an explicit release (including when there is no interactive reviewer), the model and history receive only placeholders. Even verbose mode does not show withheld payloads.
 
 The staging budget is 128 MiB of completed output, image bytes and errors, in addition to work already in flight. Crossing it stops new launches and withholds the batch; request fewer files at a time.
 

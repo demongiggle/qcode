@@ -1290,7 +1290,7 @@ def build_pdf(images: dict[str, Path]):
             ("/sessions in the browser?", "Browsers reject bare /sessions: it is terminal-only because switching workspace rebuilds the terminal UI. Use the browser /resume selector for this workspace, or run qcode sessions from a shell to pick any workspace."),
             ("Stale line reference on edit?", "The file changed at or before the anchored lines after the anchored read. Ask qcode to re-read with anchors and copy the fresh references; do not reuse old ones."),
             ("Shell output lost the end?", "The default shell capture keeps the first 64 KiB. Ask qcode to capture the tail (or head plus tail) within an output budget when final diagnostics matter."),
-            ("Read batch withheld?", "Choose Release batch to send every staged result (images included) to the model, or Withhold batch to send placeholders only. Fewer files per request avoids the staging limit."),
+            ("Read batch withheld?", "Choose Share to send all results (including images) to the AI, or Don't share to send placeholders only. Fewer files per request avoids the staging limit."),
         ],
     )
     if pdf.will_page_break(35):
