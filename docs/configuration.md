@@ -290,9 +290,20 @@ OAuth). Edit profiles in config and restart to load changes; `/provider` does
 not prompt for or edit keys.
 
 `api_key_path` points at a file holding only the key (one line, no quotes).
-The file must be a regular file (no symlink) with mode `0600` or `0400`,
-owned by the current user on Linux, and at most 64 KiB. `~` and `$VAR` expand;
-relative paths resolve from the config file that declares them. A profile with
+The file must be a regular file (no symlink) of at most 64 KiB. Unix requires
+mode `0600` or `0400`, and Linux also checks that the current user owns it.
+
+On Windows, qcode checks ownership and the access control list before reading
+or replacing an API key or ChatGPT OAuth file. The current user must own it.
+Access grants may name only that user, SYSTEM, or the built-in Administrators
+group. This includes inherited grants. qcode rejects missing, empty, or
+unsupported access lists and creates new files with inheritance disabled and
+access limited to the current user. Keep credentials in a private directory
+on a filesystem that supports Windows permissions. If an existing file has
+broader access, restrict its permissions or choose a new path in `qcode setup`.
+
+qcode expands `~` and `$VAR` and resolves relative paths from the config
+file that declares them. A profile with
 both `api_key` and `api_key_path` fails to load; keep one source (prefer the
 file or env). A missing, unreadable, or wrong-permission key file warns at
 startup and leaves the provider without a key (the `/provider` picker shows

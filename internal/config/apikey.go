@@ -5,10 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"unicode/utf8"
+
+	"qcode/internal/credentialfile"
 )
 
 // maxAPIKeyFileSize bounds api_key_path files; keys are short.
@@ -51,45 +51,24 @@ func resolveAPIKeyPath(raw, configDir string) (string, error) {
 }
 
 func checkAPIKeyFile(stat os.FileInfo, path string) error {
-	if stat.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("api key file %q must not be a symlink", path)
-	}
-	if !stat.Mode().IsRegular() {
-		return fmt.Errorf("api key file %q must be a regular file", path)
-	}
-	if perm := stat.Mode().Perm(); perm != 0600 && perm != 0400 {
-		return fmt.Errorf("api key file %q must have mode 0600 or 0400 (has %04o)", path, perm)
-	}
-	if runtime.GOOS == "linux" {
-		native, ok := stat.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("api key file %q ownership unknown", path)
-		}
-		if native.Uid != uint32(os.Getuid()) {
-			return fmt.Errorf("api key file %q must be owned by the current user", path)
-		}
-	}
-	if stat.Size() > maxAPIKeyFileSize {
-		return fmt.Errorf("api key file %q exceeds %d bytes", path, maxAPIKeyFileSize)
-	}
-	return nil
+	return credentialfile.Check(stat, path, "api key", maxAPIKeyFileSize)
 }
 
 // loadAPIKeyFile validates the file at full and returns its trimmed content.
-// The file must be owner-only (0600/0400), not a symlink, and hold a nonempty
+// The file must have private permissions, be a regular file, and hold a nonempty
 // single credential. Double-stat (Lstat + Fstat) guards symlink swaps.
 func loadAPIKeyFile(full string) (string, error) {
 	link, err := os.Lstat(full)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("api key file %q not found; create it with mode 0600 holding only the key", full)
+			return "", fmt.Errorf("api key file %q not found; create it with private permissions holding only the key", full)
 		}
 		return "", fmt.Errorf("api key file %q: %w", full, err)
 	}
 	if err := checkAPIKeyFile(link, full); err != nil {
 		return "", err
 	}
-	f, err := os.Open(full)
+	f, err := credentialfile.Open(full)
 	if err != nil {
 		return "", fmt.Errorf("api key file %q: %w", full, err)
 	}

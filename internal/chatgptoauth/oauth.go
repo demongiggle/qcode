@@ -31,11 +31,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"qcode/internal/credentialfile"
+	"qcode/internal/filelock"
 )
 
 const (
@@ -483,28 +484,7 @@ func WaitForCallback(ctx context.Context, ln net.Listener, wantState string) (Ca
 }
 
 func checkFile(stat os.FileInfo, path string) error {
-	if stat.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("chatgpt oauth file %q must not be a symlink", path)
-	}
-	if !stat.Mode().IsRegular() {
-		return fmt.Errorf("chatgpt oauth file %q must be a regular file", path)
-	}
-	if perm := stat.Mode().Perm(); perm != 0600 && perm != 0400 {
-		return fmt.Errorf("chatgpt oauth file %q must have mode 0600 or 0400 (has %04o)", path, perm)
-	}
-	if runtime.GOOS == "linux" {
-		native, ok := stat.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("chatgpt oauth file %q ownership unknown", path)
-		}
-		if native.Uid != uint32(os.Getuid()) {
-			return fmt.Errorf("chatgpt oauth file %q must be owned by the current user", path)
-		}
-	}
-	if stat.Size() > maxFileSize {
-		return fmt.Errorf("chatgpt oauth file %q exceeds %d bytes", path, maxFileSize)
-	}
-	return nil
+	return credentialfile.Check(stat, path, "chatgpt oauth", maxFileSize)
 }
 
 // Load reads and validates the stored tokens.
@@ -520,7 +500,7 @@ func Load(path string) (Tokens, error) {
 	if err := checkFile(link, full); err != nil {
 		return Tokens{}, err
 	}
-	f, err := os.Open(full)
+	f, err := credentialfile.Open(full)
 	if err != nil {
 		return Tokens{}, fmt.Errorf("chatgpt oauth file: %w", err)
 	}
@@ -553,7 +533,7 @@ func Load(path string) (Tokens, error) {
 	return t, nil
 }
 
-// Save atomically stores tokens with mode 0600.
+// Save atomically stores tokens with private permissions.
 func Save(path string, t Tokens) error {
 	full, err := ResolvePath(path)
 	if err != nil {
@@ -563,6 +543,9 @@ func Save(path string, t Tokens) error {
 		if err := checkFile(link, full); err != nil {
 			// Existing path violates strict rules (for example a symlink or
 			// loose mode): refuse to follow/replace it blindly.
+			return err
+		}
+		if err := credentialfile.CheckReplacement(full); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
@@ -579,7 +562,7 @@ func Save(path string, t Tokens) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".chatgpt-oauth-*")
+	tmp, err := credentialfile.CreateTemp(dir, ".chatgpt-oauth-")
 	if err != nil {
 		return fmt.Errorf("write oauth file: %w", err)
 	}
@@ -845,63 +828,42 @@ func lockMutexContext(ctx context.Context, mu *sync.Mutex) error {
 
 // withRefreshFileLock holds an exclusive advisory lock on path+".lock" while
 // fn runs. It is best-effort across processes; intra-process safety comes
-// from lockFor. Non-Linux platforms skip the syscall.
+// from lockFor.
 func withRefreshFileLock(resolved string, fn func() error) error {
 	return withRefreshFileLockContext(context.Background(), resolved, fn)
 }
 
 // withRefreshFileLockContext is the cancellable variant. It uses a
-// non-blocking flock with retry so a stale holder cannot wedge startup
+// non-blocking lock with retry so a stale holder cannot wedge startup
 // (EnsureValid 30s), /models (15s), or task cancellation forever. The fast
 // path in GetValidTokens avoids taking this lock at all when the stored
 // token is still fresh.
 func withRefreshFileLockContext(ctx context.Context, resolved string, fn func() error) error {
-	if runtime.GOOS != "linux" {
+	run := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		return fn()
 	}
-	dir := filepath.Dir(resolved)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fn()
+	if err := os.MkdirAll(filepath.Dir(resolved), 0700); err != nil {
+		return run()
 	}
 	f, err := os.OpenFile(resolved+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fn()
+		return run()
 	}
-	defer f.Close()
+	defer f.Close() // Closing the handle releases the lock on Unix and Windows.
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return fn()
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			// Unexpected flock failure: best-effort fallback without the
-			// cross-process lock, but still honor cancellation.
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fn()
-		}
+	// Attempt once per tick. Only contention should delay a refresh.
+	for errors.Is(filelock.Lock(f, 0, 0), filelock.ErrBusy) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
 		}
 	}
+	return run()
 }
 
 func legacyFileError() error {

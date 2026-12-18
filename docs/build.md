@@ -59,3 +59,5 @@ make release VERSION=0.1.0
 ```
 
 This creates Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), Windows (`amd64`, `arm64`), and FreeBSD (`amd64`) executables in `dist/`.
+
+Publish all seven binaries with each release, including both Windows assets (`qcode_windows_amd64.exe` and `qcode_windows_arm64.exe`).

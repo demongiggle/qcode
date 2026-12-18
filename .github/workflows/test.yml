@@ -18,3 +18,13 @@ jobs:
           go-version: "1.23.x"
           check-latest: true
       - run: go test -race ./...
+
+  windows-credentials:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.x"
+      - run: go test ./internal/credentialfile ./internal/chatgptoauth
+      - run: go test ./internal/config -run '^TestWriteAPIKeyFilePermissionsAndGuards$'

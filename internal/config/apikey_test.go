@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,12 @@ import (
 func writeKeyFile(t *testing.T, content string, mode os.FileMode) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.key")
+	if runtime.GOOS == "windows" {
+		if _, err := WriteAPIKeyFile(path, content); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +90,9 @@ func TestAPIKeyPathBothSetIsFatal(t *testing.T) {
 }
 
 func TestAPIKeyPathBadPermissionsWarnsAndClears(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose Unix permission bits")
+	}
 	keyPath := writeKeyFile(t, "secret", 0644)
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(cfgPath, []byte("[providers.openai]\napi_key_path = '"+keyPath+"'\n"), 0600); err != nil {

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,8 +23,11 @@ func TestWriteAPIKeyFilePermissionsAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lstat(%q) error = %v", keyPath, err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("permissions = %04o, want 0600", perm)
+	}
+	if key, err := loadAPIKeyFile(keyPath); err != nil || key != "sk-test-12345" {
+		t.Fatalf("loading saved API key failed: %v", err)
 	}
 	data, err := os.ReadFile(keyPath)
 	if err != nil {
@@ -44,6 +48,10 @@ func TestWriteAPIKeyFilePermissionsAndGuards(t *testing.T) {
 	// Reject symlinks.
 	sym := filepath.Join(dir, "sym.key")
 	if err := os.Symlink(keyPath, sym); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("symlink creation unavailable: %v", err)
+			return
+		}
 		t.Fatalf("Symlink() error = %v", err)
 	}
 	if _, err := WriteAPIKeyFile(sym, "sk-other"); err == nil {

@@ -225,8 +225,8 @@ thinking = "high"
 # base_url = "https://generativelanguage.googleapis.com/v1beta"
 ```
 
-The API key file should contain only the key on one line and have mode `0600`
-or `0400`; see [provider connection profiles](configuration.md#provider-connection-profiles)
+The API key file should contain only the key on one line. On Unix, use mode
+`0600` or `0400`. See [provider connection profiles](configuration.md#provider-connection-profiles)
 for validation and precedence. The `base_url` can also be set with
 `--base-url`; omitting it uses Google's default endpoint. `qcode --list-providers`
 includes `gemini`, and `/provider gemini` discovers models through the
@@ -351,8 +351,9 @@ with `agent_name_hint=qcode` and a stable `ext_agent_host_id`, then reuses the
 issued client; open the printed URL, approve, and the `127.0.0.1/auth/callback`
 loopback completes (paste back only for remote browsers).
 Tokens live at `~/.config/qcode/chatgpt-oauth.json` (`[chatgpt] oauth_path`
-overrides) with `0600` owner-only rules, refresh automatically with a 5-minute
-margin, and retry once on 401. Requests send the SIWC contract
+overrides). Unix uses mode `0600`. On Windows, qcode creates a user-only
+access control list and [validates existing permissions](configuration.md#provider-connection-profiles). Tokens refresh automatically with a 5-minute
+margin and retry once on 401. Requests send the SIWC contract
 (`store: false`, `stream: true`) with plain Bearer auth and no
 `ChatGPT-Account-Id` header. The first `developer` message in `input` carries the
 durable instructions for every ChatGPT model. [Prompt caching](prompt-caching.md#chatgpt-siwc-and-openai-responses-cache-boundaries-current-policy)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,15 +43,7 @@ func issuedTokens(tok Tokens) Tokens {
 func writeTokens(t *testing.T, path string, tok Tokens) {
 	t.Helper()
 	tok = issuedTokens(tok)
-	full, err := ResolvePath(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(tok)
-	if err := os.WriteFile(full, append(data, '\n'), 0600); err != nil {
+	if err := Save(path, tok); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -130,7 +123,7 @@ func TestSaveLoadRoundTripKeeps0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := st.Mode().Perm(); perm != 0600 {
+	if perm := st.Mode().Perm(); runtime.GOOS != "windows" && perm != 0600 {
 		t.Fatalf("mode = %04o, want 0600", perm)
 	}
 	got, err := Load(path)
@@ -220,10 +213,9 @@ func TestLegacyFileRequiresLogin(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "oauth.json")
 	legacy := Tokens{AccessToken: "a", RefreshToken: "r", ExpiresAt: time.Now().Add(time.Hour).Unix(), ClientID: LegacyClientID}
-	full, _ := ResolvePath(path)
-	_ = os.MkdirAll(filepath.Dir(full), 0700)
-	data, _ := json.Marshal(legacy)
-	_ = os.WriteFile(full, append(data, '\n'), 0600)
+	if err := Save(path, legacy); err != nil {
+		t.Fatal(err)
+	}
 	do := stubDoer(func(r *http.Request) (*http.Response, error) {
 		t.Fatal("must not refresh legacy file")
 		return nil, nil
@@ -310,5 +302,26 @@ func TestSecretHookRegistersReusedTokens(t *testing.T) {
 	}
 	if !seen["sibling-access"] || !seen["sibling-refresh"] {
 		t.Fatal("reused tokens not registered")
+	}
+}
+
+func TestRefreshFileLockContention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "oauth.json")
+	err := withRefreshFileLock(path, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		return withRefreshFileLockContext(ctx, path, func() error {
+			t.Fatal("second handle entered while the first held the lock")
+			return nil
+		})
+	})
+	if err != context.DeadlineExceeded {
+		t.Fatalf("waiting for lock returned %v, want deadline exceeded", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := withRefreshFileLockContext(ctx, path, func() error { return nil }); err != nil {
+		t.Fatalf("reacquiring released lock: %v", err)
 	}
 }

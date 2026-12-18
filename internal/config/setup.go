@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"qcode/internal/credentialfile"
 	"qcode/internal/settings"
 )
 
@@ -42,7 +43,7 @@ func DefaultAPIKeyPath(provider string) (string, error) {
 	return filepath.Join(home, ".config", "qcode", provider+".key"), nil
 }
 
-// WriteAPIKeyFile writes a single-line API key atomically to path with 0600
+// WriteAPIKeyFile writes a single-line API key atomically to path with private
 // permissions, refusing symlinks and multi-line values.
 func WriteAPIKeyFile(rawPath, key string) (string, error) {
 	full, err := resolveAPIKeyPath(rawPath, "")
@@ -67,6 +68,9 @@ func WriteAPIKeyFile(rawPath, key string) (string, error) {
 		if !info.Mode().IsRegular() {
 			return "", fmt.Errorf("api key file %q must be a regular file", full)
 		}
+		if err := credentialfile.CheckReplacement(full); err != nil {
+			return "", err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
@@ -76,7 +80,7 @@ func WriteAPIKeyFile(rawPath, key string) (string, error) {
 		return "", fmt.Errorf("create key directory %s: %w", parent, err)
 	}
 
-	tmp, err := os.CreateTemp(parent, "."+filepath.Base(full)+".tmp-*")
+	tmp, err := credentialfile.CreateTemp(parent, "."+filepath.Base(full)+".tmp-")
 	if err != nil {
 		return "", fmt.Errorf("create temp key file: %w", err)
 	}
