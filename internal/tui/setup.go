@@ -251,6 +251,7 @@ func (s *SetupUI) PromptLine(label, defaultVal string, secret bool) (string, boo
 // PromptLineNav prompts the user for a single line of text, distinguishing Esc
 // (SetupBack) from Ctrl+C (SetupCancelled).
 func (s *SetupUI) PromptLineNav(label, defaultVal string, secret bool) (string, SetupNavResult, error) {
+	label = panelStyle(label, bold, s.color)
 	if defaultVal != "" && !secret {
 		fmt.Fprintf(s.out, "%s [%s]: ", label, defaultVal)
 	} else {

@@ -826,7 +826,7 @@ func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, cur
 		u.inputController.SetCancel(cancel)
 		defer u.inputController.SetCancel(nil)
 	}
-	u.view.ShowTransientStatus(dim + "Preparing reviewer... Ctrl+C to cancel" + reset)
+	u.view.ShowTransientStatus(shortcutHints("Preparing reviewer... Ctrl+C to cancel", u.view.ColorEnabled()))
 	backend, _, err := u.providers.factory(fetchCtx, provider)
 	var models []string
 	if err == nil {

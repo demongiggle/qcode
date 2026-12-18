@@ -140,13 +140,7 @@ func renderPlanPager(out io.Writer, pager planPager, width, height int, color bo
 		last := min(len(pager.lines), pager.top+max(1, height-1))
 		header = fmt.Sprintf("%s | %d-%d/%d", header, first, last, len(pager.lines))
 	}
-	if color && pager.quote {
-		if title, instructions, found := strings.Cut(header, " | "); found {
-			header = bold + cyan + title + reset + dim + " | " + instructions + reset
-		}
-	} else if color {
-		header = dim + header + reset
-	}
+	header = viewHeading(header, color)
 	var output strings.Builder
 	for row := 0; row < height; row++ {
 		line := ""

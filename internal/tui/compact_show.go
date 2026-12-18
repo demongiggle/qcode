@@ -195,7 +195,7 @@ func renderCompactDetail(out io.Writer, pager planPager, width, height int, colo
 		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))
 	}
 	if color {
-		header = dim + header + reset
+		header = viewHeading(header, color)
 	}
 	lines := make([]string, height)
 	// Row zero intentionally stays blank to separate this modal from the tabs.

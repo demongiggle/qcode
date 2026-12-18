@@ -505,7 +505,11 @@ func (c *InputController) CompleteSlashCommand(line string, pos int, key rune) (
 
 func (c *InputController) ReadChoice(prompt string) (bool, error) {
 	host := c.currentHost()
-	c.SetPrompt(yellow + prompt + reset)
+	color := host != nil && host.ColorEnabled()
+	if color {
+		prompt = strings.NewReplacer("[c]", bold+"[c]"+reset+yellow, "[l]", bold+"[l]"+reset+yellow).Replace(prompt)
+	}
+	c.SetPrompt(panelStyle(prompt, yellow, color))
 	defer c.SetPrompt(inputPrompt)
 	for {
 		line, err := c.ReadLine()
@@ -519,7 +523,7 @@ func (c *InputController) ReadChoice(prompt string) (bool, error) {
 			return false, nil
 		default:
 			if host != nil {
-				host.PrintSystemMessage(yellow + "Enter c to continue or l to leave." + reset)
+				host.PrintSystemMessage(panelStyle("Enter c to continue or l to leave.", yellow, color))
 			}
 		}
 	}
@@ -538,7 +542,9 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 		host.ResetPage()
 		host.PrintSystemMessage(yellow + "Additional directory access requested: " + sanitizeDiffLine(requested, "<ESC>") + reset)
 	}
-	c.SetPrompt(yellow + "Directory to grant (Enter for " + sanitizeDiffLine(policy.Text(redaction.Terminal, proposed), "<ESC>") + "): " + reset)
+	color := host != nil && host.ColorEnabled()
+	directory := sanitizeDiffLine(policy.Text(redaction.Terminal, proposed), "<ESC>")
+	c.SetPrompt(panelStyle("Directory to grant (", yellow, color) + panelStyle("Enter", bold+cyan, color) + panelStyle(" for "+directory+"): ", yellow, color))
 	line, err := c.ReadLine()
 	c.SetPrompt(inputPrompt)
 	if c.SubmissionKey() == 27 {
@@ -564,7 +570,7 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 			host.PrintSystemMessage(yellow + bold + "Warning: this grant exposes your home directory or an ancestor containing it." + reset)
 		}
 	}
-	c.SetPrompt(yellow + "Grant read/write access to " + sanitizeDiffLine(selected, "<ESC>") + " for this session? [y/N] " + reset)
+	c.SetPrompt(confirmationPrompt("Grant read/write access to "+sanitizeDiffLine(selected, "<ESC>")+" for this session?", color))
 	answer, err := c.ReadLine()
 	c.SetPrompt(inputPrompt)
 	if c.SubmissionKey() == 27 {
@@ -578,7 +584,7 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 	}
 	approved := strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
 	if approved && sensitive {
-		c.SetPrompt(yellow + bold + "Confirm broad home access by typing YES: " + reset)
+		c.SetPrompt(panelStyle("Confirm broad home access by typing YES: ", yellow+bold, color))
 		confirmation, confirmErr := c.ReadLine()
 		c.SetPrompt(inputPrompt)
 		if c.SubmissionKey() == 27 {

@@ -541,7 +541,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 			if suggestions[i].subcommand {
 				text = fmt.Sprintf("    %s%s%s %s%s%s", green, suggestions[i].name, reset, dim, suggestions[i].description, reset)
 			} else {
-				text = fmt.Sprintf("  %s%-8s%s %s%s%s", cyan, suggestions[i].name, reset, dim, suggestions[i].description, reset)
+				text = fmt.Sprintf("  %s%-8s%s %s%s%s", bold+cyan, suggestions[i].name, reset, dim, suggestions[i].description, reset)
 			}
 		}
 		if i == count-1 && len(suggestions) > count {
@@ -553,7 +553,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		todoStart := panelEnd - queueHeight - sepS - count - todoHeight - sepTodoFollowup
 		header := todoHeader(todoDoneCount, len(todoItems), v.width, todo.expanded)
 		if color {
-			header = cyan + bold + header + reset
+			header = panelHeading(header, color)
 		}
 		screenRows[todoStart] = truncateDiffLine(header, v.width, v.unicode)
 		visible := todoRows
@@ -600,7 +600,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 				header = "Alt+Q PgUp/Dn"
 			}
 			if color {
-				header = dim + header + reset
+				header = shortcutHints(header, color)
 			}
 			screenRows[queueStart] = truncateDiffLine(header, v.width, v.unicode)
 			queueStart++
@@ -619,7 +619,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 					text = queueHeading(text, v.width)
 				}
 				if color {
-					text = dim + text + reset
+					text = panelHeading(text, color)
 				}
 			} else if !item.heading && queue.expanded && item.id == queue.selectedID {
 				text = "> " + text
@@ -636,7 +636,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		screenRows[promptRow+len(rows)+below-1] = frame.bottom
 		if below == 2 {
 			hint := frame.hintLine(inputWidth, v.unicode)
-			content := strings.Repeat(" ", inputWidth-visibleWidth(hint)) + panelStyle(hint, gray, color)
+			content := strings.Repeat(" ", inputWidth-visibleWidth(hint)) + shortcutHints(hint, color)
 			screenRows[promptRow+len(rows)] = frame.body(content, v.width)
 		}
 		if standard && color {

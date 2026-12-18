@@ -51,10 +51,10 @@ func TestNextQuestionIndexWrapsToUnansweredAndReview(t *testing.T) {
 func TestFormatQuestionWithAnswerAddsCurrentAnswer(t *testing.T) {
 	item := question.Question{Text: "Which store?", Options: []string{"SQLite", "Postgres"}, AllowCustom: true}
 	plain := formatQuestionWithFooter(item, 0, 2, 80, "Ctrl+C cancels.")
-	if withAnswer := formatQuestionWithAnswer(item, 0, 2, 80, "Ctrl+C cancels.", ""); withAnswer != plain {
+	if withAnswer := formatQuestionWithAnswer(item, 0, 2, 80, "Ctrl+C cancels.", "", false); withAnswer != plain {
 		t.Fatal("empty current answer changed the inline question layout")
 	}
-	withAnswer := formatQuestionWithAnswer(item, 0, 2, 80, "Ctrl+C cancels.", "SQLite")
+	withAnswer := formatQuestionWithAnswer(item, 0, 2, 80, "Ctrl+C cancels.", "SQLite", false)
 	if !strings.Contains(withAnswer, "Current answer: SQLite") || !strings.Contains(withAnswer, "2) Postgres") {
 		t.Fatalf("revisited question lost its options or current answer:\n%s", withAnswer)
 	}

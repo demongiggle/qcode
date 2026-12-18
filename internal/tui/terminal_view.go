@@ -708,7 +708,7 @@ func (v *TerminalView) DrawNavigationLocked() {
 		return
 	}
 	message := truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode)
-	fmt.Fprint(v.out, fmt.Sprintf("\x1b[s\x1b[?7l\x1b[%d;1H\x1b[2K%s\x1b[?7h\x1b[u", v.StatusTaskRowLocked(), renderThemeStatusBarLine(dim+message+reset, v.width, v.OutputTheme(), true)))
+	fmt.Fprint(v.out, fmt.Sprintf("\x1b[s\x1b[?7l\x1b[%d;1H\x1b[2K%s\x1b[?7h\x1b[u", v.StatusTaskRowLocked(), renderThemeStatusBarLine(shortcutHints(message, v.ColorEnabled()), v.width, v.OutputTheme(), true)))
 }
 
 func (v *TerminalView) DrawTabBar() {

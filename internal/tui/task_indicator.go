@@ -86,7 +86,7 @@ func (v *TerminalView) DrawTaskIndicator() {
 	if err != nil {
 		return
 	}
-	message := taskIndicatorMessage(summary, unicode, time.Now())
+	message := taskIndicatorMessage(summary, unicode, time.Now(), v.ColorEnabled())
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.manager() != manager || v.activeAgentID() != id || !v.statusActive || v.height < 4 {
@@ -97,6 +97,7 @@ func (v *TerminalView) DrawTaskIndicator() {
 		if summary.Status == session.StatusRunning {
 			message = truncateDiffLine("Running | History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume | Ctrl+C: cancel", v.width, v.unicode)
 		}
+		message = shortcutHints(message, v.ColorEnabled())
 	}
 	if v.taskIndicatorText == message {
 		return
@@ -107,7 +108,7 @@ func (v *TerminalView) DrawTaskIndicator() {
 
 func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
 	if v.ActiveViewportLocked().browsing {
-		return truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode)
+		return shortcutHints(truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode), v.ColorEnabled())
 	}
 	d, ok := v.display.(*agentDisplay)
 	details := !ok || d.details
@@ -224,17 +225,17 @@ func (v *TerminalView) DrawFixedTaskIndicatorLocked(now time.Time) {
 	v.WriteFixedScreenLocked(rows, v.inputCursorRow, v.inputCursorColumn)
 }
 
-func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time.Time) string {
+func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time.Time, color bool) string {
 	if summary.Status == session.StatusClosing {
-		return dim + "Closing agent | Cancellation pending" + reset
+		return panelStyle("Closing agent | Cancellation pending", dim, color)
 	}
 	if summary.Status == session.StatusWaitingForApproval {
-		return dim + "Waiting for input | Ctrl+C: cancel | Enter: steer | Tab: queue | Esc: review" + reset
+		return shortcutHints("Waiting for input | Ctrl+C: cancel | Enter: steer | Tab: queue | Esc: review", color)
 	}
 	if summary.Status != session.StatusRunning {
 		return ""
 	}
-	hints := "Ctrl+C: cancel | Enter: steer | Tab: queue"
+	hints := shortcutHints("Ctrl+C: cancel | Enter: steer | Tab: queue", color)
 	queued := ""
 	if summary.QueueDepth > 0 {
 		queued = fmt.Sprintf("%d queued", summary.QueueDepth)
@@ -244,7 +245,7 @@ func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time
 		if queued != "" {
 			hints = queued + "  " + hints
 		}
-		return dim + hints + reset
+		return hints
 	}
 	frame := activityFrame(unicodeEnabled, now)
 	separator := interfaceGlyph(unicodeEnabled, " · ", " | ")
@@ -255,7 +256,7 @@ func taskIndicatorMessage(summary session.Summary, unicodeEnabled bool, now time
 	if queued != "" {
 		queued = separator + queued
 	}
-	return dim + "Waiting (" + frame + ")" + operation + queued + "  " + hints + reset
+	return panelStyle("Waiting ("+frame+")"+operation+queued, dim, color) + "  " + hints
 }
 
 func activityFrame(unicodeEnabled bool, now time.Time) string {

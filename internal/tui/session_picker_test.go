@@ -391,7 +391,7 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 			t.Fatal("preview lacks space after the session list", lines)
 		}
 		divider := lines[3+visible]
-		if !strings.Contains(divider, "── Preview ─") || visibleWidth(divider) != 80 {
+		if !strings.Contains(stripSessionEscapes(divider), "── Preview ─") || !strings.Contains(divider, bold+magenta+"Preview"+reset) || visibleWidth(divider) != 80 {
 			t.Fatal("preview divider is not a full-width labeled rule", divider)
 		}
 		count := 0
@@ -410,7 +410,7 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 		if stripSessionEscapes(lines[4+visible]) != first || stripSessionEscapes(lines[len(lines)-4]) != "line 80" {
 			t.Fatal("preview did not fit the transcript tail above its bottom border", lines)
 		}
-		if stripSessionEscapes(lines[len(lines)-3]) != strings.Repeat("─", 80) || lines[len(lines)-2] != "" || !strings.Contains(lines[len(lines)-1], "Ctrl+C: close") {
+		if stripSessionEscapes(lines[len(lines)-3]) != strings.Repeat("─", 80) || lines[len(lines)-2] != "" || !strings.Contains(stripSessionEscapes(lines[len(lines)-1]), "Ctrl+C: close") {
 			t.Fatal("preview lacks a bottom border and blank line before keyboard hints", lines)
 		}
 	}
@@ -419,13 +419,13 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 	p.matches = p.matches[:1]
 	p.message = "failed edit"
 	lines, visible := p.render(options, 80, 32)
-	if visible != 1 || stripSessionEscapes(lines[5]) != "line 58" || stripSessionEscapes(lines[27]) != "line 80" || stripSessionEscapes(lines[28]) != strings.Repeat("─", 80) || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(lines[31], "Ctrl+C: close") {
+	if visible != 1 || stripSessionEscapes(lines[5]) != "line 58" || stripSessionEscapes(lines[27]) != "line 80" || stripSessionEscapes(lines[28]) != strings.Repeat("─", 80) || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(stripSessionEscapes(lines[31]), "Ctrl+C: close") {
 		t.Fatal("filtered preview did not use the space remaining above the error and footer", lines)
 	}
-	if got := sessionPreviewRule("Preview", 25, false, false); !strings.HasPrefix(got, "-- Preview --") || visibleWidth(got) != 25 {
+	if got := sectionRule("Preview", 25, false, false); !strings.HasPrefix(got, "-- Preview --") || visibleWidth(got) != 25 {
 		t.Fatal("ASCII preview divider", got)
 	}
-	if got := sessionPreviewRule("", 25, false, false); got != strings.Repeat("-", 25) {
+	if got := sectionRule("", 25, false, false); got != strings.Repeat("-", 25) {
 		t.Fatal("ASCII preview bottom border", got)
 	}
 }

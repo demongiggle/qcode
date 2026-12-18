@@ -98,7 +98,7 @@ func selectTheme(in io.Reader, out io.Writer, options []qtheme.Palette, current 
 	render := func() int {
 		rows := renderThemePicker(out, options, selected, start, visible, width, budget, color)
 		if _, fixed := out.(commandViewOutput); !fixed {
-			printSelectorRow(out, listFooter(actions, "Esc/Ctrl+C: back", width))
+			printSelectorRow(out, shortcutHints(listFooter(actions, "Esc/Ctrl+C: back", width), color))
 			rows++
 		}
 		return rows
@@ -144,6 +144,7 @@ func renderThemePicker(out io.Writer, options []qtheme.Palette, selected, start,
 		width = 80
 	}
 	header := truncateDiffLine(fmt.Sprintf("Terminal theme | Position: %d/%d", selected+1, len(options)), width, false)
+	header = viewHeading(header, color)
 	end := min(len(options), start+visible)
 	// budget is the max rows the picker may emit (viewport height minus one
 	// cursor row; see chooseTheme). Never emit more rows than fit, otherwise
@@ -249,10 +250,7 @@ func renderThemePreview(palette qtheme.Palette, width int, color bool) []string 
 		}
 		return rgbSGR(38, hex) + text + reset
 	}
-	previewTitle := "Preview Output"
-	if color {
-		previewTitle = cyan + bold + previewTitle + reset
-	}
+	previewTitle := viewHeading(truncateDiffLine("Preview Output", width, false), color)
 	lines := []string{
 		previewTitle,
 		"A response with " + roleColor(palette.Accent, magenta, "**bold text**") + " and " + roleColor(palette.Link, cyan, "a link") + ".",
@@ -271,7 +269,9 @@ func renderThemePreview(palette qtheme.Palette, width int, color bool) []string 
 			lines[index] = truncateDiffLine(lines[index], width, false)
 		}
 	}
-	lines[0] = truncateDiffLine(lines[0], width, false)
+	if color {
+		lines[0] = qtheme.PaintRow(lines[0], width, palette)
+	}
 	return lines
 }
 

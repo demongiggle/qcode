@@ -166,17 +166,17 @@ func BenchmarkFixedIdleRefresh(b *testing.B) {
 
 func TestTaskIndicatorMessageUsesSharedRunningState(t *testing.T) {
 	now := time.UnixMilli(0)
-	if got := taskIndicatorMessage(session.Summary{Status: session.StatusIdle}, true, now); got != "" {
+	if got := taskIndicatorMessage(session.Summary{Status: session.StatusIdle}, true, now, false); got != "" {
 		t.Fatalf("idle indicator = %q", got)
 	}
 	progress := &session.Progress{Summary: "Waiting for model response", StartedAt: now}
-	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, QueueDepth: 2, Progress: progress}, true, now); !strings.Contains(got, "Waiting (⠋)") || !strings.Contains(got, "2 queued") || !strings.Contains(got, "Ctrl+C: cancel") {
+	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, QueueDepth: 2, Progress: progress}, true, now, false); !strings.Contains(got, "Waiting (⠋)") || !strings.Contains(got, "2 queued") || !strings.Contains(got, "Ctrl+C: cancel") {
 		t.Fatalf("unicode indicator = %q", got)
 	}
-	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, Progress: progress}, false, now); !strings.Contains(got, "Waiting (|)") || strings.Contains(got, "⠋") {
+	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, Progress: progress}, false, now, false); !strings.Contains(got, "Waiting (|)") || strings.Contains(got, "⠋") {
 		t.Fatalf("ASCII indicator = %q", got)
 	}
-	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, QueueDepth: 2}, true, now); strings.Contains(got, "Waiting") || !strings.Contains(got, "2 queued") || !strings.Contains(got, "Ctrl+C: cancel") {
+	if got := taskIndicatorMessage(session.Summary{Status: session.StatusRunning, QueueDepth: 2}, true, now, false); strings.Contains(got, "Waiting") || !strings.Contains(got, "2 queued") || !strings.Contains(got, "Ctrl+C: cancel") {
 		t.Fatalf("tool indicator = %q", got)
 	}
 }
@@ -188,7 +188,7 @@ func TestTaskIndicatorExplainsOperationAndElapsedTime(t *testing.T) {
 		Progress: &session.Progress{Summary: "Waiting for model response", StartedAt: now.Add(-65 * time.Second)},
 	}
 	for _, unicodeEnabled := range []bool{true, false} {
-		got := taskIndicatorMessage(summary, unicodeEnabled, now)
+		got := taskIndicatorMessage(summary, unicodeEnabled, now, false)
 		for _, want := range []string{summary.Progress.Summary, "1m5s", "1 queued", "Ctrl+C: cancel"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("indicator missing %q: %q", want, got)
@@ -196,12 +196,12 @@ func TestTaskIndicatorExplainsOperationAndElapsedTime(t *testing.T) {
 		}
 	}
 	summary.Status = session.StatusWaitingForApproval
-	got := taskIndicatorMessage(summary, true, now)
+	got := taskIndicatorMessage(summary, true, now, false)
 	if !strings.Contains(got, "Waiting for input") || strings.Contains(got, "model response") {
 		t.Fatalf("approval indicator = %q", got)
 	}
 	summary.Status = session.StatusCompleted
-	if got := taskIndicatorMessage(summary, true, now); got != "" {
+	if got := taskIndicatorMessage(summary, true, now, false); got != "" {
 		t.Fatalf("completed indicator = %q", got)
 	}
 }

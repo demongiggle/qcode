@@ -166,7 +166,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			u.inputController.SetCancel(cancel)
 			defer u.inputController.SetCancel(nil)
 		}
-		u.view.ShowTransientStatus(dim + "Preparing provider... Ctrl+C to cancel" + reset)
+		u.view.ShowTransientStatus(shortcutHints("Preparing provider... Ctrl+C to cancel", u.view.ColorEnabled()))
 		lookupCtx, stopLookup := context.WithTimeout(fetchCtx, 30*time.Second)
 		provider, endpoint, err := u.providers.factory(lookupCtx, name)
 		var models []string

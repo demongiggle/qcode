@@ -48,7 +48,7 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 		needsProposal = false
 	}
 	if needsProposal {
-		u.view.PrintSystemMessage(dim + "Waiting for learning proposal...  Ctrl+C to cancel" + reset)
+		u.view.PrintSystemMessage(shortcutHints("Waiting for learning proposal...  Ctrl+C to cancel", u.view.ColorEnabled()))
 	}
 	localApprover := func(ctx context.Context, review []learning.Change) (bool, error) {
 		if err := ctx.Err(); err != nil {
@@ -59,7 +59,7 @@ func (u *UI) learn(ctx context.Context, arguments string) {
 		u.inputController.SetCancel(nil)
 		defer u.inputController.SetCancel(cancel)
 		u.view.PrintSystemMessage(formatLearningReview(redaction.Copy(u.view.redaction, redaction.Terminal, review), u.view.width, ColorEnabled(u.view.out)))
-		u.inputController.SetPrompt(yellow + "Apply these global learning changes? [y/N] " + reset)
+		u.inputController.SetPrompt(confirmationPrompt("Apply these global learning changes?", u.view.ColorEnabled()))
 		answer, err := u.inputController.ReadLine()
 		u.inputController.SetPrompt(inputPrompt)
 		if err != nil {

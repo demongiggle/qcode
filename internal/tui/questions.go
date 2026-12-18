@@ -467,7 +467,7 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 			if index == total {
 				printMsg(formatQuestionReviewStyled(displayed, c.displayQuestionAnswers(answers), width, footer, color))
 			} else {
-				printMsg(formatQuestionWithAnswer(displayed[index], index, total, width, questionFooter, c.displayQuestionAnswer(answers[index])))
+				printMsg(formatQuestionWithAnswer(displayed[index], index, total, width, questionFooter, c.displayQuestionAnswer(answers[index]), color))
 			}
 			printedIndex = index
 		}
@@ -589,15 +589,15 @@ func formatQuestion(item question.Question, index, total, width int) string {
 }
 
 func formatQuestionWithFooter(item question.Question, index, total, width int, footer string) string {
-	return formatQuestionWithAnswer(item, index, total, width, footer, "")
+	return formatQuestionWithAnswer(item, index, total, width, footer, "", false)
 }
 
 // formatQuestionWithAnswer keeps the original inline question layout. When a
 // previously answered question is revisited, `current` shows the answer that
 // Enter will keep, so it can be replaced without retyping the whole choice.
-func formatQuestionWithAnswer(item question.Question, index, total, width int, footer, current string) string {
+func formatQuestionWithAnswer(item question.Question, index, total, width int, footer, current string, color bool) string {
 	var output strings.Builder
-	fmt.Fprintf(&output, "Question %d/%d:\n", index+1, total)
+	fmt.Fprintln(&output, viewHeading(fmt.Sprintf("Question %d/%d:", index+1, total), color))
 	lines := strings.Split(strings.TrimSpace(item.Text), "\n")
 	for i, line := range lines {
 		lines[i] = sanitizeDiffLine(line, "<ESC>")
@@ -626,7 +626,7 @@ func formatQuestionWithAnswer(item question.Question, index, total, width int, f
 		hint = "Choose one of the listed options. "
 	}
 	output.WriteByte('\n')
-	output.WriteString(wrapANSI(hint+footer, width, ""))
+	output.WriteString(wrapANSI(hint+shortcutHints(footer, color), width, ""))
 	return output.String()
 }
 

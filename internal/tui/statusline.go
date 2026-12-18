@@ -853,8 +853,8 @@ func matchingStatuslineIndices(statuses []statuslineStatus, query string) []int 
 
 func renderStatuslineSelector(out io.Writer, statuses []statuslineStatus, matches []int, current, start, visible, width int, query string, color bool) {
 	setListFooter(out, "Space: toggle | Enter: apply | Up/Down: move", filterLeaveHint(query))
-	printSelectorRow(out, truncateDiffLine(matchSummary("Statusline segments", len(matches), len(statuses)), width, false))
-	printSelectorRow(out, filterLine(query, width))
+	printSelectorRow(out, viewHeading(truncateDiffLine(matchSummary("Statusline segments", len(matches), len(statuses)), width, false), color))
+	printSelectorRow(out, filterRow(query, width, color))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		if matchIndex >= len(matches) {

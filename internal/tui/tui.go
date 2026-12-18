@@ -895,7 +895,7 @@ func (u *UI) chooseModel(ctx context.Context) {
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	u.inputController.SetCancel(cancel)
-	u.view.ShowTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
+	u.view.ShowTransientStatus(shortcutHints("Waiting for models...  Ctrl+C to cancel", u.view.ColorEnabled()))
 	models, err := runner.ListModels(fetchCtx)
 	u.inputController.SetCancel(nil)
 	cancel()
@@ -974,7 +974,7 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 	u.inputController.SetCancel(cancel)
 	defer u.inputController.SetCancel(nil)
 	defer cancel()
-	u.view.ShowTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
+	u.view.ShowTransientStatus(shortcutHints("Waiting for models...  Ctrl+C to cancel", u.view.ColorEnabled()))
 	models, err := runner.ListModels(fetchCtx)
 	u.view.ClearTransientStatus()
 	if errors.Is(err, context.Canceled) {
@@ -1640,7 +1640,7 @@ func (u *UI) printCommandHelp(arguments []string) {
 		for _, command := range slashCommands {
 			line := fmt.Sprintf("%-8s %s", command.name, command.description)
 			if color {
-				line = fmt.Sprintf("%s%-8s%s %s%s%s", cyan, command.name, reset, dim, command.description, reset)
+				line = fmt.Sprintf("%s%-8s%s %s%s%s", bold+cyan, command.name, reset, dim, command.description, reset)
 			}
 			fmt.Fprintln(out, wrapANSI(line, u.view.width, "         "))
 		}
@@ -1663,22 +1663,22 @@ func (u *UI) printCommandHelp(arguments []string) {
 		return code + text + reset
 	}
 	lines := []string{
-		style(bold+cyan, command.usage),
+		viewHeading(command.usage, color),
 		style(dim, command.description),
 	}
 	if len(command.arguments) > 0 {
-		lines = append(lines, "", style(bold+yellow, "Arguments"))
+		lines = append(lines, "", viewHeading("Arguments", color))
 		argumentWidth := 0
 		for _, argument := range command.arguments {
 			argumentWidth = max(argumentWidth, visibleWidth(argument.name))
 		}
 		for _, argument := range command.arguments {
 			label := fmt.Sprintf("%-*s", argumentWidth+2, argument.name)
-			lines = append(lines, "  "+style(cyan, label)+style(dim, argument.description))
+			lines = append(lines, "  "+style(cyan, label)+shortcutHints(argument.description, color))
 		}
 	}
 	if len(command.examples) > 0 {
-		lines = append(lines, "", style(bold+yellow, "Examples"))
+		lines = append(lines, "", viewHeading("Examples", color))
 		for _, example := range command.examples {
 			lines = append(lines, "  "+style(green, example))
 		}

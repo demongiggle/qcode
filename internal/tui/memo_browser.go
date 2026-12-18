@@ -277,6 +277,7 @@ func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, 
 		}
 		listRows--
 	}
+	lines[0] = viewHeading(lines[0], color)
 	if len(b.memos) == 0 {
 		if listRows > 0 {
 			lines[1] = "  No memos yet. Use /memo {text} to save an idea."
@@ -384,7 +385,7 @@ func renderMemoDetail(out io.Writer, pager planPager, position, total, width, he
 		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))
 	}
 	if color {
-		header = dim + header + reset
+		header = viewHeading(header, color)
 	}
 	lines := make([]string, height)
 	if height > 1 {

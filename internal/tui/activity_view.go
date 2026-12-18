@@ -573,7 +573,7 @@ func formatActivityRow(operation, label, spinner, hint string, width int, unicod
 		body += accent + spinner + reset
 	}
 	if hint != "" {
-		body += gray + hint + reset
+		body += shortcutHints(hint, color)
 	}
 	return body
 }

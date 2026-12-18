@@ -77,7 +77,7 @@ func (c *InputController) QuestionPanelRows(width, limit int, unicode, color boo
 		accent = green
 	}
 	if color {
-		header = accent + bold + header + reset
+		header = panelHeading(header, color)
 	}
 	rows := []string{header}
 	if limit < 2 {

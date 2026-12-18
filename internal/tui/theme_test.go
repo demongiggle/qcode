@@ -164,7 +164,7 @@ func TestThemePickerPlacesPreviewBelowOptionsAndUsesStandardOptionColors(t *test
 	}
 }
 
-func TestThemePreviewHeadingColorStaysFixedAcrossPalettes(t *testing.T) {
+func TestThemePreviewHeadingUsesCandidateAccent(t *testing.T) {
 	palettes := []qtheme.Palette{qtheme.Default()}
 	for _, id := range []string{"catppuccin-mocha", "catppuccin-latte", "dracula"} {
 		palette, ok := qtheme.Lookup(id)
@@ -173,11 +173,11 @@ func TestThemePreviewHeadingColorStaysFixedAcrossPalettes(t *testing.T) {
 		}
 		palettes = append(palettes, palette)
 	}
-	want := "\x1b[36m\x1b[1mPreview Output\x1b[0m"
+	want := bold + magenta + "Preview Output" + reset
 	for _, palette := range palettes {
 		lines := renderThemePreview(palette, 80, true)
-		if lines[0] != want {
-			t.Errorf("%s preview heading = %q, want fixed color %q", palette.ID, lines[0], want)
+		if expected := qtheme.PaintRow(want, 80, palette); lines[0] != expected {
+			t.Errorf("%s preview heading = %q, want %q", palette.ID, lines[0], expected)
 		}
 	}
 }

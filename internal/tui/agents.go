@@ -882,7 +882,7 @@ func withTabSwitchHint(bar string, width int, unicodeEnabled, color bool) string
 		}
 		hint := plainHint
 		if color {
-			hint = dim + hint + reset
+			hint = shortcutHints(hint, color)
 		}
 		return bar + strings.Repeat(" ", gap) + hint
 	}

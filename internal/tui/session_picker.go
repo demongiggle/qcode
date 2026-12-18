@@ -458,7 +458,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		lines[0] = fmt.Sprintf("%s | Marked: %d", matchSummary("Sessions", len(p.matches), len(p.entries)), len(p.marked))
 	}
 	actions, leave := p.controls()
-	footer := listFooter(actions, leave, width)
+	footer := shortcutHints(listFooter(actions, leave, width), options.color)
 	message := p.message
 	var entry session.Entry
 	if len(p.matches) > 0 {
@@ -501,7 +501,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	showManagerNavigation := global && p.mode == sessionPickerList && height >= 5
 	if showManagerNavigation {
 		footerRows++
-		lines[height-2] = "Ctrl+X: mark | Del: delete marked"
+		lines[height-2] = shortcutHints("Ctrl+X: mark | Del: delete marked", options.color)
 	}
 	if errorLine != "" && height >= 3 {
 		errorRows = 1
@@ -513,7 +513,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	headers := 1
 	if p.mode == sessionPickerList && height-footerRows-errorRows >= filterHeaderRows+1 {
 		headers = filterHeaderRows
-		lines[1] = filterLine(options.policy.Text(redaction.Terminal, p.query), width)
+		lines[1] = filterRow(options.policy.Text(redaction.Terminal, p.query), width, options.color)
 	}
 	available := height - headers - footerRows - errorRows
 	visible := min(max(1, options.visible), maxSessionListRows, max(1, len(p.matches)), available)
@@ -552,16 +552,16 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		bodyRows := visible
 		if showWorkspace {
 			bodyRows++
-			lines[headers+bodyRows-1] = "Workspace: " + sessionWorkspaceLabel(options.policy, entry)
+			lines[headers+bodyRows-1] = fieldLabel("Workspace: ", options.color) + sessionWorkspaceLabel(options.policy, entry)
 		}
 		previewRows := max(0, available-bodyRows-4)
 		if previewRows > 0 && len(p.matches) > 0 {
-			lines[headers+1+bodyRows] = sessionPreviewRule("Preview", width, options.color, options.unicode)
+			lines[headers+1+bodyRows] = sectionRule("Preview", width, options.color, options.unicode)
 			preview := sessionPreview(entry.Snapshot, options.policy, width, options.unicode, options.color)
 			preview = preview[max(0, len(preview)-previewRows):]
 			previewEnd := headers + 2 + bodyRows + previewRows
 			copy(lines[headers+2+bodyRows:previewEnd], preview)
-			lines[previewEnd] = sessionPreviewRule("", width, options.color, options.unicode)
+			lines[previewEnd] = sectionRule("", width, options.color, options.unicode)
 		}
 	} else if p.mode == sessionPickerActions {
 		lines[0] = "Session actions | " + sessionName(entry)
@@ -614,8 +614,9 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 			_, size := utf8.DecodeRuneInString(before)
 			before = before[size:]
 		}
-		lines[1] = "Name: " + before + "|" + after
+		lines[1] = fieldLabel("Name: ", options.color) + before + "|" + after
 	}
+	lines[0] = viewHeading(lines[0], options.color)
 	if footerRows > 0 {
 		lines[height-1] = footer
 	}
@@ -674,20 +675,6 @@ func renderSessionChoices(lines []string, row, available int, choices []string, 
 		}
 		lines[row+i] = line
 	}
-}
-
-func sessionPreviewRule(label string, width int, color, unicodeEnabled bool) string {
-	rule := interfaceGlyph(unicodeEnabled, "─", "-")
-	line := ""
-	if label != "" {
-		line = rule + rule + " " + label + " "
-	}
-	line += strings.Repeat(rule, max(0, width-visibleWidth(line)))
-	line = truncateDiffLine(line, width, unicodeEnabled)
-	if color {
-		return dim + line + reset
-	}
-	return line
 }
 
 func paintSessionRows(out io.Writer, lines []string, width int, unicodeEnabled bool) {

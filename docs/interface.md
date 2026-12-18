@@ -52,6 +52,8 @@ Six more everyday commands also live here: `/bash` runs a shell command, `/compa
 
 Use `/help` to list commands, or `/help <command>` to see a command's arguments and a short description. The leading `/` is optional in the command name.
 
+With color enabled, section headings such as **Sessions** and **Preview** use the theme's accent color. Keyboard hints highlight the keys in bold using the prompt color. Field labels are bold, and divider lines and filter placeholders are muted. With `NO_COLOR`, the same labels and shortcuts remain in plain text.
+
 The first row names the list and labels its counts. In a searchable list,
 `Matches: 2/8` means two of the eight entries match the filter shown on the
 second row. In a positional list such as agents, theme, or thinking level,

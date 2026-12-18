@@ -217,6 +217,14 @@ func (u *UI) handleUsageCommand(fields []string) {
 		return
 	}
 	report := formatUsageReport(runner.SessionUsage())
+	if u.view.ColorEnabled() {
+		rows := strings.Split(report, "\n")
+		rows[0] = viewHeading(rows[0], true)
+		for i := 1; i < len(rows); i++ {
+			rows[i] = fieldLabel(rows[i], true)
+		}
+		report = strings.Join(rows, "\n")
+	}
 	if source, ok := u.runner.(interface {
 		LastCacheComparison() (llm.CacheComparisonStatus, *llm.ResponsesCacheDiagnostics)
 	}); ok {
@@ -229,7 +237,8 @@ func (u *UI) handleUsageCommand(fields []string) {
 		RecentUsage() []llm.RequestUsage
 	}); ok {
 		if recent := formatRecentUsage(source.RecentUsage()); recent != "" {
-			report += "\n" + recent
+			title, rows, _ := strings.Cut(recent, "\n")
+			report += "\n" + viewHeading(title, u.view.ColorEnabled()) + "\n" + rows
 		}
 	}
 	u.view.PrintSystemMessage(report)

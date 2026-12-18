@@ -30,7 +30,7 @@ func (v *TerminalView) CommandViewHeightLocked() int {
 
 func (v *TerminalView) DrawCommandViewHintLocked() {
 	hint := listFooter(v.listActions, v.listLeaveHint, v.width)
-	hint = renderThemeStatusBarLine(hint, v.width, v.OutputTheme(), v.ColorEnabled())
+	hint = renderThemeStatusBarLine(shortcutHints(hint, v.ColorEnabled()), v.width, v.OutputTheme(), v.ColorEnabled())
 	fmt.Fprintf(v.out, "\x1b[s\x1b[?7l\x1b[%d;1H\x1b[2K%s\x1b[?7h\x1b[u", v.StatusTaskRowLocked(), hint)
 }
 

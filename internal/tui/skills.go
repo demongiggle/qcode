@@ -392,7 +392,7 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 			default:
 				delete(selected, index)
 			}
-			replaceSelectorRow(out, rows, 0, renderSkillHeader(len(skills), len(matches), selected, width))
+			replaceSelectorRow(out, rows, 0, viewHeading(renderSkillHeader(len(skills), len(matches), selected, width), color))
 			line := renderSkillLine(skills[index], selected[index], true, width, color, unicode)
 			line = renderSkillLineWithScrollbar(line, current-start, start, visible, len(matches), width, unicode)
 			replaceSelectorRow(out, rows, filterHeaderRows+current-start, line)
@@ -487,8 +487,8 @@ func matchingSkillIndices(skills []prompt.SkillSummary, query string) []int {
 
 func renderSkillSelector(out io.Writer, skills []prompt.SkillSummary, matches []int, selected map[int]int, current, start, visible, width int, query string, color, unicode bool, src skillContextSource) {
 	setListFooter(out, "Space: change mode | Enter: apply | Up/Down: move", filterLeaveHint(query))
-	printSelectorRow(out, renderSkillHeader(len(skills), len(matches), selected, width))
-	printSelectorRow(out, filterLine(query, width))
+	printSelectorRow(out, viewHeading(renderSkillHeader(len(skills), len(matches), selected, width), color))
+	printSelectorRow(out, filterRow(query, width, color))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		var line string
@@ -941,7 +941,7 @@ func renderSkillFooter(selected []prompt.SkillSummary, src skillContextSource, w
 		sep = dim + sep + reset
 	}
 	barLine := renderSkillContextBarV2(bd, barWidth, unicode, color)
-	bar = truncateDiffLine("Context "+barLine, width, unicode)
+	bar = truncateDiffLine(viewHeading("Context ", color)+barLine, width, unicode)
 	legend = renderSkillLegend(bd, width, unicode, color)
 	return sep, bar, legend
 }

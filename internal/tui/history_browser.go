@@ -170,10 +170,10 @@ func (b *historyBrowser) addSearchKey(key string) {
 func renderHistoryList(out io.Writer, browser *historyBrowser, agentName string, width, height int, color, unicodeEnabled bool) {
 	setListFooter(out, "Enter: view | Up/Down: move | PgUp/PgDn: page", filterLeaveHint(browser.query))
 	lines := make([]string, height)
-	lines[0] = matchSummary("History: "+sanitizeDiffLine(agentName, "<ESC>"), len(browser.matches), len(browser.records))
+	lines[0] = matchSummary(viewHeading("History", color)+": "+sanitizeDiffLine(agentName, "<ESC>"), len(browser.matches), len(browser.records))
 	headers := min(filterHeaderRows, height-1)
 	if headers == filterHeaderRows {
-		lines[1] = filterLine(browser.query, width)
+		lines[1] = filterRow(browser.query, width, color)
 	}
 	visible := height - headers
 	if len(browser.matches) == 0 {
@@ -284,7 +284,7 @@ func renderHistoryDetail(out io.Writer, pager planPager, position, total, width,
 		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))
 	}
 	if color {
-		header = dim + header + reset
+		header = viewHeading(header, color)
 	}
 	lines := make([]string, height)
 	// Row zero intentionally stays blank to separate this modal from the tabs.

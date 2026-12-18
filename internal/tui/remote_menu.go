@@ -90,8 +90,12 @@ func renderRemoteModeMenu(out interface{ Write([]byte) (int, error) }, modes []R
 		}
 		rows = append(rows, line)
 	}
-	for _, row := range rows {
-		printSelectorRow(out, truncateDiffLine(row, width, false))
+	for i, row := range rows {
+		row = truncateDiffLine(row, width, false)
+		if i == 0 {
+			row = viewHeading(row, color)
+		}
+		printSelectorRow(out, row)
 	}
 	return len(rows)
 }
@@ -147,8 +151,12 @@ func renderRemoteNetworkMenu(out interface{ Write([]byte) (int, error) }, networ
 		}
 		rows = append(rows, line)
 	}
-	for _, row := range rows {
-		printSelectorRow(out, truncateDiffLine(row, width, false))
+	for i, row := range rows {
+		row = truncateDiffLine(row, width, false)
+		if i == 0 {
+			row = viewHeading(row, color)
+		}
+		printSelectorRow(out, row)
 	}
 	return len(rows)
 }
@@ -312,6 +320,16 @@ func renderRemoteActiveMenu(out interface{ Write([]byte) (int, error) }, status 
 			}
 		}
 		row = truncateDiffLine(row, width, false)
+		switch index {
+		case 0:
+			row = viewHeading(row, color)
+		case 1, 2:
+			row = fieldLabel(row, color)
+		case loginStart:
+			if loginStart < loginEnd {
+				row = viewHeading(row, color)
+			}
+		}
 		if loginURL != "" && index >= loginStart && index < loginEnd {
 			loginRow := index - loginStart
 			if loginRow == 0 || (row != "" && strings.Contains(loginURL, row)) {
@@ -338,7 +356,11 @@ func (u *UI) confirmRemoteClose(status RemoteStatus) (remoteCloseResult, error) 
 					row = cyan + bold + row + reset
 				}
 			}
-			printSelectorRow(u.termView().ThemedSelectorWriter(), truncateDiffLine(row, u.view.width, false))
+			row = truncateDiffLine(row, u.view.width, false)
+			if index == 0 {
+				row = viewHeading(row, u.view.ColorEnabled())
+			}
+			printSelectorRow(u.termView().ThemedSelectorWriter(), row)
 		}
 		key, err := readSelectorKey(u.inputController.Reader())
 		clearSelector(u.termView().ThemedSelectorWriter(), len(rows))

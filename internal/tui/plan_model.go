@@ -98,7 +98,7 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 		name := resolved
 		fetchCtx, cancel := context.WithCancel(ctx)
 		u.inputController.SetCancel(cancel)
-		u.view.ShowTransientStatus(dim + "Preparing provider... Ctrl+C to cancel" + reset)
+		u.view.ShowTransientStatus(shortcutHints("Preparing provider... Ctrl+C to cancel", u.view.ColorEnabled()))
 		lookupCtx, stopLookup := context.WithTimeout(fetchCtx, 30*time.Second)
 		provider, endpoint, err := u.providers.factory(lookupCtx, name)
 		var models []string
@@ -238,7 +238,7 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 	}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	u.inputController.SetCancel(cancel)
-	u.view.ShowTransientStatus(dim + "Waiting for models...  Ctrl+C to cancel" + reset)
+	u.view.ShowTransientStatus(shortcutHints("Waiting for models...  Ctrl+C to cancel", u.view.ColorEnabled()))
 	models, err := runner.ListModels(fetchCtx)
 	u.inputController.SetCancel(nil)
 	cancel()

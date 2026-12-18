@@ -96,8 +96,8 @@ func renderAllowModelsSelector(out io.Writer, models []string, matches []int, se
 		}
 	}
 	setListFooter(out, "Space: change role | Enter: save | Up/Down: move", filterLeaveHint(query))
-	printSelectorRow(out, renderAllowModelsHeader(len(models), len(matches), allowed, width, provider))
-	printSelectorRow(out, filterLine(query, width))
+	printSelectorRow(out, viewHeading(renderAllowModelsHeader(len(models), len(matches), allowed, width, provider), color))
+	printSelectorRow(out, filterRow(query, width, color))
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
 		var line string
@@ -169,7 +169,7 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			default:
 				delete(selected, index)
 			}
-			replaceSelectorRow(out, rows, 0, renderAllowModelsHeader(len(models), len(matches), countAllowSelected(selected), width, provider))
+			replaceSelectorRow(out, rows, 0, viewHeading(renderAllowModelsHeader(len(models), len(matches), countAllowSelected(selected), width, provider), color))
 			line := renderAllowModelLine(models[index], selected[index], true, width, color)
 			replaceSelectorRow(out, rows, filterHeaderRows+current-start, line)
 			continue

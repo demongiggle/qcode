@@ -287,10 +287,10 @@ func renderModelSelectorWithDisabled(out io.Writer, models []string, matches []i
 	setListFooter(out, actions, leave)
 	title := "Select " + noun
 	if searchable {
-		printSelectorRow(out, truncateDiffLine(matchSummary(title, len(matches), len(models)), width, false))
-		printSelectorRow(out, filterLine(query, width))
+		printSelectorRow(out, viewHeading(truncateDiffLine(matchSummary(title, len(matches), len(models)), width, false), color))
+		printSelectorRow(out, filterRow(query, width, color))
 	} else {
-		printSelectorRow(out, truncateDiffLine(fmt.Sprintf("%s | Options: %d", title, len(models)), width, false))
+		printSelectorRow(out, viewHeading(truncateDiffLine(fmt.Sprintf("%s | Options: %d", title, len(models)), width, false), color))
 	}
 	for row := 0; row < visible; row++ {
 		matchIndex := start + row
@@ -305,7 +305,7 @@ func renderModelSelectorWithDisabled(out io.Writer, models []string, matches []i
 		printSelectorRow(out, renderModelLineWithDisabled(models, matches, disabled, matchIndex, matchIndex == selected, width, color))
 	}
 	if _, fixed := out.(commandViewOutput); !fixed {
-		printSelectorRow(out, listFooter(actions, leave, width))
+		printSelectorRow(out, shortcutHints(listFooter(actions, leave, width), color))
 	}
 }
 

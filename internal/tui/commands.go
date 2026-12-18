@@ -680,10 +680,11 @@ func (u *UI) runBashCommand(ctx context.Context, command string) {
 		}()
 	}
 	out := transcript.NewGroup(u.view.display)
-	u.view.PrintMessage(out, dim+"Running shell command (Ctrl+C to cancel): "+sanitizeDiffLine(command, "<ESC>")+reset)
+	color := u.view.ColorEnabled()
+	u.view.PrintMessage(out, shortcutHints("Running shell command (Ctrl+C to cancel): ", color)+panelStyle(sanitizeDiffLine(command, "<ESC>"), dim, color))
 	output, err := runner.RunShell(commandCtx, command)
 	if output != "" {
-		u.view.PrintMessage(out, dim+"Shell output:"+reset+"\n"+sanitizeShellOutput(output))
+		u.view.PrintMessage(out, viewHeading("Shell output:", color)+"\n"+sanitizeShellOutput(output))
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
