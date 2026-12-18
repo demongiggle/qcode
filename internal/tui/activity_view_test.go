@@ -474,6 +474,22 @@ func TestShellGroupAndInlineHint(t *testing.T) {
 	}
 }
 
+func TestActivityHintIsMuted(t *testing.T) {
+	for _, hint := range []string{"ctrl+o details", "ctrl+o collapse"} {
+		got := formatActivityRow("read", "Reading a.go", "⠙", hint, 80, true, true, false, false)
+		if !strings.Contains(got, gray+"  "+hint+reset) {
+			t.Fatalf("hint %q is not muted: %q", hint, got)
+		}
+		if strings.Contains(got, bold+cyan+"ctrl+o") {
+			t.Fatalf("hint %q is emphasized: %q", hint, got)
+		}
+		plain := formatActivityRow("read", "Reading a.go", "⠙", hint, 80, true, false, false, false)
+		if plain != "  ▸ Reading a.go (⠙)  "+hint {
+			t.Fatalf("plain hint %q: %q", hint, plain)
+		}
+	}
+}
+
 func TestCoordinationNoticesCollapseToOneRow(t *testing.T) {
 	u, _ := persistenceUI(t)
 	u.view.fixedInput = true

@@ -572,8 +572,9 @@ func formatActivityRow(operation, label, spinner, hint string, width int, unicod
 	if spinner != "" {
 		body += accent + spinner + reset
 	}
+	// Keep the ctrl+o hint muted. The activity label is the primary text.
 	if hint != "" {
-		body += shortcutHints(hint, color)
+		body += gray + hint + reset
 	}
 	return body
 }
