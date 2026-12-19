@@ -220,6 +220,38 @@ func TestLazySelectionDefersDiscoveryUntilLoad(t *testing.T) {
 	assertLoadedSkill(t, got, "review", filepath.Join(root, ".qcode/skills/review/SKILL.md"), "Review instructions")
 }
 
+func TestLazySelectionLoadDirectLookupRespectsPrecedenceAndLiveEdits(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := t.TempDir()
+	writeSkill(t, home, ".qcode/skills/review/SKILL.md", "user version")
+	writeSkill(t, root, ".agents/skills/review/SKILL.md", "agents version")
+	writeSkill(t, root, ".qcode/skills/review/SKILL.md", "workspace version")
+	// Add an unrelated broken skill with an unreadable file; direct lookup must
+	// not touch unrelated sibling skills when loading "review".
+	badPath := filepath.Join(root, ".qcode", "skills", "unrelated", "SKILL.md")
+	writeSkill(t, root, ".qcode/skills/unrelated/SKILL.md", "unrelated")
+	if err := os.Chmod(badPath, 0o000); err == nil {
+		t.Cleanup(func() { _ = os.Chmod(badPath, 0o644) })
+	}
+
+	selection := NewLazySelection(root)
+	selection.Set([]string{"review"})
+	got, err := selection.Load("review")
+	if err != nil {
+		t.Fatalf("Load(review) failed: %v", err)
+	}
+	assertLoadedSkill(t, got, "review", filepath.Join(root, ".qcode/skills/review/SKILL.md"), "workspace version")
+
+	// Live edits on disk are picked up without restarting.
+	writeSkill(t, root, ".qcode/skills/review/SKILL.md", "workspace v2")
+	got, err = selection.Load("review")
+	if err != nil {
+		t.Fatalf("Load(review) after edit failed: %v", err)
+	}
+	assertLoadedSkill(t, got, "review", filepath.Join(root, ".qcode/skills/review/SKILL.md"), "workspace v2")
+}
+
 func TestLoadContextForSkillLocationsWithSpaces(t *testing.T) {
 	for _, location := range []string{".agents/skills", ".qcode/skills", "user", "custom-relative", "custom-absolute"} {
 		t.Run(location, func(t *testing.T) {
@@ -383,5 +415,29 @@ func assertLoadedSkill(t *testing.T, got, name, path, markdown string) {
 	want := strings.Join([]string{"Skill context:", "Name: " + name, "SKILL.md path: " + resolved, "Base directory: " + filepath.Dir(resolved)}, "\n")
 	if header != want {
 		t.Fatalf("skill context = %q, want %q", header, want)
+	}
+}
+
+func TestLazyLoadSkipsSymlinkedSkillDirectoryLikeDiscovery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeSkill(t, root, ".agents/skills/review/SKILL.md", "selected instructions")
+	writeSkill(t, root, ".qcode/skills/other/SKILL.md", "unrelated instructions")
+	if err := os.Symlink("other", filepath.Join(root, ".qcode", "skills", "review")); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	catalog, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := catalog.Load("review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := NewLazySelection(root)
+	selection.Set([]string{"review"})
+	got, err := selection.Load("review")
+	if err != nil || got != want {
+		t.Fatalf("lazy load = %q, %v; discovered skill = %q", got, err, want)
 	}
 }

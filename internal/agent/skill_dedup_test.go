@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"qcode/internal/llm"
+	"qcode/internal/prompt"
 	"qcode/internal/trace"
 	"qcode/internal/trust"
 )
@@ -161,12 +162,28 @@ func TestDeduplicateSkillResultMatchesRetainedCopies(t *testing.T) {
 			want:   "full",
 		},
 		{
-			name: "always-loaded second segment",
+			name: "shortened at a Markdown rule",
+			history: []llm.Message{
+				{Role: "system", Content: prompt.AlwaysLoadedBlock(map[string]string{"review": body + "\n\n---\n\nRemoved"}, false)},
+			},
+			output: body,
+			want:   "full",
+		},
+		{
+			name: "always-loaded second envelope",
+			history: []llm.Message{
+				{Role: "system", Content: prompt.AlwaysLoadedBlock(map[string]string{"deploy": "other", "review": body}, false)},
+			},
+			output: body,
+			want:   "note",
+		},
+		{
+			name: "ambiguous legacy combined envelope",
 			history: []llm.Message{
 				{Role: "system", Content: "base\n\n" + trust.Wrap("workspace_skill_always", bodyLong+"\n\n---\n\n"+body)},
 			},
 			output: body,
-			want:   "note",
+			want:   "full",
 		},
 		{
 			name: "special characters vs earlier lazy load",
@@ -190,5 +207,207 @@ func TestDeduplicateSkillResultMatchesRetainedCopies(t *testing.T) {
 				t.Fatalf("output = %q, want the full load unchanged", got.Output)
 			}
 		})
+	}
+}
+
+func TestDeduplicateSkillResultHandlesMarkdownHorizontalRule(t *testing.T) {
+	const bodyWithRule = "Skill context:\nName: review\nSKILL.md path: /tmp/review/SKILL.md\nBase directory: /tmp/review\n\nSection A\n\n---\n\nSection B"
+	const otherBody = "Skill context:\nName: deploy\nSKILL.md path: /tmp/deploy/SKILL.md\nBase directory: /tmp/deploy\n\nDeploy steps"
+	summaries := []prompt.SkillSummary{
+		{Name: "deploy", Description: "Deploy", AlwaysLoad: true},
+		{Name: "review", Description: "Review", AlwaysLoad: true},
+	}
+	system := prompt.SystemWithAlwaysLoaded(summaries, map[string]string{"review": bodyWithRule, "deploy": otherBody})
+	var output, events bytes.Buffer
+	runner := New(&skillProvider{}, "test", &skillToolset{}, trace.New(&events, false), &output, 2)
+	runner.messages = []llm.Message{{Role: "system", Content: system}}
+	r := &promptRun{agent: runner}
+	call := llm.ToolCall{Name: "skill", ID: "call-hr", Arguments: json.RawMessage(`{"name":"review"}`)}
+	got := r.deduplicateSkillResult(call, llm.ToolResult{Output: bodyWithRule})
+	if !strings.Contains(got.Output, "already in this conversation") || strings.Contains(got.Output, "Section B") {
+		t.Fatalf("always-loaded skill with --- was not deduplicated: %q", got.Output)
+	}
+}
+
+type capturingSkillProvider struct {
+	name     string
+	kind     string
+	requests []llm.Request
+	callNext bool
+}
+
+func (p *capturingSkillProvider) Name() string { return p.name }
+func (p *capturingSkillProvider) Kind() string { return p.kind }
+func (p *capturingSkillProvider) Complete(_ context.Context, req llm.Request, _ llm.StreamCallback) (llm.Response, error) {
+	p.requests = append(p.requests, req)
+	if p.callNext {
+		p.callNext = false
+		return llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{
+			ID: "skill-mid", Name: "skill", Arguments: json.RawMessage(`{"name":"always_mid"}`),
+		}}}}, nil
+	}
+	return llm.Response{Message: llm.Message{Role: "assistant", Content: "ok"}}, nil
+}
+
+func TestMidConversationSkillChangePreservesSystemPrefixForPromptCache(t *testing.T) {
+	const midBody = "Skill context:\nName: always_mid\nSKILL.md path: /tmp/always_mid/SKILL.md\nBase directory: /tmp/always_mid\n\nAlways mid body"
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		deltaRole string
+	}{
+		{"openai", "openai", "developer"},
+		{"gemini", "gemini", "user"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &capturingSkillProvider{name: tc.name, kind: tc.kind}
+			toolset := &mutableSkillToolset{output: midBody}
+			var output, events bytes.Buffer
+			a := New(provider, "test-model", toolset, trace.New(&events, false), &output, 3)
+			a.setSkillsWithContents([]prompt.SkillSummary{{Name: "initial", Description: "Initial lazy skill"}}, nil)
+
+			if err := a.Run(context.Background(), "turn 1"); err != nil {
+				t.Fatal(err)
+			}
+			turn1System := provider.requests[0].Messages[0].Content
+			if !strings.Contains(turn1System, "- initial: Initial lazy skill") {
+				t.Fatalf("turn 1 missing initial skill in system prompt: %q", turn1System)
+			}
+
+			// Mid-conversation change: keep messages[0] frozen and emit an append-only delta.
+			a.setSkillsWithContents(
+				[]prompt.SkillSummary{
+					{Name: "initial", Description: "Initial lazy skill"},
+					{Name: "always_mid", Description: "Added mid-session", AlwaysLoad: true},
+				},
+				map[string]string{"always_mid": midBody},
+			)
+			provider.callNext = true
+			if err := a.Run(context.Background(), "turn 2"); err != nil {
+				t.Fatal(err)
+			}
+			req2 := provider.requests[1]
+			if req2.Messages[0].Content != turn1System {
+				t.Fatalf("turn 2 mutated messages[0], breaking prompt cache")
+			}
+			// Find the skill delta inserted before "turn 2".
+			foundDelta := false
+			for _, msg := range req2.Messages[1:] {
+				if msg.Role == tc.deltaRole && strings.Contains(msg.Content, "Updated workspace skills") && strings.Contains(msg.Content, "Always mid body") {
+					foundDelta = true
+					break
+				}
+			}
+			if !foundDelta {
+				t.Fatalf("turn 2 missing %s skill delta message: %+v", tc.deltaRole, req2.Messages)
+			}
+			// Calling skill on the mid-conversation always-loaded skill must deduplicate.
+			texts := skillToolTexts(a)
+			if len(texts) != 1 || !strings.Contains(texts[0], "already in this conversation") {
+				t.Fatalf("mid-conversation always skill was not deduplicated: %q", texts)
+			}
+
+			// Turn 3 with unchanged skills keeps the turn 2 prefix intact.
+			if err := a.Run(context.Background(), "turn 3"); err != nil {
+				t.Fatal(err)
+			}
+			req3 := provider.requests[len(provider.requests)-1]
+			if req3.Messages[0].Content != turn1System {
+				t.Fatalf("turn 3 mutated messages[0]")
+			}
+		})
+	}
+}
+
+type toggleableSkillToolset struct {
+	disabled map[string]bool
+}
+
+func (t *toggleableSkillToolset) Schemas() []llm.Tool {
+	return []llm.Tool{{Name: "read"}, {Name: "skill"}}
+}
+func (t *toggleableSkillToolset) EnabledSchemas() []llm.Tool {
+	var out []llm.Tool
+	for _, s := range t.Schemas() {
+		if !t.disabled[s.Name] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+func (t *toggleableSkillToolset) ExecuteDetailed(_ context.Context, _ llm.ToolCall) (llm.ToolResult, error) {
+	return llm.ToolResult{}, nil
+}
+func (t *toggleableSkillToolset) ToolNames() []string { return []string{"read", "skill"} }
+func (t *toggleableSkillToolset) ToggleTool(name string, enabled bool) {
+	if t.disabled == nil {
+		t.disabled = map[string]bool{}
+	}
+	if enabled {
+		delete(t.disabled, name)
+	} else {
+		t.disabled[name] = true
+	}
+}
+func (t *toggleableSkillToolset) ToolEnabled(name string) bool { return !t.disabled[name] }
+
+func TestDisablingSkillToolOmitsLazyCatalogButKeepsAlwaysLoaded(t *testing.T) {
+	toolset := &toggleableSkillToolset{}
+	var output, events bytes.Buffer
+	a := New(&skillProvider{}, "test", toolset, trace.New(&events, false), &output, 2)
+	const alwaysBody = "Skill context:\nName: pinned\n\nAlways instructions"
+	a.setSkillsWithContents(
+		[]prompt.SkillSummary{
+			{Name: "lazy-one", Description: "Lazy desc"},
+			{Name: "pinned", Description: "Pinned desc", AlwaysLoad: true},
+		},
+		map[string]string{"pinned": alwaysBody},
+	)
+	if !strings.Contains(a.messages[0].Content, "lazy-one") || !strings.Contains(a.messages[0].Content, "Always instructions") {
+		t.Fatalf("initial system prompt missing lazy or always skill: %q", a.messages[0].Content)
+	}
+	a.ToggleTool("skill", false)
+	if strings.Contains(a.messages[0].Content, "lazy-one") || strings.Contains(a.messages[0].Content, "workspace_skill_catalog") {
+		t.Fatalf("disabling skill tool should omit lazy catalog: %q", a.messages[0].Content)
+	}
+	if !strings.Contains(a.messages[0].Content, "Always instructions") {
+		t.Fatalf("disabling skill tool should retain always-loaded skills: %q", a.messages[0].Content)
+	}
+	a.ToggleTool("skill", true)
+	if !strings.Contains(a.messages[0].Content, "lazy-one") {
+		t.Fatalf("re-enabling skill tool should restore lazy catalog: %q", a.messages[0].Content)
+	}
+}
+
+func TestModeChangeKeepsContextBeforeOriginalTurn(t *testing.T) {
+	provider := &capturingSkillProvider{name: "openai", kind: "openai"}
+	var output, events bytes.Buffer
+	a := New(provider, "test", &mutableSkillToolset{}, trace.New(&events, false), &output, 3)
+	run := func(input string) {
+		t.Helper()
+		if err := a.Run(context.Background(), input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("one")
+	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "review"}}, nil)
+	a.requestContext = func() string { return "second-turn-marker" }
+	run("two")
+	// Rebuilding the system prompt removes skill deltas from the transcript.
+	a.SetInteractiveMode(!a.InteractiveMode())
+	run("three")
+	for _, req := range provider.requests[1:] {
+		marker, turn := -1, -1
+		for i, msg := range req.Messages {
+			if msg.Role == "developer" && strings.Contains(msg.Content, "second-turn-marker") {
+				marker = i
+			}
+			if msg.Role == "user" && msg.Content == "two" {
+				turn = i
+			}
+		}
+		if marker < 0 || marker+1 != turn {
+			t.Fatalf("context at %d should immediately precede turn two at %d", marker, turn)
+		}
 	}
 }

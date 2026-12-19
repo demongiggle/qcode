@@ -65,7 +65,13 @@ func (a *Agent) beginPrompt(userText string) {
 
 	a.currentStep.Store(0)
 	a.resetQuestions()
-	a.repairInterruptedCalls()
+	if a.repairInterruptedCalls() && len(a.skillContext.updates) > 0 {
+		a.system = a.modeSystem()
+		if len(a.messages) > 0 && a.messages[0].Role == "system" {
+			a.messages[0].Content = a.system
+		}
+		a.skillContext.reset(a.activeSkillPromptSection())
+	}
 	// Per-prompt todo lifecycle: a finished checklist from the previous
 	// request is cleared here so the new request starts fresh and may reuse
 	// item ids. Incomplete lists are kept for continuation.
@@ -118,9 +124,15 @@ func (r *promptRun) scanPrompt() {
 	if trust.Suspicious(a.taskContext) {
 		r.warnInjection("task context", a.taskContext)
 	}
-	for _, skill := range a.skillSelection().summaries {
+	sel := a.skillSelection()
+	for _, skill := range sel.summaries {
 		if trust.Suspicious(skill.Name + " " + skill.Description) {
 			r.warnInjection("skill:"+skill.Name, skill.Name+" "+skill.Description)
+		}
+		if skill.AlwaysLoad {
+			if body := sel.bodies[skill.Name]; body != "" && trust.Suspicious(body) {
+				r.warnInjection("skill:"+skill.Name, body)
+			}
 		}
 	}
 }
@@ -294,6 +306,7 @@ func (r *promptRun) modelTurn(ctx context.Context, step int) (llm.Message, error
 		}
 	}
 	a.chatGPTContext = prep.chatGPTContext
+	a.skillContext = prep.skillContext
 	a.messages = append(a.messages, response.Message)
 	a.contextUsage = response.Usage
 	a.contextMessages = len(a.messages)

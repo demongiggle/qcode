@@ -22,6 +22,26 @@ func TestWrapKeepsContentInsideDataField(t *testing.T) {
 	}
 }
 
+func TestWrapDoesNotHTMLEscapeMarkdown(t *testing.T) {
+	body := "Use `<flag>` when a > b && c < d"
+	wrapped := Wrap("workspace_skill_always", body)
+	for _, escaped := range []string{`\u003c`, `\u003e`, `\u0026`} {
+		if strings.Contains(wrapped, escaped) {
+			t.Fatalf("Wrap HTML-escaped %s: %s", escaped, wrapped)
+		}
+	}
+	var envelope struct {
+		Origin  string `json:"origin"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(wrapped), &envelope); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if envelope.Origin != "workspace_skill_always" || envelope.Content != body {
+		t.Fatalf("round-trip mismatch: %+v", envelope)
+	}
+}
+
 func TestUnwrapRestoredRecoversNestedHistory(t *testing.T) {
 	for _, role := range []string{"user", "assistant"} {
 		text := "Original reply with quotes: \"hello\"\n第二行"

@@ -73,6 +73,7 @@ type Agent struct {
 func (a *Agent) releaseContext() {
 	a.messages = nil
 	a.chatGPTContext = chatGPTContextHistory{}
+	a.skillContext = skillContextHistory{}
 	a.pendingImages = nil
 	a.taskContext, a.dynamicContext = "", ""
 	a.checkpoint.Store(nil)
@@ -213,7 +214,7 @@ func thinkingLevelAllowed(capability llm.ThinkingCapability, level string) bool 
 
 func (a *Agent) setSkillsWithContents(skills []prompt.SkillSummary, contents map[string]string) {
 	a.storeSkillSelection(skills, contents)
-	a.updateModeSystem()
+	a.syncSkillsPrompt()
 }
 
 // InheritCapabilitiesFrom copies the user-facing capabilities of source into
@@ -265,6 +266,7 @@ func (a *Agent) resetSession() {
 	a.system = a.modeSystem()
 	a.messages = []llm.Message{{Role: "system", Content: a.system}}
 	a.chatGPTContext = chatGPTContextHistory{}
+	a.skillContext.reset(a.activeSkillPromptSection())
 	// /new rotates the cache-session identity so the next session cannot
 	// reuse the previous session's cache accounting group.
 	a.rotateCacheSessionID()
@@ -302,6 +304,7 @@ func (a *Agent) resetForPlanExecution() {
 	a.system = a.modeSystem()
 	a.messages = []llm.Message{{Role: "system", Content: a.system}}
 	a.chatGPTContext = chatGPTContextHistory{}
+	a.skillContext.reset(a.activeSkillPromptSection())
 	a.contextMessages = 0
 	a.rotateCacheSessionID()
 	a.invalidateContextUsage()
@@ -342,8 +345,12 @@ func (a *Agent) ToggleTool(name string, enabled bool) {
 	if (a.PlanMode() || a.SkillPlanMode()) && !a.modeAllowedTool(name) {
 		return
 	}
-	defer a.invalidateContextUsage()
 	toggleTool(a.tools, name, enabled)
+	if name == "skill" {
+		a.syncSkillsPrompt()
+		return
+	}
+	a.invalidateContextUsage()
 }
 
 // ToolEnabled reports whether a tool is currently enabled.

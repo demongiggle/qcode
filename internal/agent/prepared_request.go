@@ -54,6 +54,7 @@ type preparedRequest struct {
 	Estimate int
 
 	chatGPTContext chatGPTContextHistory
+	skillContext   skillContextHistory
 
 	// Fingerprints for calibration and prefix-stability checks.
 	ToolsHash  string
@@ -64,12 +65,13 @@ type preparedRequest struct {
 	Mode       string
 
 	// Request-only instruction content (for invalidation comparisons).
-	Cwd      string
-	Learning string
-	Dynamic  string
-	Task     string
-	Notice   string
-	Recovery string
+	Cwd          string
+	Learning     string
+	Dynamic      string
+	Task         string
+	Notice       string
+	Recovery     string
+	SkillSection string
 
 	// DurableCount is len(a.messages) at preparation time.
 	DurableCount int
@@ -92,6 +94,7 @@ type preparedSnapshot struct {
 	task         string
 	notice       string
 	recovery     string
+	skillSection string
 	durableCount int
 }
 
@@ -111,6 +114,7 @@ type requestCalibration struct {
 	task         string
 	notice       string
 	recovery     string
+	skillSection string
 	durableCount int // durable history length of the calibrated request
 }
 
@@ -135,9 +139,9 @@ func hashToolsForEstimate(tools []llm.Tool) string {
 // identity that decides them. Durable history is covered separately by count
 // and byte comparisons; the prefix hash must change on any dynamic-only or
 // notice change even when history length is unchanged.
-func hashRequestPrefix(systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery string) string {
+func hashRequestPrefix(systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery, skillSection string) string {
 	h := sha256.New()
-	for _, s := range []string{systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery} {
+	for _, s := range []string{systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery, skillSection} {
 		fmt.Fprintf(h, "%d\x00%s\x00", len(s), s)
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -267,6 +271,12 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	if a.provider != nil && len(messages) > 0 && messages[0].Role == "system" {
 		kind = llm.Kind(a.provider)
 	}
+	skillSection := a.activeSkillPromptSection()
+	skillDeltaRole := "user"
+	if kind == "chatgpt" || kind == "openai" {
+		skillDeltaRole = "developer"
+	}
+	skillContext := a.skillContext.prepare(messages, skillSection)
 	var chatGPTContext chatGPTContextHistory
 	requestOnlyInstructions := ""
 	useBaselineThinking := false
@@ -280,7 +290,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		if trackThinking {
 			defaultThinking = thinkingCapability(a.provider, a.model).Default
 		}
-		messages, chatGPTContext, useBaselineThinking = a.chatGPTContext.prepare(messages, fields, trackThinking, a.thinking, defaultThinking)
+		chatGPTContext, useBaselineThinking = a.chatGPTContext.prepare(messages, fields, trackThinking, a.thinking, defaultThinking)
 		if useBaselineThinking {
 			baselineThinking = chatGPTContext.baseThinking
 		}
@@ -295,6 +305,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 			messages[0].Content += suffix
 		}
 	}
+	messages = interleaveContext(messages, skillContext.updates, skillDeltaRole, chatGPTContext.updates)
 	estimate := estimateTokens(messages) + estimateTokens(toolsCopy)
 	if requestOnlyInstructions != "" {
 		estimate += estimateTokens(llm.Message{Role: "developer", Content: requestOnlyInstructions})
@@ -309,7 +320,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	if len(messages) > 0 {
 		systemContent = messages[0].Content
 	}
-	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, cwd, extra, dynamic, a.taskContext, notice, recovery)
+	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, cwd, extra, dynamic, a.taskContext, notice, recovery, skillSection)
 	request := llm.Request{
 		Model: a.model, Thinking: a.thinking, Messages: messages, Tools: toolsCopy,
 		Responses: &llm.ResponsesOptions{
@@ -343,9 +354,11 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		Task:         a.taskContext,
 		Notice:       notice,
 		Recovery:     recovery,
+		SkillSection: skillSection,
 		DurableCount: len(a.messages),
 
 		chatGPTContext: chatGPTContext,
+		skillContext:   skillContext,
 	}
 	a.cachePreparedSnapshot(prep)
 	a.publishContext()
@@ -360,6 +373,7 @@ func (a *contextBudget) cachePreparedSnapshot(prep preparedRequest) {
 		backend: prep.Backend, model: prep.Model, thinking: prep.Thinking, mode: prep.Mode,
 		cwd: prep.Cwd, learning: prep.Learning, dynamic: prep.Dynamic,
 		task: prep.Task, notice: prep.Notice, recovery: prep.Recovery,
+		skillSection: prep.SkillSection,
 		durableCount: prep.DurableCount,
 	}
 }
@@ -388,6 +402,7 @@ func (a *contextBudget) updateCalibration(prep preparedRequest, usage *llm.Usage
 		backend: prep.Backend, model: prep.Model, thinking: prep.Thinking, mode: prep.Mode,
 		cwd: prep.Cwd, learning: prep.Learning, dynamic: prep.Dynamic,
 		task: prep.Task, notice: prep.Notice, recovery: prep.Recovery,
+		skillSection: prep.SkillSection,
 		durableCount: prep.DurableCount,
 	}
 }
@@ -402,7 +417,8 @@ func (a *contextBudget) calibrationMatches() bool {
 	return c.prefixHash == p.prefixHash && c.toolsHash == p.toolsHash &&
 		c.backend == p.backend && c.model == p.model && c.thinking == p.thinking && c.mode == p.mode &&
 		c.cwd == p.cwd && c.learning == p.learning && c.dynamic == p.dynamic &&
-		c.task == p.task && c.notice == p.notice && c.recovery == p.recovery
+		c.task == p.task && c.notice == p.notice && c.recovery == p.recovery &&
+		c.skillSection == p.skillSection
 }
 
 // durableAppendedEstimate estimates newly appended durable material since the
@@ -446,6 +462,12 @@ func (a *Agent) currentUsedTokens() int {
 	}
 	if a.learningContext != "" {
 		used += (len(a.learningContext) + 3) / 4
+	}
+	for _, u := range a.skillContext.updates {
+		used += estimateTokens(u.text)
+	}
+	if current := a.activeSkillPromptSection(); current != a.skillContext.lastSection {
+		used += estimateTokens(current)
 	}
 	return used
 }

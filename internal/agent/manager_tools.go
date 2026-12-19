@@ -42,6 +42,19 @@ func (t *managedToolset) ToolEnabled(name string) bool {
 	return toolEnabled(t.base, name)
 }
 
+func (t *managedToolset) LoadSkill(name string) (string, error) {
+	if loader, ok := t.base.(skillBodyLoader); ok {
+		return loader.LoadSkill(name)
+	}
+	return "", fmt.Errorf("skill loading is unavailable")
+}
+
+func (t *managedToolset) AddRestoreWarning(warning string) {
+	if warner, ok := t.base.(restoreWarningRecorder); ok {
+		warner.AddRestoreWarning(warning)
+	}
+}
+
 func (t *managedToolset) Schemas() []llm.Tool {
 	tools := t.base.Schemas()
 	if t.main {

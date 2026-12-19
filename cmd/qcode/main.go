@@ -366,12 +366,15 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	var autoloadSkills []prompt.SkillSummary
 	var autoloadAlwaysBodies map[string]string
 	if len(configuredAutoloadPaths) > 0 || len(configuredSelectedSkills) > 0 {
-		loaded, alwaysBodies, discoverErr := startupSkillData(root, configuredSkillPaths, configuredAutoloadPaths, configuredAlwaysAutoloadPaths, configuredSelectedSkills, configuredSelectedAlwaysSkills)
+		loaded, alwaysBodies, skillWarnings, discoverErr := startupSkillDataWithWarnings(root, configuredSkillPaths, configuredAutoloadPaths, configuredAlwaysAutoloadPaths, configuredSelectedSkills, configuredSelectedAlwaysSkills)
 		if discoverErr != nil {
 			fmt.Fprintln(diagnosticsOut, "WARNING: cannot autoload skills:", discoverErr)
 		} else {
 			autoloadSkills = loaded
 			autoloadAlwaysBodies = alwaysBodies
+			for _, warning := range skillWarnings {
+				reportStartupWarning(warning)
+			}
 			for _, name := range configuredSelectedSkills {
 				found := false
 				for _, summary := range autoloadSkills {
@@ -894,10 +897,15 @@ func autoloadSkillData(root string, configuredPaths, autoloadPaths, alwaysPaths 
 }
 
 func startupSkillData(root string, configuredPaths, autoloadPaths, alwaysPaths, selected, selectedAlways []string) ([]prompt.SkillSummary, map[string]string, error) {
+	summaries, bodies, _, err := startupSkillDataWithWarnings(root, configuredPaths, autoloadPaths, alwaysPaths, selected, selectedAlways)
+	return summaries, bodies, err
+}
+
+func startupSkillDataWithWarnings(root string, configuredPaths, autoloadPaths, alwaysPaths, selected, selectedAlways []string) ([]prompt.SkillSummary, map[string]string, []string, error) {
 	allPaths := append(append([]string(nil), configuredPaths...), autoloadPaths...)
 	catalog, err := skills.Discover(root, allPaths...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	byName := map[string]skills.Skill{}
 	for _, skill := range catalog.Skills() {
@@ -939,6 +947,7 @@ func startupSkillData(root string, configuredPaths, autoloadPaths, alwaysPaths, 
 		summaries = append(summaries, summary)
 	}
 	bodies := make(map[string]string)
+	var warnings []string
 	for i, summary := range summaries {
 		if !summary.AlwaysLoad {
 			continue
@@ -946,11 +955,12 @@ func startupSkillData(root string, configuredPaths, autoloadPaths, alwaysPaths, 
 		body, err := catalog.Load(summary.Name)
 		if err != nil {
 			summaries[i].AlwaysLoad = false
+			warnings = append(warnings, fmt.Sprintf("WARNING: always-load skill %q failed to load (%v); keeping it lazy", summary.Name, err))
 			continue
 		}
 		bodies[summary.Name] = body
 	}
-	return summaries, bodies, nil
+	return summaries, bodies, warnings, nil
 }
 
 func applyConfig(opts *options, cfg config.Config, setFlags map[string]bool) {

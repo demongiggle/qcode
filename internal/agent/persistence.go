@@ -64,6 +64,14 @@ type persistentTools interface {
 	RestoreTools(json.RawMessage) error
 }
 
+type skillBodyLoader interface {
+	LoadSkill(name string) (string, error)
+}
+
+type restoreWarningRecorder interface {
+	AddRestoreWarning(warning string)
+}
+
 func (t *managedToolset) SaveTools() json.RawMessage {
 	if base, ok := t.base.(persistentTools); ok {
 		return base.SaveTools()
@@ -367,7 +375,30 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 	} else {
 		a.rotateCacheSessionID()
 	}
-	a.storeSkillSelection(s.Skills, s.AlwaysContents)
+	alwaysBodies := s.AlwaysContents
+	if len(s.Tools) > 0 {
+		if loader, ok := a.tools.(skillBodyLoader); ok && len(s.Skills) > 0 {
+			refreshed := make(map[string]string, len(s.AlwaysContents))
+			for _, skill := range s.Skills {
+				if !skill.AlwaysLoad {
+					continue
+				}
+				body, loadErr := loader.LoadSkill(skill.Name)
+				if loadErr == nil {
+					refreshed[skill.Name] = body
+					continue
+				}
+				if savedBody, ok := s.AlwaysContents[skill.Name]; ok && savedBody != "" {
+					refreshed[skill.Name] = savedBody
+					if warner, ok := a.tools.(restoreWarningRecorder); ok {
+						warner.AddRestoreWarning(fmt.Sprintf("Always-loaded skill %q could not be refreshed from disk (%v); using saved copy.", skill.Name, loadErr))
+					}
+				}
+			}
+			alwaysBodies = refreshed
+		}
+	}
+	a.storeSkillSelection(s.Skills, alwaysBodies)
 	a.updateModeSystem()
 	a.pendingImages = s.PendingImages
 	a.contextStatus.Store(&contextStatus{remaining: s.Remaining, known: s.Known, estimated: s.Estimated})

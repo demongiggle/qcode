@@ -33,6 +33,13 @@ func FilterSavedState(p *redaction.Policy, data json.RawMessage) (json.RawMessag
 	for i := range s.Skills {
 		s.Skills[i].Description = text(s.Skills[i].Description)
 	}
+	if len(s.AlwaysContents) > 0 {
+		filtered := make(map[string]string, len(s.AlwaysContents))
+		for name, body := range s.AlwaysContents {
+			filtered[name] = text(body)
+		}
+		s.AlwaysContents = filtered
+	}
 	if s.LatestPlan != nil {
 		filtered := redaction.Copy(p, redaction.Persistence, *s.LatestPlan)
 		s.LatestPlan = &filtered

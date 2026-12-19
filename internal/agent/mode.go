@@ -130,18 +130,41 @@ func (a *Agent) applyRequestedAutoreview() {
 	}
 }
 
-func (a *Agent) modeSystem() string {
+func (a *Agent) skillToolExplicitlyDisabled() bool {
+	if configurable, ok := a.tools.(ToggleableToolset); ok {
+		return !configurable.ToolEnabled("skill")
+	}
+	return false
+}
+
+func (a *Agent) effectiveSkills() ([]prompt.SkillSummary, map[string]string) {
 	skills := a.skillSelection()
+	skillToolDisabled := a.skillToolExplicitlyDisabled()
 	filtered := make(map[string]string, len(skills.bodies))
-	for name, body := range skills.bodies {
-		for _, skill := range skills.summaries {
-			if skill.Name == name && skill.AlwaysLoad {
-				filtered[name] = body
-				break
+	var summaries []prompt.SkillSummary
+	for _, skill := range skills.summaries {
+		if skill.AlwaysLoad {
+			summaries = append(summaries, skill)
+			if body, ok := skills.bodies[skill.Name]; ok {
+				filtered[skill.Name] = body
 			}
+			continue
+		}
+		if !skillToolDisabled {
+			summaries = append(summaries, skill)
 		}
 	}
-	base := prompt.SystemForInteractiveWithAlways(skills.summaries, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
+	return summaries, filtered
+}
+
+func (a *Agent) activeSkillPromptSection() string {
+	summaries, bodies := a.effectiveSkills()
+	return prompt.SkillPromptSection(summaries, bodies)
+}
+
+func (a *Agent) modeSystem() string {
+	summaries, filtered := a.effectiveSkills()
+	base := prompt.SystemForInteractiveWithAlways(summaries, filtered, a.PlanMode(), a.SkillPlanMode(), a.InteractiveMode(), a.interactiveAvailable.Load())
 	if !a.PlanMode() && !a.SkillPlanMode() && a.nonInteractiveNotice.Load() {
 		base += prompt.NonInteractiveSuffix
 	}
@@ -156,6 +179,20 @@ func (a *Agent) updateModeSystem() {
 	if len(a.messages) > 0 && a.messages[0].Role == "system" {
 		a.messages[0].Content = a.system
 	}
+	a.skillContext.reset(a.activeSkillPromptSection())
+	a.invalidateContextUsage()
+}
+
+// syncSkillsPrompt applies a skill-selection or skill-tool change. Before the
+// conversation has started it updates messages[0] directly; once turns exist
+// it keeps messages[0] frozen so mid-conversation changes do not bust the
+// prompt cache prefix, letting prepareNormalRequest emit an append-only delta.
+func (a *Agent) syncSkillsPrompt() {
+	if len(a.messages) <= 1 {
+		a.updateModeSystem()
+		return
+	}
+	a.system = a.modeSystem()
 	a.invalidateContextUsage()
 }
 

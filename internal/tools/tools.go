@@ -220,16 +220,49 @@ func (r *Registry) Schemas() []llm.Tool {
 	return result
 }
 
+// LoadSkill loads a selected skill body from the configured skill loader.
+// Used during session resume to refresh always-loaded skill bodies from disk.
+func (r *Registry) LoadSkill(name string) (string, error) {
+	if r.skills == nil {
+		return "", fmt.Errorf("no skills are available")
+	}
+	return r.skills.Load(name)
+}
+
+// AddRestoreWarning records an additional non-fatal restore warning.
+func (r *Registry) AddRestoreWarning(warning string) {
+	if strings.TrimSpace(warning) == "" {
+		return
+	}
+	r.restoreWarnings = append(r.restoreWarnings, warning)
+}
+
+func (r *Registry) hasSelectedSkills() bool {
+	if r.skills == nil {
+		return false
+	}
+	if selector, ok := r.skills.(interface{ Selected() []string }); ok {
+		return len(selector.Selected()) > 0
+	}
+	return true
+}
+
 // EnabledSchemas returns only the tool schemas that are not disabled.
+// The skill tool is omitted when a selection-backed skill loader has no
+// selected skills, avoiding ~130 tokens/turn of unused schema overhead.
 func (r *Registry) EnabledSchemas() []llm.Tool {
 	result := make([]llm.Tool, 0, len(r.schemas))
 	schemas := r.Schemas()
 	r.toolMu.RLock()
 	defer r.toolMu.RUnlock()
 	for _, tool := range schemas {
-		if !r.disabled[tool.Name] {
-			result = append(result, tool)
+		if r.disabled[tool.Name] {
+			continue
 		}
+		if tool.Name == "skill" && !r.hasSelectedSkills() {
+			continue
+		}
+		result = append(result, tool)
 	}
 	return result
 }

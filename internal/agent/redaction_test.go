@@ -23,7 +23,7 @@ func TestFilterSavedAgentDecodedArgumentsAndReplay(t *testing.T) {
 	arguments := []byte(`{"command":"echo ` + secret + `","password":"short"}`)
 	state := SavedState{Provider: "test", Model: "model", ProviderSession: "session-id", PendingImages: []llm.Image{image}, LastResponse: secret, System: secret, LearningContext: secret,
 		Messages: []SavedMessage{{Message: llm.Message{Role: "assistant", Content: secret, Thinking: secret, ReasoningDetails: json.RawMessage(`[{"type":"message","id":"replay-id","content":[{"type":"output_text","text":"` + secret + `"}]},{"type":"function_call","call_id":"call-id","name":"shell","arguments":"{\"password\":\"short\"}"},{"type":"reasoning","encrypted_content":"` + secret + `","signature":"` + secret + `"}]`)}, Images: []llm.Image{image}, ToolCalls: []SavedToolCall{{ID: "call-id", Name: "shell", Arguments: arguments}}}},
-		Tools:    json.RawMessage(`{"grants":["/operational/` + secret + `"]}`), LatestPlan: &Plan{Summary: secret, Steps: []string{secret}}, LatestSkillDraft: &SkillDraft{Name: "skill", Location: "local", Content: secret}}
+		Tools:    json.RawMessage(`{"grants":["/operational/` + secret + `"]}`), LatestPlan: &Plan{Summary: secret, Steps: []string{secret}}, LatestSkillDraft: &SkillDraft{Name: "skill", Location: "local", Content: secret}, AlwaysContents: map[string]string{"review": "body " + secret}}
 	data, _ := json.Marshal(state)
 	before := append([]byte(nil), data...)
 	filtered, err := FilterSavedState(p, data)
@@ -37,7 +37,7 @@ func TestFilterSavedAgentDecodedArgumentsAndReplay(t *testing.T) {
 	if json.Unmarshal(filtered, &got) != nil {
 		t.Fatal("invalid checkpoint")
 	}
-	if got.LastResponse != redaction.Marker || got.Messages[0].Content != redaction.Marker || got.Messages[0].Thinking != redaction.Marker || got.LatestPlan.Summary != redaction.Marker || got.LatestSkillDraft.Content != redaction.Marker {
+	if got.LastResponse != redaction.Marker || got.Messages[0].Content != redaction.Marker || got.Messages[0].Thinking != redaction.Marker || got.LatestPlan.Summary != redaction.Marker || got.LatestSkillDraft.Content != redaction.Marker || strings.Contains(got.AlwaysContents["review"], secret) {
 		t.Fatal("text leaked")
 	}
 	if strings.Contains(string(got.Messages[0].ToolCalls[0].Arguments), secret) || !json.Valid(got.Messages[0].ToolCalls[0].Arguments) {

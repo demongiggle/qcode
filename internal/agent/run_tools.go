@@ -182,17 +182,12 @@ func (r *promptRun) deduplicateSkillResult(call llm.ToolCall, execution llm.Tool
 	return execution
 }
 
-// alwaysLoadedSeparator joins always-loaded skill bodies in the system
-// block. It matches the separator in prompt.SystemWithAlwaysLoaded. A
-// skill body that contains the separator splits into segments and never
-// matches, so such a skill loads in full.
-const alwaysLoadedSeparator = "\n\n---\n\n"
-
 // skillTextInHistory reports whether text already exists verbatim in a
-// retained system message or skill tool result. Tool results and the
-// always-loaded block are stored trust-wrapped as JSON, so each entry is
-// unwrapped and compared for equality. Equality is required: a substring
-// match would fire when a shortened file is a prefix of the stored copy.
+// retained system message, committed mid-conversation skill update, or skill
+// tool result. Tool results and always-loaded blocks are stored trust-wrapped
+// as JSON, so each entry is unwrapped and compared for equality. Equality is
+// required: a substring match would fire when a shortened file is a prefix of
+// the stored copy.
 func (a *Agent) skillTextInHistory(text string) bool {
 	for _, message := range a.messages {
 		switch {
@@ -205,15 +200,29 @@ func (a *Agent) skillTextInHistory(text string) bool {
 				return true
 			}
 		case message.Role == "system":
-			if content, ok := trustEnvelopeContent(message.Content, "workspace_skill_always"); ok {
-				for _, segment := range strings.Split(content, alwaysLoadedSeparator) {
-					if segment == text {
-						return true
-					}
-				}
-			} else if message.Content == text {
+			if alwaysBlockContains(message.Content, text) {
 				return true
 			}
+		}
+	}
+	for _, update := range a.skillContext.updates {
+		if alwaysBlockContains(update.text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func alwaysBlockContains(container, text string) bool {
+	envelopes := trustEnvelopeContents(container, "workspace_skill_always")
+	if len(envelopes) == 0 {
+		return container == text
+	}
+	// Older envelopes may contain several bodies, but their separator
+	// is valid Markdown. Reload when a complete match cannot be proved.
+	for _, content := range envelopes {
+		if content == text {
+			return true
 		}
 	}
 	return false
@@ -231,24 +240,34 @@ func unwrapTrustContent(content string) (string, bool) {
 	return *wrapped.Content, true
 }
 
-// trustEnvelopeContent returns the content field of the trust envelope with
-// the given origin in content. System messages carry text before the
-// envelope. Decoding stops at the envelope end, so text after the envelope
-// does not affect the result.
-func trustEnvelopeContent(content, origin string) (string, bool) {
-	idx := strings.Index(content, `{"origin":"`+origin+`"`)
-	if idx < 0 {
-		return "", false
+// trustEnvelopeContents returns the content fields of all trust envelopes with
+// the given origin in content. System messages and skill-update deltas may
+// carry explanatory text before/between envelopes.
+func trustEnvelopeContents(content, origin string) []string {
+	prefix := `{"origin":"` + origin + `"`
+	var results []string
+	rest := content
+	for {
+		idx := strings.Index(rest, prefix)
+		if idx < 0 {
+			return results
+		}
+		rest = rest[idx:]
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var wrapped struct {
+			Origin  string  `json:"origin"`
+			Content *string `json:"content"`
+		}
+		if dec.Decode(&wrapped) == nil && wrapped.Origin == origin && wrapped.Content != nil {
+			results = append(results, *wrapped.Content)
+			offset := int(dec.InputOffset())
+			if offset > 0 && offset <= len(rest) {
+				rest = rest[offset:]
+				continue
+			}
+		}
+		rest = rest[len(prefix):]
 	}
-	var wrapped struct {
-		Origin  string  `json:"origin"`
-		Content *string `json:"content"`
-	}
-	if json.NewDecoder(strings.NewReader(content[idx:])).Decode(&wrapped) != nil ||
-		wrapped.Origin != origin || wrapped.Content == nil {
-		return "", false
-	}
-	return *wrapped.Content, true
 }
 
 func (a *Agent) startToolActivity(call llm.ToolCall, parallel, lastSubAction bool, duration time.Duration) (trace.Activity, *trace.ActivitySpan, *trace.Span) {

@@ -376,3 +376,24 @@ func TestSkillsPreferenceMainTabOnly(t *testing.T) {
 		t.Fatalf("cleared selection persistence = %+v", recorder)
 	}
 }
+
+func TestLoadAlwaysBodiesPartialFailureKeepsValidSkillsAlways(t *testing.T) {
+	u := &UI{view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
+	u.SetSkillBodyLoader(func(names []string) (map[string]string, error) {
+		bodies := make(map[string]string, len(names))
+		for _, name := range names {
+			if name == "oversized" {
+				return nil, fmt.Errorf("exceeds 64 KiB limit")
+			}
+			bodies[name] = "body for " + name
+		}
+		return bodies, nil
+	})
+	bodies, failures := u.loadAlwaysBodies([]string{"good", "oversized"})
+	if bodies["good"] != "body for good" {
+		t.Fatalf("healthy always skill was dropped: %v", bodies)
+	}
+	if len(failures) != 1 || failures[0].name != "oversized" {
+		t.Fatalf("failures = %+v, want only oversized", failures)
+	}
+}

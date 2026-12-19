@@ -15,6 +15,7 @@ type conversation struct {
 	system         string
 	messages       []llm.Message
 	chatGPTContext chatGPTContextHistory
+	skillContext   skillContextHistory
 	pendingImages  []llm.Image
 	taskContext    string
 	dynamicContext string
@@ -41,7 +42,8 @@ func (a *conversation) ContextSnapshot() []llm.Message {
 }
 
 // Repair unfinished calls only when the user elects to run another turn.
-func (a *conversation) repairInterruptedCalls() {
+// Reports whether the message slice was modified.
+func (a *conversation) repairInterruptedCalls() bool {
 	var repaired []llm.Message
 	for i, m := range a.messages {
 		if m.Role == "tool" {
@@ -59,11 +61,13 @@ func (a *conversation) repairInterruptedCalls() {
 			repaired = append(repaired, result)
 		}
 	}
-	if len(repaired) != len(a.messages) {
+	changed := len(repaired) != len(a.messages)
+	if changed {
 		a.chatGPTContext = chatGPTContextHistory{}
 	}
 	a.messages = repaired
 	a.appendPendingImages()
+	return changed
 }
 
 func (a *conversation) setLastResponse(text string) {
