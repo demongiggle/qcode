@@ -162,12 +162,28 @@ func TestDeduplicateSkillResultMatchesRetainedCopies(t *testing.T) {
 			want:   "full",
 		},
 		{
-			name: "always-loaded second segment",
+			name: "shortened at a Markdown rule",
+			history: []llm.Message{
+				{Role: "system", Content: prompt.AlwaysLoadedBlock(map[string]string{"review": body + "\n\n---\n\nRemoved"}, false)},
+			},
+			output: body,
+			want:   "full",
+		},
+		{
+			name: "always-loaded second envelope",
+			history: []llm.Message{
+				{Role: "system", Content: prompt.AlwaysLoadedBlock(map[string]string{"deploy": "other", "review": body}, false)},
+			},
+			output: body,
+			want:   "note",
+		},
+		{
+			name: "ambiguous legacy combined envelope",
 			history: []llm.Message{
 				{Role: "system", Content: "base\n\n" + trust.Wrap("workspace_skill_always", bodyLong+"\n\n---\n\n"+body)},
 			},
 			output: body,
-			want:   "note",
+			want:   "full",
 		},
 		{
 			name: "special characters vs earlier lazy load",
@@ -360,5 +376,38 @@ func TestDisablingSkillToolOmitsLazyCatalogButKeepsAlwaysLoaded(t *testing.T) {
 	a.ToggleTool("skill", true)
 	if !strings.Contains(a.messages[0].Content, "lazy-one") {
 		t.Fatalf("re-enabling skill tool should restore lazy catalog: %q", a.messages[0].Content)
+	}
+}
+
+func TestModeChangeKeepsContextBeforeOriginalTurn(t *testing.T) {
+	provider := &capturingSkillProvider{name: "openai", kind: "openai"}
+	var output, events bytes.Buffer
+	a := New(provider, "test", &mutableSkillToolset{}, trace.New(&events, false), &output, 3)
+	run := func(input string) {
+		t.Helper()
+		if err := a.Run(context.Background(), input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("one")
+	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "review"}}, nil)
+	a.requestContext = func() string { return "second-turn-marker" }
+	run("two")
+	// Rebuilding the system prompt removes skill deltas from the transcript.
+	a.SetInteractiveMode(!a.InteractiveMode())
+	run("three")
+	for _, req := range provider.requests[1:] {
+		marker, turn := -1, -1
+		for i, msg := range req.Messages {
+			if msg.Role == "developer" && strings.Contains(msg.Content, "second-turn-marker") {
+				marker = i
+			}
+			if msg.Role == "user" && msg.Content == "two" {
+				turn = i
+			}
+		}
+		if marker < 0 || marker+1 != turn {
+			t.Fatalf("context at %d should immediately precede turn two at %d", marker, turn)
+		}
 	}
 }

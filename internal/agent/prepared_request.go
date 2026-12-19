@@ -65,10 +65,10 @@ type preparedRequest struct {
 	Mode       string
 
 	// Request-only instruction content (for invalidation comparisons).
-	Cwd      string
-	Learning string
-	Dynamic  string
-	Task     string
+	Cwd          string
+	Learning     string
+	Dynamic      string
+	Task         string
 	Notice       string
 	Recovery     string
 	SkillSection string
@@ -276,7 +276,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	if kind == "chatgpt" || kind == "openai" {
 		skillDeltaRole = "developer"
 	}
-	messages, skillContext := a.skillContext.prepare(messages, skillSection, skillDeltaRole)
+	skillContext := a.skillContext.prepare(messages, skillSection)
 	var chatGPTContext chatGPTContextHistory
 	requestOnlyInstructions := ""
 	useBaselineThinking := false
@@ -290,7 +290,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		if trackThinking {
 			defaultThinking = thinkingCapability(a.provider, a.model).Default
 		}
-		messages, chatGPTContext, useBaselineThinking = a.chatGPTContext.prepare(messages, fields, trackThinking, a.thinking, defaultThinking)
+		chatGPTContext, useBaselineThinking = a.chatGPTContext.prepare(messages, fields, trackThinking, a.thinking, defaultThinking)
 		if useBaselineThinking {
 			baselineThinking = chatGPTContext.baseThinking
 		}
@@ -305,6 +305,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 			messages[0].Content += suffix
 		}
 	}
+	messages = interleaveContext(messages, skillContext.updates, skillDeltaRole, chatGPTContext.updates)
 	estimate := estimateTokens(messages) + estimateTokens(toolsCopy)
 	if requestOnlyInstructions != "" {
 		estimate += estimateTokens(llm.Message{Role: "developer", Content: requestOnlyInstructions})

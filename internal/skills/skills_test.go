@@ -417,3 +417,27 @@ func assertLoadedSkill(t *testing.T, got, name, path, markdown string) {
 		t.Fatalf("skill context = %q, want %q", header, want)
 	}
 }
+
+func TestLazyLoadSkipsSymlinkedSkillDirectoryLikeDiscovery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeSkill(t, root, ".agents/skills/review/SKILL.md", "selected instructions")
+	writeSkill(t, root, ".qcode/skills/other/SKILL.md", "unrelated instructions")
+	if err := os.Symlink("other", filepath.Join(root, ".qcode", "skills", "review")); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	catalog, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := catalog.Load("review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := NewLazySelection(root)
+	selection.Set([]string{"review"})
+	got, err := selection.Load("review")
+	if err != nil || got != want {
+		t.Fatalf("lazy load = %q, %v; discovered skill = %q", got, err, want)
+	}
+}

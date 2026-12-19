@@ -396,9 +396,9 @@ func TestMidConversationThinkingUsesConfigUpdate(t *testing.T) {
 func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
 	// Empty slice does not panic.
 	var h chatGPTContextHistory
-	msgs, next, useBase := h.prepare(nil, chatGPTContextFields{cwd: "a"}, true, "low", "low")
-	if len(msgs) != 0 || useBase || len(next.updates) != 0 {
-		t.Fatalf("empty prepare = %v %v %v", msgs, next, useBase)
+	next, useBase := h.prepare(nil, chatGPTContextFields{cwd: "a"}, true, "low", "low")
+	if useBase || len(next.updates) != 0 {
+		t.Fatalf("empty prepare = %v %v", next, useBase)
 	}
 
 	// Turn 1: initial context + baseline thinking.
@@ -406,7 +406,8 @@ func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
 		{Role: "system", Content: "sys"},
 		{Role: "user", Content: "u1"},
 	}
-	out1, h, useBase := h.prepare(baseMsgs, chatGPTContextFields{cwd: "cwd-1"}, true, "low", "low")
+	h, useBase = h.prepare(baseMsgs, chatGPTContextFields{cwd: "cwd-1"}, true, "low", "low")
+	out1 := interleaveContext(baseMsgs, nil, "", h.updates)
 	if useBase || len(out1) != 3 || out1[1].Role != "developer" {
 		t.Fatalf("turn 1 = %+v useBase=%v", out1, useBase)
 	}
@@ -416,7 +417,8 @@ func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
 		llm.Message{Role: "assistant", Content: "a1"},
 		llm.Message{Role: "user", Content: "u2"},
 	)
-	out2, h, useBase := h.prepare(turn2Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "high", "low")
+	h, useBase = h.prepare(turn2Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "high", "low")
+	out2 := interleaveContext(turn2Msgs, nil, "", h.updates)
 	if !useBase {
 		t.Fatal("expected useBase=true after mid-conversation thinking change")
 	}
@@ -436,7 +438,8 @@ func TestChatGPTContextPrepareStrictlyAppendOnly(t *testing.T) {
 		llm.Message{Role: "assistant", Content: "a2"},
 		llm.Message{Role: "user", Content: "u3"},
 	)
-	out3, _, useBase := h.prepare(turn3Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "", "low")
+	h, useBase = h.prepare(turn3Msgs, chatGPTContextFields{cwd: "cwd-2"}, true, "", "low")
+	out3 := interleaveContext(turn3Msgs, nil, "", h.updates)
 	if !useBase {
 		t.Fatal("expected useBase=true when defaultThinking is known")
 	}

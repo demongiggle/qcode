@@ -46,9 +46,9 @@ func changedContext(previous, current, cleared string) string {
 // prompt caching. When trackThinking is true (GPT-6+ Responses models), a
 // mid-conversation thinking change appends a RoleConfigurationUpdate item
 // instead of mutating top-level reasoning.effort.
-func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTContextFields, trackThinking bool, currentThinking, defaultThinking string) ([]llm.Message, chatGPTContextHistory, bool) {
+func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTContextFields, trackThinking bool, currentThinking, defaultThinking string) (chatGPTContextHistory, bool) {
 	if len(messages) == 0 {
-		return messages, h, false
+		return h, false
 	}
 	before := len(messages)
 	last := messages[before-1]
@@ -119,25 +119,33 @@ func (h chatGPTContextHistory) prepare(messages []llm.Message, fields chatGPTCon
 		h.lastThinking = ""
 	}
 
-	if len(h.updates) == 0 {
-		return messages, h, useBaselineThinking
-	}
+	return h, useBaselineThinking
+}
 
-	withContext := make([]llm.Message, 0, len(messages)+len(h.updates))
-	update := 0
+// Both histories use durable indices. Merge only after preparation so
+// rebuilding either history cannot shift the other one's insertions.
+func interleaveContext(messages []llm.Message, skills []skillContextInsertion, skillRole string, updates []contextInsertion) []llm.Message {
+	if len(skills)+len(updates) == 0 {
+		return messages
+	}
+	withContext := make([]llm.Message, 0, len(messages)+len(skills)+len(updates))
 	for i := 0; i <= len(messages); i++ {
-		for update < len(h.updates) && h.updates[update].before == i {
-			u := h.updates[update]
+		for len(skills) > 0 && skills[0].before == i {
+			withContext = append(withContext, llm.Message{Role: skillRole, Content: skills[0].text})
+			skills = skills[1:]
+		}
+		for len(updates) > 0 && updates[0].before == i {
+			u := updates[0]
+			updates = updates[1:]
 			if u.reasoningEffort != "" {
 				withContext = append(withContext, llm.Message{Role: llm.RoleConfigurationUpdate, Content: u.reasoningEffort})
 			} else {
 				withContext = append(withContext, llm.Message{Role: "developer", Content: u.text})
 			}
-			update++
 		}
 		if i < len(messages) {
 			withContext = append(withContext, messages[i])
 		}
 	}
-	return withContext, h, useBaselineThinking
+	return withContext
 }

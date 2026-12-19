@@ -182,12 +182,6 @@ func (r *promptRun) deduplicateSkillResult(call llm.ToolCall, execution llm.Tool
 	return execution
 }
 
-// alwaysLoadedSeparator is the legacy delimiter that joined multiple
-// always-loaded skill bodies inside one trust envelope. Modern prompts wrap
-// each always-loaded skill in its own workspace_skill_always envelope so
-// Markdown "---" horizontal rules inside a skill never break deduplication.
-const alwaysLoadedSeparator = "\n\n---\n\n"
-
 // skillTextInHistory reports whether text already exists verbatim in a
 // retained system message, committed mid-conversation skill update, or skill
 // tool result. Tool results and always-loaded blocks are stored trust-wrapped
@@ -224,17 +218,11 @@ func alwaysBlockContains(container, text string) bool {
 	if len(envelopes) == 0 {
 		return container == text
 	}
+	// Older envelopes may contain several bodies, but their separator
+	// is valid Markdown. Reload when a complete match cannot be proved.
 	for _, content := range envelopes {
 		if content == text {
 			return true
-		}
-		// Legacy multi-skill single-envelope compatibility.
-		if strings.Contains(content, alwaysLoadedSeparator) {
-			for _, segment := range strings.Split(content, alwaysLoadedSeparator) {
-				if segment == text {
-					return true
-				}
-			}
 		}
 	}
 	return false

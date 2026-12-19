@@ -245,7 +245,20 @@ func loadByName(root string, customPaths []string, name string) (string, error) 
 		if !dirInfo.IsDir() {
 			continue
 		}
-		path := filepath.Join(base, name, fileName)
+		// Match Discover's DirEntry.IsDir check: a symlink to another
+		// skill directory must not shadow the selected definition.
+		dir := filepath.Join(base, name)
+		entry, err := os.Lstat(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("inspect skill directory %q: %w", name, err)
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, fileName)
 		info, statErr := os.Stat(path)
 		if statErr != nil {
 			if os.IsNotExist(statErr) {
