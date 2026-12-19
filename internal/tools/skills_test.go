@@ -115,3 +115,41 @@ func TestSkillCompanionUsesBaseDirectoryAndExistingApprovals(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillSchemaOmittedWhenNoSkillsSelected(t *testing.T) {
+	root := t.TempDir()
+	selection := skills.NewLazySelection(root)
+	registry, err := NewWithOptions(root, Options{Skills: selection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasSchema := func(list []string, name string) bool {
+		for _, n := range list {
+			if n == name {
+				return true
+			}
+		}
+		return false
+	}
+	enabledNames := func() []string {
+		var out []string
+		for _, s := range registry.EnabledSchemas() {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	if !hasSchema(registry.ToolNames(), "skill") {
+		t.Fatal("skill tool missing from ToolNames")
+	}
+	if hasSchema(enabledNames(), "skill") {
+		t.Fatal("skill schema should be omitted from EnabledSchemas when no skills are selected")
+	}
+	selection.Set([]string{"review"})
+	if !hasSchema(enabledNames(), "skill") {
+		t.Fatal("skill schema should appear in EnabledSchemas when a skill is selected")
+	}
+	selection.Set(nil)
+	if hasSchema(enabledNames(), "skill") {
+		t.Fatal("skill schema should be omitted again when selection is cleared")
+	}
+}

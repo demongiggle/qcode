@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 
 	"qcode/internal/llm"
@@ -159,5 +161,56 @@ func TestCloudRestoreUsesResolvedEndpointAndDropsUnsupportedThinking(t *testing.
 		if bytes.Contains(*a.checkpoint.Load(), []byte("test-restore-credential")) {
 			t.Fatal("credential saved into checkpoint")
 		}
+	}
+}
+
+type refreshableSkillToolset struct {
+	managerToolset
+	bodies   map[string]string
+	warnings []string
+}
+
+func (t *refreshableSkillToolset) SaveTools() json.RawMessage {
+	return json.RawMessage(`{"skills":["live","deleted"],"always":["live","deleted"]}`)
+}
+func (t *refreshableSkillToolset) RestoreTools(json.RawMessage) error { return nil }
+func (t *refreshableSkillToolset) LoadSkill(name string) (string, error) {
+	if body, ok := t.bodies[name]; ok {
+		return body, nil
+	}
+	return "", errors.New("not found on disk")
+}
+func (t *refreshableSkillToolset) AddRestoreWarning(w string) { t.warnings = append(t.warnings, w) }
+func (t *refreshableSkillToolset) RestoreWarnings() []string  { return t.warnings }
+
+func TestRestoreStateRefreshesAlwaysLoadedSkillFromDiskAndWarnsOnMissing(t *testing.T) {
+	p := &skillProvider{}
+	src := New(p, "test", &refreshableSkillToolset{}, trace.New(io.Discard, false), io.Discard, 3)
+	src.setSkillsWithContents(
+		[]prompt.SkillSummary{
+			{Name: "live", Description: "Live skill", AlwaysLoad: true},
+			{Name: "deleted", Description: "Deleted skill", AlwaysLoad: true},
+		},
+		map[string]string{
+			"live":    "Skill context:\nName: live\n\nv1 saved",
+			"deleted": "Skill context:\nName: deleted\n\nsaved fallback",
+		},
+	)
+	data := *src.checkpoint.Load()
+
+	dstTools := &refreshableSkillToolset{bodies: map[string]string{"live": "Skill context:\nName: live\n\nv2 fresh from disk"}}
+	dst := New(p, "test", dstTools, trace.New(io.Discard, false), io.Discard, 3)
+	if err := dst.RestoreState(data); err != nil {
+		t.Fatal(err)
+	}
+	bodies := dst.AlwaysContents()
+	if bodies["live"] != "Skill context:\nName: live\n\nv2 fresh from disk" {
+		t.Fatalf("live always skill not refreshed from disk: %q", bodies["live"])
+	}
+	if bodies["deleted"] != "Skill context:\nName: deleted\n\nsaved fallback" {
+		t.Fatalf("deleted always skill did not fall back to saved copy: %q", bodies["deleted"])
+	}
+	if len(dst.RestoreWarnings()) != 1 || !strings.Contains(dst.RestoreWarnings()[0], "deleted") {
+		t.Fatalf("restore warnings = %v, want warning for deleted skill", dst.RestoreWarnings())
 	}
 }

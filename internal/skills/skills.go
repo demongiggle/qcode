@@ -171,30 +171,106 @@ func (s *Selection) Set(names []string) {
 func (s *Selection) Load(name string) (string, error) {
 	s.mu.RLock()
 	enabled := s.enabled[name]
-	s.mu.RUnlock()
-	if !enabled {
-		return "", fmt.Errorf("skill %q is not enabled for this session", name)
-	}
-	catalog, err := s.catalogForLoad()
-	if err != nil {
-		return "", err
-	}
-	return catalog.Load(name)
-}
-
-func (s *Selection) catalogForLoad() (*Catalog, error) {
-	s.mu.RLock()
 	catalog := s.catalog
 	root := s.root
 	customPaths := append([]string(nil), s.customPaths...)
 	s.mu.RUnlock()
+	if !enabled {
+		return "", fmt.Errorf("skill %q is not enabled for this session", name)
+	}
 	if catalog != nil {
-		return catalog, nil
+		return catalog.Load(name)
 	}
 	if root == "" {
-		return nil, fmt.Errorf("no skills are available")
+		return "", fmt.Errorf("no skills are available")
 	}
-	return Discover(root, customPaths...)
+	return loadByName(root, customPaths, name)
+}
+
+type skillSource struct {
+	base  string
+	label string
+}
+
+func sourceRoots(root string, customPaths ...string) (string, []skillSource, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve workspace: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	// Lower-precedence sources come first so a workspace or configured path
+	// can override a skill installed for the current user.
+	var sources []skillSource
+	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
+		sources = append(sources, skillSource{filepath.Join(home, ".qcode", "skills"), "~/.qcode/skills"})
+	}
+	sources = append(sources,
+		skillSource{filepath.Join(abs, ".agents", "skills"), ".agents/skills"},
+		skillSource{filepath.Join(abs, ".qcode", "skills"), ".qcode/skills"},
+	)
+	for _, configured := range customPaths {
+		configured = strings.TrimSpace(configured)
+		if configured == "" {
+			continue
+		}
+		sources = append(sources, skillSource{resolvePath(abs, configured), configured})
+	}
+	return abs, sources, nil
+}
+
+// loadByName resolves a single skill across roots in reverse precedence order
+// without scanning unrelated skill directories or reading other SKILL.md files.
+func loadByName(root string, customPaths []string, name string) (string, error) {
+	if !validName(name) {
+		return "", fmt.Errorf("unknown skill %q", name)
+	}
+	_, sources, err := sourceRoots(root, customPaths...)
+	if err != nil {
+		return "", err
+	}
+	for i := len(sources) - 1; i >= 0; i-- {
+		base := sources[i].base
+		if resolved, evalErr := filepath.EvalSymlinks(base); evalErr == nil {
+			base = resolved
+		}
+		dirInfo, dirErr := os.Stat(base)
+		if dirErr != nil {
+			if os.IsNotExist(dirErr) {
+				continue
+			}
+			return "", fmt.Errorf("read skills directory %s: %w", sources[i].label, dirErr)
+		}
+		if !dirInfo.IsDir() {
+			continue
+		}
+		path := filepath.Join(base, name, fileName)
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return "", fmt.Errorf("inspect skill %q: %w", name, statErr)
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		resolved, evalErr := filepath.EvalSymlinks(path)
+		if evalErr != nil || !within(base, resolved) {
+			continue
+		}
+		data, readErr := readSkill(resolved)
+		if readErr != nil {
+			return "", fmt.Errorf("read skill %q: %w", name, readErr)
+		}
+		return formatSkillContext(name, resolved, data), nil
+	}
+	return "", fmt.Errorf("unknown skill %q", name)
+}
+
+func formatSkillContext(name, path string, data []byte) string {
+	return fmt.Sprintf("Skill context:\nName: %s\nSKILL.md path: %s\nBase directory: %s\n\n%s", name, path, filepath.Dir(path), data)
 }
 
 // Locations returns the built-in and configured skill directories without
@@ -287,32 +363,9 @@ func Create(root, location, name, content string) (string, error) {
 // skill is a directory containing SKILL.md. Later locations take precedence
 // when multiple locations define the same name.
 func Discover(root string, customPaths ...string) (*Catalog, error) {
-	abs, err := filepath.Abs(root)
+	abs, sources, err := sourceRoots(root, customPaths...)
 	if err != nil {
-		return nil, fmt.Errorf("resolve workspace: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	// Lower-precedence sources come first so a workspace can override a skill
-	// installed for the current user.
-	sources := []struct {
-		base  string
-		label string
-	}{}
-	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
-		sources = append(sources, struct{ base, label string }{filepath.Join(home, ".qcode", "skills"), "~/.qcode/skills"})
-	}
-	sources = append(sources,
-		struct{ base, label string }{filepath.Join(abs, ".agents", "skills"), ".agents/skills"},
-		struct{ base, label string }{filepath.Join(abs, ".qcode", "skills"), ".qcode/skills"},
-	)
-	for _, configured := range customPaths {
-		configured = strings.TrimSpace(configured)
-		if configured == "" {
-			continue
-		}
-		sources = append(sources, struct{ base, label string }{resolvePath(abs, configured), configured})
+		return nil, err
 	}
 	byName := make(map[string]Skill)
 	locations := Locations(abs, customPaths...)
@@ -466,7 +519,7 @@ func (c *Catalog) Load(name string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read skill %q: %w", name, err)
 		}
-		return fmt.Sprintf("Skill context:\nName: %s\nSKILL.md path: %s\nBase directory: %s\n\n%s", skill.Name, path, filepath.Dir(path), data), nil
+		return formatSkillContext(skill.Name, path, data), nil
 	}
 	return "", fmt.Errorf("unknown skill %q", name)
 }

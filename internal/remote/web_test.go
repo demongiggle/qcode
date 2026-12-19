@@ -72,6 +72,7 @@ func TestRemotePageHasCatalogBackedSelectorControls(t *testing.T) {
 	checkAssetFragments(t, "app.css", appCSS, "100dvh", "@media (max-width: 480px)", "grid-template-columns: 1fr")
 	checkAssetFragments(t, "app.js", appJS,
 		"api/v1/catalog", "data.thinking", "Select thinking level", "Select skills",
+		"openSkillList", "off [ ] -> lazy [x] -> always [*]",
 		"Resume session", "Switch agent", "Type to filter", "No matching entries.",
 		"submitSettings", "e.key==='Escape'",
 	)

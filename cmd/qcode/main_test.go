@@ -598,6 +598,41 @@ func TestStartupSkillDataUnionsSelectedAndAutoload(t *testing.T) {
 	}
 }
 
+func TestStartupSkillDataWarnsOnAlwaysLoadDowngrade(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	oversized := strings.Repeat("x", 65*1024)
+	for path, content := range map[string]string{
+		".qcode/skills/good/SKILL.md": "# Good\nValid body",
+		".qcode/skills/huge/SKILL.md": oversized,
+	} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	summaries, bodies, warnings, err := startupSkillDataWithWarnings(root, nil, nil, nil, []string{"good", "huge"}, []string{"good", "huge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]prompt.SkillSummary{}
+	for _, s := range summaries {
+		byName[s.Name] = s
+	}
+	if !byName["good"].AlwaysLoad || bodies["good"] == "" {
+		t.Fatalf("good skill should remain always-loaded: %+v", byName["good"])
+	}
+	if byName["huge"].AlwaysLoad || bodies["huge"] != "" {
+		t.Fatalf("huge skill should downgrade to lazy: %+v", byName["huge"])
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "huge") {
+		t.Fatalf("warnings = %v, want downgrade warning for huge", warnings)
+	}
+}
+
 func TestWithWorkspaceArg(t *testing.T) {
 	tests := []struct {
 		name string

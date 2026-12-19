@@ -86,14 +86,27 @@ func (u *UI) chooseSkills() {
 		summary.AlwaysLoad = alwaysSet[name]
 		summaries = append(summaries, summary)
 	}
-	bodies, bodyErr := u.loadAlwaysBodies(alwaysNames)
-	if bodyErr != nil {
-		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
-		for i := range summaries {
-			summaries[i].AlwaysLoad = false
+	bodies, failedAlways := u.loadAlwaysBodies(alwaysNames)
+	if len(failedAlways) > 0 {
+		failedSet := make(map[string]bool, len(failedAlways))
+		var msgs []string
+		for _, fail := range failedAlways {
+			failedSet[fail.name] = true
+			msgs = append(msgs, fmt.Sprintf("%s (%s)", fail.name, sanitizeDiffLine(fail.err.Error(), "<ESC>")))
 		}
-		alwaysNames = nil
-		bodies = nil
+		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + strings.Join(msgs, "; ") + reset)
+		keptAlways := alwaysNames[:0]
+		for _, name := range alwaysNames {
+			if !failedSet[name] {
+				keptAlways = append(keptAlways, name)
+			}
+		}
+		alwaysNames = keptAlways
+		for i := range summaries {
+			if failedSet[summaries[i].Name] {
+				summaries[i].AlwaysLoad = false
+			}
+		}
 	}
 	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
@@ -119,18 +132,26 @@ func (u *UI) setSkillCommand(fields []string) {
 		u.view.PrintSystemMessage(yellow + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
-	bodies, bodyErr := u.loadAlwaysBodies(alwaysNames)
-	if bodyErr != nil {
-		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + sanitizeDiffLine(bodyErr.Error(), "<ESC>") + reset)
-		for i := range summaries {
-			summaries[i].AlwaysLoad = false
+	bodies, failedAlways := u.loadAlwaysBodies(alwaysNames)
+	if len(failedAlways) > 0 {
+		failedSet := make(map[string]bool, len(failedAlways))
+		var msgs []string
+		for _, fail := range failedAlways {
+			failedSet[fail.name] = true
+			msgs = append(msgs, fmt.Sprintf("%s (%s)", fail.name, sanitizeDiffLine(fail.err.Error(), "<ESC>")))
 		}
-		alwaysNames = nil
-		bodies = nil
-		// Rebuild names from downgraded summaries.
-		names = names[:0]
-		for _, summary := range summaries {
-			names = append(names, summary.Name)
+		u.view.PrintSystemMessage(yellow + "Cannot load always skills, keeping them lazy: " + strings.Join(msgs, "; ") + reset)
+		keptAlways := alwaysNames[:0]
+		for _, name := range alwaysNames {
+			if !failedSet[name] {
+				keptAlways = append(keptAlways, name)
+			}
+		}
+		alwaysNames = keptAlways
+		for i := range summaries {
+			if failedSet[summaries[i].Name] {
+				summaries[i].AlwaysLoad = false
+			}
 		}
 	}
 	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
@@ -193,7 +214,15 @@ func parseSkillToken(raw string) (string, bool) {
 	return token, false
 }
 
-func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, error) {
+type skillBodyFailure struct {
+	name string
+	err  error
+}
+
+// loadAlwaysBodies loads full SKILL.md bodies for always-load skills.
+// On a batch failure with multiple skills, it retries individually so only
+// the failing skill(s) downgrade to lazy instead of all always-load skills.
+func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, []skillBodyFailure) {
 	if len(alwaysNames) == 0 {
 		return nil, nil
 	}
@@ -201,9 +230,35 @@ func (u *UI) loadAlwaysBodies(alwaysNames []string) (map[string]string, error) {
 	loader := u.skills.bodyLoader
 	u.view.mu.Unlock()
 	if loader == nil {
-		return nil, fmt.Errorf("skill body loader is unavailable")
+		err := fmt.Errorf("skill body loader is unavailable")
+		failures := make([]skillBodyFailure, len(alwaysNames))
+		for i, name := range alwaysNames {
+			failures[i] = skillBodyFailure{name: name, err: err}
+		}
+		return nil, failures
 	}
-	return loader(alwaysNames)
+	bodies, err := loader(alwaysNames)
+	if err == nil {
+		return bodies, nil
+	}
+	if len(alwaysNames) == 1 {
+		return nil, []skillBodyFailure{{name: alwaysNames[0], err: err}}
+	}
+	loaded := make(map[string]string, len(alwaysNames))
+	var failures []skillBodyFailure
+	for _, name := range alwaysNames {
+		one, oneErr := loader([]string{name})
+		if oneErr != nil {
+			failures = append(failures, skillBodyFailure{name: name, err: oneErr})
+			continue
+		}
+		if body, ok := one[name]; ok {
+			loaded[name] = body
+		} else {
+			failures = append(failures, skillBodyFailure{name: name, err: fmt.Errorf("missing skill body")})
+		}
+	}
+	return loaded, failures
 }
 
 func (u *UI) applySkillSelection(target settingsTarget, runner Runner, names, always []string, summaries []prompt.SkillSummary, bodies map[string]string) bool {
@@ -579,6 +634,11 @@ func skillLazyTokens(skill prompt.SkillSummary) int {
 	return skillTokensForBytes(prompt.CatalogCharEstimate(skill))
 }
 
+func skillSelectionTokens(selectedSummaries []prompt.SkillSummary) (must, lazy int) {
+	alwaysBytes, lazyBytes, _ := prompt.ContextEstimates(prompt.System, selectedSummaries)
+	return skillTokensForBytes(alwaysBytes), skillTokensForBytes(lazyBytes)
+}
+
 // skillContextSourceFromRunner snapshots total-context inputs from the active
 // runner. Other (conversation/tools/learning) is derived as used - (sys +
 // current must + current lazy) so toggling in the picker moves free, not
@@ -600,13 +660,7 @@ func skillContextSourceFromRunner(runner any, skills []prompt.SkillSummary) skil
 	usedCurrent := total * (100 - remaining) / 100
 	var mustCurrent, lazyCurrent int
 	if selRunner, ok := runner.(selectedSkillsRunner); ok {
-		for _, skill := range selRunner.SelectedSkills() {
-			if skill.AlwaysLoad {
-				mustCurrent += skillMustTokens(skill)
-				continue
-			}
-			lazyCurrent += skillLazyTokens(skill)
-		}
+		mustCurrent, lazyCurrent = skillSelectionTokens(selRunner.SelectedSkills())
 		_ = skills
 	}
 	other := usedCurrent - sys - mustCurrent - lazyCurrent
@@ -620,14 +674,7 @@ func skillContextSourceFromRunner(runner any, skills []prompt.SkillSummary) skil
 }
 
 func skillBreakdownForSelected(selectedSummaries []prompt.SkillSummary, src skillContextSource) skillContextBreakdown {
-	var must, lazy int
-	for _, skill := range selectedSummaries {
-		if skill.AlwaysLoad {
-			must += skillMustTokens(skill)
-			continue
-		}
-		lazy += skillLazyTokens(skill)
-	}
+	must, lazy := skillSelectionTokens(selectedSummaries)
 	if !src.known {
 		sum := src.sys + must + lazy
 		return skillContextBreakdown{sys: src.sys, must: must, lazy: lazy, total: sum, used: sum}

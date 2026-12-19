@@ -497,6 +497,61 @@ function agents(){return snapshot&&snapshot.runtime&&snapshot.runtime.agents||sn
 function activeModel(){const item=agents().find(x=>x.id===active)||agents().find(x=>x.id===(snapshot&&snapshot.presentation&&snapshot.presentation.active));return item&&item.model||''}
 function selectorItem(label,value,current=false){return{label:String(label||value),value:String(value),current:!!current}}
 function openList(title,help,items,selected,multi,apply){command.dataset.agent=active;command.replaceChildren();command.className='command-panel open';const heading=document.createElement('div');heading.className='command-title';heading.textContent=title;const hint=document.createElement('div');hint.className='command-help';hint.textContent=help;const filter=document.createElement('input');filter.placeholder='Type to filter';filter.autocomplete='off';const list=document.createElement('div');list.className='selector-list';const chosen=new Set(selected||[]);const draw=()=>{list.replaceChildren();const query=filter.value.trim().toLowerCase();const matches=items.filter(item=>item.label.toLowerCase().includes(query));if(!matches.length){const empty=document.createElement('div');empty.className='selector-empty';empty.textContent=query?'No matching entries.':'No entries available.';list.append(empty);return}for(const item of matches){const button=document.createElement('button');button.type='button';button.className='cancel';const label=document.createElement('span');label.textContent=(chosen.has(item.value)?(multi?'[x] ':'> '):(multi?'[ ] ':'  '))+item.label;button.append(label);if(item.current){const badge=document.createElement('span');badge.className='selector-current';badge.textContent='Current';button.append(badge)}button.onclick=()=>{if(multi){if(chosen.has(item.value))chosen.delete(item.value);else chosen.add(item.value)}else{chosen.clear();chosen.add(item.value)}draw()};list.append(button)}};const actions=document.createElement('div');actions.className='command-actions';const ok=document.createElement('button');ok.textContent='Apply';const cancel=document.createElement('button');cancel.className='cancel';cancel.type='button';cancel.textContent='Cancel';const commit=()=>{const values=[...chosen];closeCommand();apply(values)};ok.onclick=commit;cancel.onclick=closeCommand;filter.oninput=draw;filter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeCommand()}if(e.key==='Enter'){e.preventDefault();commit()}};actions.append(ok,cancel);command.append(heading,hint,filter,list,actions);draw();filter.focus()}
+function openSkillList(title,help,skills,apply){
+  command.dataset.agent=active;
+  command.replaceChildren();
+  command.className='command-panel open';
+  const heading=document.createElement('div');heading.className='command-title';heading.textContent=title;
+  const hint=document.createElement('div');hint.className='command-help';hint.textContent=help;
+  const filter=document.createElement('input');filter.placeholder='Type to filter';filter.autocomplete='off';
+  const list=document.createElement('div');list.className='selector-list';
+  const modes=new Map();
+  for(const s of skills){
+    if(s.selected)modes.set(s.name,s.always?2:1);
+  }
+  const draw=()=>{
+    list.replaceChildren();
+    const query=filter.value.trim().toLowerCase();
+    const matches=skills.filter(s=>(s.name+' '+(s.description||'')).toLowerCase().includes(query));
+    if(!matches.length){
+      const empty=document.createElement('div');empty.className='selector-empty';empty.textContent=query?'No matching entries.':'No entries available.';list.append(empty);return;
+    }
+    for(const s of matches){
+      const mode=modes.get(s.name)||0;
+      const box=mode===2?'[*] ':mode===1?'[x] ':'[ ] ';
+      const modeTag=mode===2?(s.autoload?' (auto-always)':' (always)'):(s.autoload?' (auto)':'');
+      const button=document.createElement('button');button.type='button';button.className='cancel';
+      const label=document.createElement('span');
+      label.textContent=box+s.name+(s.description?' — '+s.description:'')+modeTag;
+      button.append(label);
+      button.onclick=()=>{
+        const next=(mode+1)%3;
+        if(next===0)modes.delete(s.name);else modes.set(s.name,next);
+        draw();
+      };
+      list.append(button);
+    }
+  };
+  const actions=document.createElement('div');actions.className='command-actions';
+  const ok=document.createElement('button');ok.textContent='Apply';
+  const cancel=document.createElement('button');cancel.className='cancel';cancel.type='button';cancel.textContent='Cancel';
+  const commit=()=>{
+    const values=[];
+    for(const s of skills){
+      const mode=modes.get(s.name)||0;
+      if(mode===2)values.push(s.name+'!');
+      else if(mode===1)values.push(s.name);
+    }
+    closeCommand();
+    apply(values);
+  };
+  ok.onclick=commit;cancel.onclick=closeCommand;filter.oninput=draw;
+  filter.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeCommand()}if(e.key==='Enter'){e.preventDefault();commit()}};
+  actions.append(ok,cancel);
+  command.append(heading,hint,filter,list,actions);
+  draw();
+  filter.focus();
+}
 let modelChoiceRequest=0;
 async function chooseModel(data,kind,model,target,label){
   let thinking=data.thinking&&data.thinking[model];
@@ -552,11 +607,8 @@ async function openCatalogSelector(kind,line){
     }
     if(kind==='skill'){
       const skills=data.skills||[];
-      const items=skills.map(x=>selectorItem(x.name+(x.description?' — '+x.description:''),x.name));
-      const selected=skills.filter(x=>x.selected).map(x=>x.name);
-      const always=new Set(skills.filter(x=>x.always).map(x=>x.name));
-      openList('Select skills'+label,'Choose the enabled workspace skills.',items,selected,true,v=>{
-        submitSettings(target,{skills:v.map(name=>always.has(name)?name+'!':name)});
+      openSkillList('Select skills'+label,'Click to cycle: off [ ] -> lazy [x] -> always [*].',skills,v=>{
+        submitSettings(target,{skills:v});
       });
       return;
     }

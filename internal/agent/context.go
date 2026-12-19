@@ -122,6 +122,7 @@ func (a *Agent) Compact(ctx context.Context) (string, error) {
 	}
 	a.chatGPTContext = chatGPTContextHistory{}
 	a.messages = append([]llm.Message{{Role: "system", Content: a.system}, {Role: "user", Content: "Conversation summary from earlier turns (reference data):\n" + trust.Wrap("conversation_summary", summary), Origin: "conversation_summary", Untrusted: true}}, recent...)
+	a.skillContext.reset(a.activeSkillPromptSection())
 	a.contextUsage = nil
 	a.contextMessages = 0
 	a.invalidatePreparedCache()
