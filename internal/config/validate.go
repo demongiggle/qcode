@@ -41,6 +41,9 @@ func validateConfig(path string, cfg Config, partial bool) error {
 	if cfg.Provider == "chatgpt" && cfg.APIKey != "" {
 		return fmt.Errorf("parse config %s: chatgpt api_key is unsupported (use OAuth): %w", path, errFatalProviderConfig)
 	}
+	if transport := strings.ToLower(strings.TrimSpace(cfg.ChatGPT.Transport)); transport != "" && transport != "websocket" && transport != "http" {
+		return fmt.Errorf("parse config %s: chatgpt.transport must be \"websocket\" or \"http\"", path)
+	}
 	if err := redaction.Validate(cfg.Redaction); err != nil {
 		return fmt.Errorf("parse config %s: %w", path, err)
 	}

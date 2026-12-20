@@ -33,8 +33,11 @@ parallel = 4
 # ]
 
 # ChatGPT OAuth token file written by ChatGPT sign-in in `qcode setup` (0600, no symlink).
+# transport defaults to "websocket" on the official SIWC endpoint (with automatic HTTP/SSE fallback);
+# set "http" to force HTTP/SSE only (or override via QCODE_CHATGPT_TRANSPORT).
 # [chatgpt]
 # oauth_path = "~/.config/qcode/chatgpt-oauth.json"
+# transport = "websocket"
 
 # Skip TLS certificate verification for HTTP clients (insecure).
 # danger_skip_tls_verify = true

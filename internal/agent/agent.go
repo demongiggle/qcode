@@ -71,6 +71,7 @@ type Agent struct {
 // releaseContext runs only after the runner returns (or while it is idle).
 // Journal records live in the manager and are deliberately retained.
 func (a *Agent) releaseContext() {
+	closeLLMProvider(a.provider)
 	a.messages = nil
 	a.chatGPTContext = chatGPTContextHistory{}
 	a.skillContext = skillContextHistory{}

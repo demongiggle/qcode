@@ -340,3 +340,22 @@ func TestLoadMergesChatGPTOAuthPath(t *testing.T) {
 		t.Fatalf("oauth_path = %q, want high override", cfg.ChatGPT.OAuthPath)
 	}
 }
+
+func TestLoadMergesAndValidatesChatGPTTransport(t *testing.T) {
+	dir := t.TempDir()
+	high := writeConfig(t, dir, "high.toml", "[chatgpt]\ntransport = \"HTTP\"\n")
+	low := writeConfig(t, dir, "low.toml", "provider = \"chatgpt\"\n[chatgpt]\ntransport = \"websocket\"\n")
+	cfg, _, diagnostics := load([]string{high, low})
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %v", diagnostics)
+	}
+	if cfg.ChatGPT.Transport != "http" {
+		t.Fatalf("transport = %q, want http override", cfg.ChatGPT.Transport)
+	}
+
+	bad := writeConfig(t, dir, "bad.toml", "[chatgpt]\ntransport = \"grpc\"\n")
+	_, _, badDiags := load([]string{bad})
+	if len(badDiags) != 1 || !strings.Contains(badDiags[0].Error(), "chatgpt.transport") {
+		t.Fatalf("bad diagnostics = %v, want chatgpt.transport error", badDiags)
+	}
+}

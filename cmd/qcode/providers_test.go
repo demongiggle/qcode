@@ -665,3 +665,24 @@ func TestPrepareWithThinkingLoadsLiveOllamaMetadata(t *testing.T) {
 		t.Fatalf("show requests = %d, want 2", showRequests)
 	}
 }
+
+func TestProviderBuilderChatGPTTransportWiring(t *testing.T) {
+	policy, _ := redaction.New(redaction.Config{}, nil)
+	builder := &providerBuilder{
+		config: config.Config{
+			ChatGPT: config.ChatGPT{Transport: "http"},
+		},
+		policy: policy,
+	}
+	desc := llm.DescribeProvider("chatgpt")
+
+	t.Setenv("QCODE_CHATGPT_TRANSPORT", "")
+	if got := builder.connection("chatgpt", desc, nil).ChatGPTTransport; got != "http" {
+		t.Fatalf("config transport = %q, want http", got)
+	}
+
+	t.Setenv("QCODE_CHATGPT_TRANSPORT", "websocket")
+	if got := builder.connection("chatgpt", desc, nil).ChatGPTTransport; got != "websocket" {
+		t.Fatalf("env override transport = %q, want websocket", got)
+	}
+}

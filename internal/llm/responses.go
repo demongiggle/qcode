@@ -679,56 +679,309 @@ func (e *ResponsesFailedError) Error() string {
 	return "Responses: " + e.Message
 }
 
-func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, error) {
-	result := Message{Role: "assistant"}
-	// Usage snapshots are cumulative: each completed event carries the
-	// latest totals for the fields it reports. Merge by presence and
-	// validate once at the end so a later snapshot missing a field never
-	// erases earlier values.
-	accumulated := &Usage{}
-	var completedOutput []json.RawMessage
-	var responseID, createdID string
-	var diagnostics *ResponsesCacheDiagnostics
-	completed := false
-	var partials responsesCalls
-	var argumentsErr error
-	refusalBytes := map[responsesContentIndex]int{}
-	finalize := func() Response {
-		if len(completedOutput) > 0 {
-			streamed := len(result.Content)
-			responsesCompletedOutput(&result, completedOutput, &partials, refusalBytes)
-			if onText != nil && len(result.Content) > streamed {
-				onText(StreamEvent{Kind: StreamOutput, Text: result.Content[streamed:]})
-			}
-		}
-		sort.SliceStable(partials, func(i, j int) bool { return partials[i].index < partials[j].index })
-		for _, part := range partials {
-			if part.name == "" {
-				continue
-			}
-			arguments := json.RawMessage(part.arguments())
-			if !json.Valid(arguments) {
-				argumentsErr = fmt.Errorf("Responses: invalid arguments for tool %q", part.name)
-				continue
-			}
-			result.ToolCalls = append(result.ToolCalls, ToolCall{ID: part.id, Name: part.name, Arguments: arguments})
-			if len(completedOutput) > 0 && !part.replayed {
-				// A sparse completed snapshot can omit a streamed call. Keep it
-				// paired with its tool result when replaying the raw output.
-				item := map[string]string{"type": "function_call", "call_id": part.id, "name": part.name, "arguments": string(arguments)}
-				if part.itemID != "" {
-					item["id"] = part.itemID
-				}
-				raw, _ := json.Marshal(item)
-				completedOutput = append(completedOutput, raw)
-			}
-		}
-		if len(completedOutput) > 0 {
-			result.ReasoningDetails, _ = json.Marshal(completedOutput)
-			result.ReplayProtocol = openCodeGoResponsesRoute
-		}
-		return Response{Message: result, Usage: NormalizeUsage(accumulated), ResponseID: responseID, CacheDiagnostics: diagnostics}
+type responsesEventParser struct {
+	onText          StreamCallback
+	result          Message
+	accumulated     *Usage
+	completedOutput []json.RawMessage
+	doneItems       []json.RawMessage
+	responseID      string
+	createdID       string
+	diagnostics     *ResponsesCacheDiagnostics
+	completed       bool
+	partials        responsesCalls
+	argumentsErr    error
+	refusalBytes    map[responsesContentIndex]int
+}
+
+func newResponsesEventParser(onText StreamCallback) *responsesEventParser {
+	return &responsesEventParser{
+		onText:       onText,
+		result:       Message{Role: "assistant"},
+		accumulated:  &Usage{},
+		refusalBytes: map[responsesContentIndex]int{},
 	}
+}
+
+func (p *responsesEventParser) effectiveOutput() []json.RawMessage {
+	if len(p.completedOutput) > 0 {
+		return p.completedOutput
+	}
+	return p.doneItems
+}
+
+func (p *responsesEventParser) finalize() Response {
+	output := p.effectiveOutput()
+	if len(output) > 0 {
+		streamed := len(p.result.Content)
+		responsesCompletedOutput(&p.result, output, &p.partials, p.refusalBytes)
+		if p.onText != nil && len(p.result.Content) > streamed {
+			p.onText(StreamEvent{Kind: StreamOutput, Text: p.result.Content[streamed:]})
+		}
+	}
+	sort.SliceStable(p.partials, func(i, j int) bool { return p.partials[i].index < p.partials[j].index })
+	for _, part := range p.partials {
+		if part.name == "" {
+			continue
+		}
+		arguments := json.RawMessage(part.arguments())
+		if !json.Valid(arguments) {
+			p.argumentsErr = fmt.Errorf("Responses: invalid arguments for tool %q", part.name)
+			continue
+		}
+		p.result.ToolCalls = append(p.result.ToolCalls, ToolCall{ID: part.id, Name: part.name, Arguments: arguments})
+		if len(output) > 0 && !part.replayed {
+			// A sparse completed snapshot can omit a streamed call. Keep it
+			// paired with its tool result when replaying the raw output.
+			item := map[string]string{"type": "function_call", "call_id": part.id, "name": part.name, "arguments": string(arguments)}
+			if part.itemID != "" {
+				item["id"] = part.itemID
+			}
+			raw, _ := json.Marshal(item)
+			output = append(output, raw)
+		}
+	}
+	if len(output) > 0 {
+		p.result.ReasoningDetails, _ = json.Marshal(output)
+		p.result.ReplayProtocol = openCodeGoResponsesRoute
+	}
+	return Response{Message: p.result, Usage: NormalizeUsage(p.accumulated), ResponseID: p.responseID, CacheDiagnostics: p.diagnostics}
+}
+
+// feed processes one Responses JSON event payload (from SSE data: or a
+// WebSocket text frame). It returns terminal=true once a terminal event or
+// error ends the response.
+func (p *responsesEventParser) feed(data []byte) (terminal bool, err error) {
+	var event struct {
+		Type         string          `json:"type"`
+		Delta        string          `json:"delta"`
+		Text         string          `json:"text"`
+		Refusal      string          `json:"refusal"`
+		Arguments    string          `json:"arguments"`
+		ItemID       string          `json:"item_id"`
+		CallID       string          `json:"call_id"`
+		OutputIndex  *int            `json:"output_index"`
+		ContentIndex int             `json:"content_index"`
+		RawItem      json.RawMessage `json:"item"`
+		Response     struct {
+			ID     string            `json:"id"`
+			Output []json.RawMessage `json:"output"`
+			// Captured raw so malformed usage metadata cannot break
+			// text generation; it is decoded leniently per snapshot.
+			// responsesUsageWire stays private: wire JSON is never
+			// decoded directly into the normalized Usage contract.
+			Usage             json.RawMessage `json:"usage"`
+			Diagnostics       json.RawMessage `json:"prompt_cache_diagnostics"`
+			Status            string          `json:"status"`
+			IncompleteDetails *struct {
+				Reason string `json:"reason"`
+			} `json:"incomplete_details"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Message string `json:"message"`
+		Error   *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(data, &event); err != nil {
+		return true, fmt.Errorf("decode Responses stream: %w", err)
+	}
+	if event.Error != nil {
+		return true, fmt.Errorf("Responses: %s", event.Error.Message)
+	}
+	if event.Type == "error" {
+		if event.Message == "" {
+			return true, fmt.Errorf("Responses: stream error")
+		}
+		return true, fmt.Errorf("Responses: %s", event.Message)
+	}
+	if event.Type == "response.failed" || event.Type == "response.incomplete" || event.Type == "response.cancelled" {
+		// Bare terminal events carry id/output/usage/diagnostics on the
+		// event itself (unlike response.completed). Merge them before
+		// finalizing so the partial preserves billed usage and any
+		// output the server attached to the terminal event.
+		if event.Response.ID != "" {
+			p.responseID = event.Response.ID
+		}
+		if len(event.Response.Usage) != 0 {
+			var wire responsesUsageWire
+			if err := json.Unmarshal(event.Response.Usage, &wire); err == nil {
+				wire.mergeInto(p.accumulated)
+			}
+		}
+		if len(event.Response.Diagnostics) != 0 && string(event.Response.Diagnostics) != "null" {
+			var wire responsesDiagnosticsWire
+			if err := json.Unmarshal(event.Response.Diagnostics, &wire); err == nil {
+				if diag := wire.toPublic(); diag != nil {
+					p.diagnostics = diag
+				}
+			}
+		}
+		if len(event.Response.Output) > 0 {
+			p.completedOutput = event.Response.Output
+		}
+	}
+	if event.Type == "response.failed" {
+		msg := ""
+		if event.Response.Error != nil {
+			msg = event.Response.Error.Message
+		}
+		partial := p.finalize()
+		return true, &ResponsesFailedError{Message: msg, Response: partial}
+	}
+	if event.Type == "response.cancelled" {
+		partial := p.finalize()
+		return true, &ResponsesFailedError{Message: "response cancelled", Response: partial}
+	}
+	if event.Type == "response.incomplete" {
+		reason := ""
+		if event.Response.IncompleteDetails != nil {
+			reason = event.Response.IncompleteDetails.Reason
+		}
+		if reason == "" && event.IncompleteDetails != nil {
+			reason = event.IncompleteDetails.Reason
+		}
+		partial := p.finalize()
+		return true, &ResponsesIncompleteError{Reason: reason, Response: partial}
+	}
+	// An absent output index does not identify slot zero.
+	outputIndex := -1
+	if event.OutputIndex != nil {
+		outputIndex = *event.OutputIndex
+	}
+	switch event.Type {
+	case "response.created":
+		// Some streams identify the response only when it opens. The
+		// completed event must arrive before it can become a baseline.
+		p.createdID = event.Response.ID
+	case "response.output_text.delta":
+		p.result.Content += event.Delta
+		if p.onText != nil {
+			p.onText(StreamEvent{Kind: StreamOutput, Text: event.Delta})
+		}
+	case "response.output_text.done":
+		if event.Text != "" && !strings.Contains(p.result.Content, event.Text) {
+			// Done carries the full text; delta already streamed it, so
+			// only fill when delta path produced nothing (defensive).
+			if p.result.Content == "" {
+				p.result.Content = event.Text
+			}
+		}
+	case "response.refusal.delta", "response.refusal.done":
+		index := responsesContentIndex{max(outputIndex, 0), event.ContentIndex}
+		text := event.Delta
+		if event.Type == "response.refusal.done" && len(event.Refusal) > p.refusalBytes[index] {
+			text = event.Refusal[p.refusalBytes[index]:]
+		}
+		if text != "" {
+			p.refusalBytes[index] += len(text)
+			p.result.Content += text
+			if p.onText != nil {
+				p.onText(StreamEvent{Kind: StreamOutput, Text: text})
+			}
+		}
+	case "response.reasoning_summary_text.delta":
+		p.result.Thinking += event.Delta
+		if p.onText != nil {
+			p.onText(StreamEvent{Kind: StreamThinking, Text: event.Delta})
+		}
+	case "response.reasoning_summary_text.done":
+		if event.Text != "" && p.result.Thinking == "" {
+			p.result.Thinking = event.Text
+		}
+	case "response.output_item.added", "response.output_item.done":
+		if len(event.RawItem) > 0 && string(event.RawItem) != "null" {
+			var item struct {
+				ID        string `json:"id"`
+				Type      string `json:"type"`
+				CallID    string `json:"call_id"`
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}
+			if json.Unmarshal(event.RawItem, &item) == nil {
+				if event.Type == "response.output_item.done" {
+					p.doneItems = append(p.doneItems, append(json.RawMessage(nil), event.RawItem...))
+				}
+				if item.Type == "function_call" {
+					part := p.partials.resolve(outputIndex, item.ID, item.CallID)
+					if item.Name != "" {
+						part.name = item.Name
+					}
+					if event.Type == "response.output_item.done" {
+						part.snapshot(item.Arguments)
+					} else if part.streamed == "" && !emptyResponsesArgs(item.Arguments) {
+						part.streamed = item.Arguments
+					}
+				}
+			}
+		}
+	case "response.function_call_arguments.delta":
+		part := p.partials.resolve(outputIndex, event.ItemID, event.CallID)
+		part.streamed += event.Delta
+	case "response.function_call_arguments.done":
+		args := event.Arguments
+		if args == "" {
+			args = event.Text
+		}
+		p.partials.resolve(outputIndex, event.ItemID, event.CallID).snapshot(args)
+	case "response.completed":
+		p.completed = true
+		p.completedOutput = event.Response.Output
+		if event.Response.ID != "" {
+			p.responseID = event.Response.ID
+		} else if p.responseID == "" {
+			p.responseID = p.createdID
+		}
+		if len(event.Response.Usage) != 0 {
+			var wire responsesUsageWire
+			if err := json.Unmarshal(event.Response.Usage, &wire); err == nil {
+				wire.mergeInto(p.accumulated)
+			}
+		}
+		if len(event.Response.Diagnostics) != 0 && string(event.Response.Diagnostics) != "null" {
+			var wire responsesDiagnosticsWire
+			if err := json.Unmarshal(event.Response.Diagnostics, &wire); err == nil {
+				if diag := wire.toPublic(); diag != nil {
+					p.diagnostics = diag
+				}
+			}
+		}
+		if event.Response.Status == "incomplete" {
+			reason := ""
+			if event.Response.IncompleteDetails != nil {
+				reason = event.Response.IncompleteDetails.Reason
+			}
+			partial := p.finalize()
+			return true, &ResponsesIncompleteError{Reason: reason, Response: partial}
+		}
+		if event.Response.Status == "failed" {
+			msg := ""
+			if event.Response.Error != nil {
+				msg = event.Response.Error.Message
+			}
+			partial := p.finalize()
+			return true, &ResponsesFailedError{Message: msg, Response: partial}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (p *responsesEventParser) finish() (Response, error) {
+	if !p.completed {
+		return p.finalize(), fmt.Errorf("Responses stream ended before completion: %w", io.ErrUnexpectedEOF)
+	}
+	resp := p.finalize()
+	return resp, p.argumentsErr
+}
+
+func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, error) {
+	parser := newResponsesEventParser(onText)
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
@@ -743,222 +996,22 @@ func parseResponsesStream(reader io.Reader, onText StreamCallback) (Response, er
 		if data == "[DONE]" {
 			break
 		}
-		var event struct {
-			Type         string `json:"type"`
-			Delta        string `json:"delta"`
-			Text         string `json:"text"`
-			Refusal      string `json:"refusal"`
-			Arguments    string `json:"arguments"`
-			ItemID       string `json:"item_id"`
-			CallID       string `json:"call_id"`
-			OutputIndex  *int   `json:"output_index"`
-			ContentIndex int    `json:"content_index"`
-			Item         struct {
-				ID        string `json:"id"`
-				Type      string `json:"type"`
-				CallID    string `json:"call_id"`
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			} `json:"item"`
-			Response struct {
-				ID     string            `json:"id"`
-				Output []json.RawMessage `json:"output"`
-				// Captured raw so malformed usage metadata cannot break
-				// text generation; it is decoded leniently per snapshot.
-				// responsesUsageWire stays private: wire JSON is never
-				// decoded directly into the normalized Usage contract.
-				Usage             json.RawMessage `json:"usage"`
-				Diagnostics       json.RawMessage `json:"prompt_cache_diagnostics"`
-				Status            string          `json:"status"`
-				IncompleteDetails *struct {
-					Reason string `json:"reason"`
-				} `json:"incomplete_details"`
-				Error *struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			} `json:"response"`
-			IncompleteDetails *struct {
-				Reason string `json:"reason"`
-			} `json:"incomplete_details"`
-			Message string `json:"message"`
-			Error   *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(data), &event); err != nil {
-			return finalize(), fmt.Errorf("decode Responses stream: %w", err)
-		}
-		if event.Error != nil {
-			partial := finalize()
-			return partial, fmt.Errorf("Responses: %s", event.Error.Message)
-		}
-		if event.Type == "error" {
-			partial := finalize()
-			if event.Message == "" {
-				return partial, fmt.Errorf("Responses: stream error")
+		if _, err := parser.feed([]byte(data)); err != nil {
+			var failed *ResponsesFailedError
+			var incomplete *ResponsesIncompleteError
+			if errors.As(err, &failed) {
+				return failed.Response, err
 			}
-			return partial, fmt.Errorf("Responses: %s", event.Message)
-		}
-		if event.Type == "response.failed" || event.Type == "response.incomplete" {
-			// Bare terminal events carry id/output/usage/diagnostics on the
-			// event itself (unlike response.completed). Merge them before
-			// finalizing so the partial preserves billed usage and any
-			// output the server attached to the terminal event.
-			if event.Response.ID != "" {
-				responseID = event.Response.ID
+			if errors.As(err, &incomplete) {
+				return incomplete.Response, err
 			}
-			if len(event.Response.Usage) != 0 {
-				var wire responsesUsageWire
-				if err := json.Unmarshal(event.Response.Usage, &wire); err == nil {
-					wire.mergeInto(accumulated)
-				}
-			}
-			if len(event.Response.Diagnostics) != 0 && string(event.Response.Diagnostics) != "null" {
-				var wire responsesDiagnosticsWire
-				if err := json.Unmarshal(event.Response.Diagnostics, &wire); err == nil {
-					if diag := wire.toPublic(); diag != nil {
-						diagnostics = diag
-					}
-				}
-			}
-			if len(event.Response.Output) > 0 {
-				completedOutput = event.Response.Output
-			}
-		}
-		if event.Type == "response.failed" {
-			msg := ""
-			if event.Response.Error != nil {
-				msg = event.Response.Error.Message
-			}
-			partial := finalize()
-			return partial, &ResponsesFailedError{Message: msg, Response: partial}
-		}
-		if event.Type == "response.incomplete" {
-			reason := ""
-			if event.Response.IncompleteDetails != nil {
-				reason = event.Response.IncompleteDetails.Reason
-			}
-			if reason == "" && event.IncompleteDetails != nil {
-				reason = event.IncompleteDetails.Reason
-			}
-			partial := finalize()
-			return partial, &ResponsesIncompleteError{Reason: reason, Response: partial}
-		}
-		// An absent output index does not identify slot zero.
-		outputIndex := -1
-		if event.OutputIndex != nil {
-			outputIndex = *event.OutputIndex
-		}
-		switch event.Type {
-		case "response.created":
-			// Some streams identify the response only when it opens. The
-			// completed event must arrive before it can become a baseline.
-			createdID = event.Response.ID
-		case "response.output_text.delta":
-			result.Content += event.Delta
-			if onText != nil {
-				onText(StreamEvent{Kind: StreamOutput, Text: event.Delta})
-			}
-		case "response.output_text.done":
-			if event.Text != "" && !strings.Contains(result.Content, event.Text) {
-				// Done carries the full text; delta already streamed it, so
-				// only fill when delta path produced nothing (defensive).
-				if result.Content == "" {
-					result.Content = event.Text
-				}
-			}
-		case "response.refusal.delta", "response.refusal.done":
-			index := responsesContentIndex{max(outputIndex, 0), event.ContentIndex}
-			text := event.Delta
-			if event.Type == "response.refusal.done" && len(event.Refusal) > refusalBytes[index] {
-				text = event.Refusal[refusalBytes[index]:]
-			}
-			if text != "" {
-				refusalBytes[index] += len(text)
-				result.Content += text
-				if onText != nil {
-					onText(StreamEvent{Kind: StreamOutput, Text: text})
-				}
-			}
-		case "response.reasoning_summary_text.delta":
-			result.Thinking += event.Delta
-			if onText != nil {
-				onText(StreamEvent{Kind: StreamThinking, Text: event.Delta})
-			}
-		case "response.reasoning_summary_text.done":
-			if event.Text != "" && result.Thinking == "" {
-				result.Thinking = event.Text
-			}
-		case "response.output_item.added", "response.output_item.done":
-			if event.Item.Type == "function_call" {
-				part := partials.resolve(outputIndex, event.Item.ID, event.Item.CallID)
-				if event.Item.Name != "" {
-					part.name = event.Item.Name
-				}
-				if event.Type == "response.output_item.done" {
-					part.snapshot(event.Item.Arguments)
-				} else if part.streamed == "" && !emptyResponsesArgs(event.Item.Arguments) {
-					part.streamed = event.Item.Arguments
-				}
-			}
-		case "response.function_call_arguments.delta":
-			part := partials.resolve(outputIndex, event.ItemID, event.CallID)
-			part.streamed += event.Delta
-		case "response.function_call_arguments.done":
-			args := event.Arguments
-			if args == "" {
-				args = event.Text
-			}
-			partials.resolve(outputIndex, event.ItemID, event.CallID).snapshot(args)
-		case "response.completed":
-			completed = true
-			completedOutput = event.Response.Output
-			if event.Response.ID != "" {
-				responseID = event.Response.ID
-			} else if responseID == "" {
-				responseID = createdID
-			}
-			if len(event.Response.Usage) != 0 {
-				var wire responsesUsageWire
-				if err := json.Unmarshal(event.Response.Usage, &wire); err == nil {
-					wire.mergeInto(accumulated)
-				}
-			}
-			if len(event.Response.Diagnostics) != 0 && string(event.Response.Diagnostics) != "null" {
-				var wire responsesDiagnosticsWire
-				if err := json.Unmarshal(event.Response.Diagnostics, &wire); err == nil {
-					if diag := wire.toPublic(); diag != nil {
-						diagnostics = diag
-					}
-				}
-			}
-			if event.Response.Status == "incomplete" {
-				reason := ""
-				if event.Response.IncompleteDetails != nil {
-					reason = event.Response.IncompleteDetails.Reason
-				}
-				partial := finalize()
-				return partial, &ResponsesIncompleteError{Reason: reason, Response: partial}
-			}
-			if event.Response.Status == "failed" {
-				msg := ""
-				if event.Response.Error != nil {
-					msg = event.Response.Error.Message
-				}
-				partial := finalize()
-				return partial, &ResponsesFailedError{Message: msg, Response: partial}
-			}
+			return parser.finalize(), err
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		partial := finalize()
-		return partial, err
+		return parser.finalize(), err
 	}
-	if !completed {
-		return finalize(), fmt.Errorf("Responses stream ended before completion: %w", io.ErrUnexpectedEOF)
-	}
-	resp := finalize()
-	return resp, argumentsErr
+	return parser.finish()
 }
 
 func responsesCompletedOutput(result *Message, output []json.RawMessage, partials *responsesCalls, refusalBytes map[responsesContentIndex]int) {

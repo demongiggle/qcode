@@ -21,6 +21,8 @@ require (
 	mvdan.cc/sh/v3 v3.10.0
 )
 
+require github.com/coder/websocket v1.8.13
+
 require (
 	github.com/google/jsonschema-go v0.3.0 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.0.0

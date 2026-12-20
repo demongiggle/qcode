@@ -879,6 +879,13 @@ func (m *AgentManager) Shutdown() {
 		m.mu.Unlock()
 		m.cancel()
 		m.wg.Wait()
+		m.mu.Lock()
+		for _, s := range m.sessions {
+			if s.runner != nil {
+				closeLLMProvider(s.runner.provider)
+			}
+		}
+		m.mu.Unlock()
 		close(m.events)
 	})
 }

@@ -46,6 +46,7 @@ type chatGPTProvider struct {
 	baseURL         string
 	tokensPath      string
 	client          HTTPDoer
+	ws              *chatGPTWSTransport
 	registerSecrets func(...string)
 	thinkingMu      sync.RWMutex
 	thinkingModels  map[string]ThinkingCapability
@@ -60,6 +61,7 @@ var (
 	_ ThinkingProvider      = (*chatGPTProvider)(nil)
 	_ ConfigUpdateProvider  = (*chatGPTProvider)(nil)
 	_ ContextWindowProvider = (*chatGPTProvider)(nil)
+	_ io.Closer             = (*chatGPTProvider)(nil)
 )
 
 // SupportsConfigUpdate reports whether this provider route/model currently
@@ -147,15 +149,34 @@ func newChatGPT(config Config) (Provider, error) {
 	if baseURL == "" {
 		baseURL = chatGPTBaseURL
 	}
+	transport := strings.ToLower(strings.TrimSpace(config.ChatGPTTransport))
+	switch transport {
+	case "", "websocket", "http":
+	default:
+		return nil, fmt.Errorf("chatgpt transport must be \"websocket\" or \"http\" (got %q)", config.ChatGPTTransport)
+	}
+	var ws *chatGPTWSTransport
+	if transport == "websocket" || (transport == "" && IsOfficialOpenAIEndpoint(baseURL) && config.HTTP == nil) {
+		ws = newChatGPTWSTransport(baseURL, config.InsecureSkipVerify, nil)
+	}
 	legacySessionID, _ := NewCacheSessionID()
 	return &chatGPTProvider{
 		instanceName:    config.InstanceName,
 		baseURL:         baseURL,
 		tokensPath:      config.ChatGPTOAuthPath,
 		client:          httpClient(config),
+		ws:              ws,
 		registerSecrets: config.RegisterSecrets,
 		legacySessionID: legacySessionID,
 	}, nil
+}
+
+// Close releases any persistent WebSocket connection held by the provider.
+func (p *chatGPTProvider) Close() error {
+	if p.ws != nil {
+		return p.ws.Close()
+	}
+	return nil
 }
 
 func (p *chatGPTProvider) legacySession(preferred string) string {
@@ -646,6 +667,20 @@ func (p *chatGPTProvider) postCodexRaw(ctx context.Context, creds chatgptoauth.T
 	return parseResponsesStream(resp.Body, onText)
 }
 
+func (p *chatGPTProvider) sendCodex(ctx context.Context, creds chatgptoauth.Tokens, body map[string]any, laneKey string, onText StreamCallback) (Response, error) {
+	if p.ws != nil {
+		resp, err := p.ws.complete(ctx, creds, body, laneKey, onText)
+		if !errors.Is(err, errWSUnavailable) {
+			return resp, err
+		}
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return Response{}, err
+	}
+	return p.postCodexRaw(ctx, creds, payload, laneKey, onText)
+}
+
 func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chatgptoauth.Tokens, onText StreamCallback) (Response, error) {
 	instructions, rest := splitChatGPTMessages(input.Messages)
 	options := input.ResponsesOptions()
@@ -655,11 +690,7 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 	_, usedComparison := cacheOpts["comparison_response_id"]
 	_, usedTTL := cacheOpts["ttl"]
 	usedConfigUpdate := p.SupportsConfigUpdate(input.Model) && options.UseBaselineThinking && hasConfigUpdateMessage(rest)
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return Response{}, err
-	}
-	resp, err := p.postCodexRaw(ctx, creds, payload, options.PromptCacheKey, onText)
+	resp, err := p.sendCodex(ctx, creds, body, options.PromptCacheKey, onText)
 	resp.ComparisonStatus = input.comparisonStatus()
 	if err == nil {
 		return resp, nil
@@ -702,11 +733,7 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 		}
 		cleanInput.Responses = &cleanOpts
 		clean := p.buildCodexBody(cleanInput, instructions, rest, useCache)
-		cleanPayload, err := json.Marshal(clean)
-		if err != nil {
-			return Response{}, err
-		}
-		retry, err := p.postCodexRaw(ctx, creds, cleanPayload, options.PromptCacheKey, onText)
+		retry, err := p.sendCodex(ctx, creds, clean, options.PromptCacheKey, onText)
 		retry.ComparisonStatus = resp.ComparisonStatus
 		if strippedComparison {
 			retry.ComparisonStatus = CacheComparisonRetriedWithoutID
@@ -720,11 +747,7 @@ func (p *chatGPTProvider) doCodex(ctx context.Context, input Request, creds chat
 		cleanOpts.UseBaselineThinking = false
 		cleanInput.Responses = &cleanOpts
 		clean := p.buildCodexBody(cleanInput, instructions, rest, true)
-		cleanPayload, err := json.Marshal(clean)
-		if err != nil {
-			return Response{}, err
-		}
-		retry, err := p.postCodexRaw(ctx, creds, cleanPayload, options.PromptCacheKey, onText)
+		retry, err := p.sendCodex(ctx, creds, clean, options.PromptCacheKey, onText)
 		retry.ComparisonStatus = resp.ComparisonStatus
 		return retry, err
 	}
