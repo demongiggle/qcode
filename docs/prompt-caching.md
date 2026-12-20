@@ -1169,7 +1169,9 @@ continuation are still unverified.
 This section records findings from investigating why `qcode`'s `chatgpt` (SIWC)
 provider can experience lower prompt-cache hit rates and faster token-quota
 burn than the official Codex app, along with the fixes landed and the tool-list
-stability audit.
+stability audit. For the subsequent comparative study against
+`open-webui-chatgpt-siwc`, live SIWC quirks, and the WebSocket delta-continuation
+fix (PR #189), see [ChatGPT SIWC caching study](history/chatgpt-siwc-caching.md).
 
 ### Structural gaps vs. Codex app (and WebSocket continuation)
 

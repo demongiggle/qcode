@@ -8,6 +8,7 @@ Use these records to reproduce a symptom and locate the test that protects the f
 | A planning question appears in the transcript without selectable options | [Planning questions](#planning-questions) distinguishes prose from malformed tool arguments. |
 | Streaming output moves the line being read or PageUp stops working | [Scroll history during agent runs](scrolling-plan.md) records the viewport design from PR #16. See [current scrolling controls](../interface.md#scrolling). |
 | A benchmark shows a cache benefit that is hard to reproduce | [Issue #82 report](cachebench-report.md) used synthetic fixtures. Compare the [baseline](cachebench-offline-baseline.jsonl), [candidate](cachebench-offline-candidate.jsonl), and [comparison](cachebench-offline-compare.json) before drawing conclusions about live usage. |
+| ChatGPT SIWC shows zero/low `cached_tokens` or high quota burn over HTTP | [ChatGPT SIWC caching study](chatgpt-siwc-caching.md) compares `open-webui-chatgpt-siwc` vs `qcode`, records live SIWC quirks (`previous_response_id`, `stream_id`, 400 on breakpoints), and documents the WebSocket delta-continuation fix (PR #189). |
 
 ## Planning questions
 

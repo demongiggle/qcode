@@ -29,7 +29,7 @@ Choose a starting point by task. If you have a failing request or a specific err
 
 ## Investigate a regression
 
-The [investigation index](history/README.md) groups symptoms, causes, and reproductions. Start there for [invalid Responses history](history/muse-replay.md), [planning questions](history/README.md#planning-questions), [scrolling during streaming](history/scrolling-plan.md), or [historical cache measurements](history/cachebench-report.md).
+The [investigation index](history/README.md) groups symptoms, causes, and reproductions. Start there for [invalid Responses history](history/muse-replay.md), [planning questions](history/README.md#planning-questions), [scrolling during streaming](history/scrolling-plan.md), [historical cache measurements](history/cachebench-report.md), or [ChatGPT SIWC caching & WebSocket continuation](history/chatgpt-siwc-caching.md).
 
 ## Where to put a new document
 
