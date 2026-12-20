@@ -452,6 +452,13 @@ func (t *Terminal) setLine(newLine []rune, newPos int) {
 	}
 }
 
+// AtStart reports whether Backspace would leave the editable line unchanged.
+func (t *Terminal) AtStart() bool {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	return t.pos == 0
+}
+
 // SetExpandedDraft replaces the current line with text and keeps it fully
 // visible. Unlike bracketed-paste injection, it never folds long or tall
 // drafts into a "[head ... (hide N characters) ... tail]" placeholder, so memo put-to-prompt

@@ -6,7 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
+
+	"qcode/internal/llm"
 )
 
 var (
@@ -137,7 +141,7 @@ type Event struct {
 	// DirectoryChanged refreshes presentation without reporting task completion.
 	DirectoryChanged bool
 	Agent            Summary
-	Duration time.Duration
+	Duration         time.Duration
 	// OutputTokens is the finished prompt's output token usage, if known.
 	OutputTokens *int
 	// ModelDuration is the cumulative time spent in model calls during the run.
@@ -225,7 +229,20 @@ const (
 	InputInterrupted InputState = "interrupted"
 )
 
+// ImageLabels identifies attachments without exposing their contents to logs and queues.
+func ImageLabels(count int) string {
+	var labels strings.Builder
+	for i := 1; i <= count; i++ {
+		if i > 1 {
+			labels.WriteByte(' ')
+		}
+		fmt.Fprintf(&labels, "[Image #%d]", i)
+	}
+	return labels.String()
+}
+
 type PromptSubmission struct {
+	Images         []llm.Image      `json:"-"`
 	AgentID        string           `json:"agent_id"`
 	ObservedTaskID string           `json:"observed_task_id,omitempty"`
 	Prompt         string           `json:"prompt"`

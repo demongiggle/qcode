@@ -735,12 +735,18 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 	fullLine := line
 	line = strings.TrimSpace(line)
 	command := parseSlashCommand(line)
+	if command.spec == nil && droppedImagePath(line, u.workingDirectory()) {
+		ctrl := u.inputCtrl()
+		ctrl.ClearDraft(u.activeAgent)
+		ctrl.attachImage(ctrl.currentHost(), imagePath(line))
+		return false
+	}
 	presentation := command.presentation()
 	if presentation != commandPreserveDraft {
 		if !u.inputController.HasPendingTab() {
 			u.inputController.ClearDraft(u.activeAgent)
 		}
-		if line == "" {
+		if line == "" && len(u.inputController.draftImages(u.activeAgent)) == 0 {
 			return false
 		}
 		u.clearRemoteLogin()

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"qcode/internal/lineedit"
+	"qcode/internal/llm"
 	"qcode/internal/redaction"
 	"qcode/internal/session"
 )
@@ -73,12 +74,14 @@ type InputController struct {
 	input    *interruptReader
 
 	composerReading      bool
+	clearedLine          bool
 	observedTaskID       string
 	submissionIntent     session.SubmissionIntent
 	deferredInteractions map[string]bool
 
 	stateMu             sync.RWMutex
 	drafts              map[string]string
+	images              map[string][]llm.Image
 	questionnaireActive bool
 	questionPanel       *questionPanel
 	questionNav         int
@@ -266,12 +269,30 @@ func (c *InputController) InstallHooks() {
 		c.terminal.AutoCompleteCallback = c.CompleteSlashCommand
 		c.terminal.SubmitOnTab = func(line string) bool {
 			c.ObserveComposerTask()
-			return c.composerReading && c.observedTaskID != "" && strings.TrimSpace(line) != "" && !strings.HasPrefix(strings.TrimSpace(line), "/")
+			line = strings.TrimSpace(line)
+			if !c.composerReading || c.observedTaskID == "" || strings.HasPrefix(line, "/") {
+				return false
+			}
+			return line != "" || host != nil && len(c.draftImages(host.ActiveAgentID())) > 0
 		}
 		c.terminal.SubmitOnEscape = func() bool { return true }
 		c.terminal.KeyHandler = func(key rune) bool {
 			if host == nil {
 				return false
+			}
+			if c.composerReading {
+				// Tab switches, Ctrl+C and interaction wakeups use Ctrl+U then
+				// Enter. That synthetic empty line must never submit attachments.
+				if key != '\r' {
+					c.clearedLine = key == rune(ctrlU)
+				}
+				if key == '\x16' { // Ctrl+V
+					c.attachImage(host, "")
+					return true
+				}
+				if key == 127 && c.terminal.AtStart() && c.removeImage(host.ActiveAgentID()) {
+					return true
+				}
 			}
 			if key == '\x0f' { // Ctrl+O
 				host.ToggleActivityDetails()
@@ -323,6 +344,7 @@ func (c *InputController) ReadComposerLine() (line string, escaped bool, err err
 		}
 	}
 	c.composerReading = true
+	c.clearedLine = false
 	line, err = c.ReadLine()
 	c.composerReading = false
 	if c.SubmissionKey() == 27 {
@@ -339,7 +361,7 @@ func (c *InputController) ReadComposerLine() (line string, escaped bool, err err
 	if host != nil {
 		host.DismissCommandMenu()
 	}
-	return line, false, err
+	return line, c.clearedLine && line == "" && err == nil, err
 }
 
 func (c *InputController) SubmissionContext() (string, session.SubmissionIntent) {
@@ -398,6 +420,7 @@ func (c *InputController) ClearDraft(id string) {
 func (c *InputController) DeleteDraft(id string) {
 	c.stateMu.Lock()
 	delete(c.drafts, id)
+	delete(c.images, id)
 	c.stateMu.Unlock()
 }
 
@@ -413,6 +436,7 @@ func (c *InputController) DraftsSnapshot() map[string]string {
 
 func (c *InputController) ReplaceDrafts(drafts map[string]string) {
 	c.stateMu.Lock()
+	c.images = nil
 	if drafts == nil {
 		c.drafts = make(map[string]string)
 	} else {

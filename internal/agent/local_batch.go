@@ -26,7 +26,7 @@ type batchSlot struct {
 // Serialize dispatch and the single commit point with SubmitPrompt. The
 // callback only starts a goroutine or appends staged messages. No I/O,
 // approvals, publication callbacks or waits under the manager lock.
-func (c *taskInput) batchBoundary(ctx context.Context, commit func()) *session.SteeringInput {
+func (c *taskInput) batchBoundary(ctx context.Context, commit func()) *steerMessage {
 	if c != nil {
 		c.manager.mu.Lock()
 		defer c.manager.mu.Unlock()

@@ -968,12 +968,15 @@ func (u *UI) runActiveTask(ctx context.Context, line string) error {
 		return u.runner.Run(ctx, line)
 	}
 	var err error
+	images := u.inputController.draftImages(u.activeAgent)
 	if host, ok := u.manager.(promptController); ok {
 		observedTaskID, intent := u.inputController.SubmissionContext()
 		if intent == "" {
 			intent = session.IntentQueue
 		}
-		_, err = host.SubmitPrompt(session.PromptSubmission{AgentID: u.activeAgent, ObservedTaskID: observedTaskID, Prompt: line, Intent: intent, Source: "terminal", Actor: "local-tui"})
+		_, err = host.SubmitPrompt(session.PromptSubmission{AgentID: u.activeAgent, ObservedTaskID: observedTaskID, Prompt: line, Images: images, Intent: intent, Source: "terminal", Actor: "local-tui"})
+	} else if len(images) > 0 {
+		err = errors.New("this runner does not support image attachments")
 	} else {
 		_, err = u.manager.Submit(u.activeAgent, line)
 	}
@@ -981,6 +984,10 @@ func (u *UI) runActiveTask(ctx context.Context, line string) error {
 		u.inputCtrl().RememberDraft(line)
 		u.inputController.InjectDraft(line)
 		return err
+	}
+	if len(images) > 0 {
+		u.inputController.clearImages(u.activeAgent)
+		u.termView().RepaintActive()
 	}
 	u.recordSessionPrompt()
 	u.inputController.SetInteractionDeferred(u.activeAgent, false)

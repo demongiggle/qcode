@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"qcode/internal/llm"
 	"qcode/internal/prompt"
 	"qcode/internal/session"
 )
@@ -68,6 +69,7 @@ type managedSession struct {
 }
 
 type promptRequest struct {
+	images       []llm.Image
 	id           string
 	targetID     string
 	source       string
@@ -438,7 +440,7 @@ func (m *AgentManager) StartPlanImplementation(id string, expectedRevision uint6
 	s.summary.Error = ""
 	s.latestPrompt = ""
 	s.runner.resetForPlanExecution()
-	_, submission, err := m.submitRequestLocked(id, prompt, time.Time{}, false)
+	_, submission, err := m.submitRequestLocked(session.PromptSubmission{AgentID: id, Prompt: prompt}, time.Time{}, false)
 	return submission, err
 }
 
@@ -531,10 +533,11 @@ func (m *AgentManager) submitRequest(id, task string, deadline time.Time, compac
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.submitRequestLocked(id, strings.TrimSpace(task), deadline, compact)
+	return m.submitRequestLocked(session.PromptSubmission{AgentID: id, Prompt: strings.TrimSpace(task)}, deadline, compact)
 }
 
-func (m *AgentManager) submitRequestLocked(id, task string, deadline time.Time, compact bool, attribution ...string) (*promptRequest, Submission, error) {
+func (m *AgentManager) submitRequestLocked(input session.PromptSubmission, deadline time.Time, compact bool) (*promptRequest, Submission, error) {
+	id := input.AgentID
 	if m.shutdown {
 		return nil, Submission{}, ErrManagerClosed
 	}
@@ -555,14 +558,8 @@ func (m *AgentManager) submitRequestLocked(id, task string, deadline time.Time, 
 
 	req := &promptRequest{
 		id: requestID, targetID: id,
-		prompt: task, compact: compact, done: make(chan struct{}),
-		deadline: deadline,
-	}
-	if len(attribution) > 0 {
-		req.source = attribution[0]
-	}
-	if len(attribution) > 1 {
-		req.actor = attribution[1]
+		prompt: input.Prompt, images: input.Images, compact: compact, done: make(chan struct{}),
+		deadline: deadline, source: input.Source, actor: input.Actor,
 	}
 	req.journalIndex = m.recordQueued(req, s.summary)
 	position := 0

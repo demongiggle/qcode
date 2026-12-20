@@ -381,7 +381,7 @@ func TestRemoteNetworkMenuShowsInterfacesAndSubnets(t *testing.T) {
 
 func TestRemoteOwnerCommandsAreRejected(t *testing.T) {
 	u := New(nil, nil, nil, "test", "model", ".")
-	for _, line := range []string{"/exit", "/quit", "/remote off"} {
+	for _, line := range []string{"/exit", "/quit", "/remote off", "/paste", "/paste file.png"} {
 		if err := u.SubmitRemote("alice@example.com", line); err == nil {
 			t.Fatalf("SubmitRemote(%q) succeeded", line)
 		}

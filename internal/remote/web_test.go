@@ -45,7 +45,7 @@ func TestRemotePageEmbedsAssets(t *testing.T) {
 				"Content-Type":            "text/html; charset=utf-8",
 				"Cache-Control":           "no-store",
 				"Referrer-Policy":         "no-referrer",
-				"Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+				"Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
 			} {
 				if got := response.Header().Get(name); got != want {
 					t.Errorf("%s = %q, want %q", name, got, want)

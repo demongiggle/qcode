@@ -8,7 +8,6 @@ import (
 
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
-	"qcode/internal/session"
 	"qcode/internal/transcript"
 	"qcode/internal/trust"
 )
@@ -25,19 +24,24 @@ type promptRun struct {
 	planningQuestionsActive bool
 	clarificationPending    bool
 	retriedProseQuestion    bool
-	replanning              []*session.SteeringInput
+	replanning              []*steerMessage
 }
 
 func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskInput) error {
 	a.applyRequestedAutoreview()
 	stopProgress := a.trackProgress("")
 	defer stopProgress()
+	var images []llm.Image
+	if input != nil && input.request != nil {
+		images = input.request.images
+		input.request.images = nil
+	}
 	if validator, ok := a.provider.(llm.ModelValidator); ok {
 		if err := validator.ValidateModel(a.model); err != nil {
 			return err
 		}
 	}
-	a.beginPrompt(userText)
+	a.beginPrompt(userText, images)
 	defer func() { a.taskContext = "" }()
 	defer func() {
 		a.currentStep.Store(0)
@@ -53,7 +57,7 @@ func (a *Agent) runWithInput(ctx context.Context, userText string, input *taskIn
 	return r.runTurns(ctx)
 }
 
-func (a *Agent) beginPrompt(userText string) {
+func (a *Agent) beginPrompt(userText string, images []llm.Image) {
 	if contextual, ok := a.tools.(interface{ TaskContext(string) string }); ok {
 		nextContext := contextual.TaskContext(userText)
 		if nextContext != a.taskContext {
@@ -80,7 +84,7 @@ func (a *Agent) beginPrompt(userText string) {
 
 	// Pre-send prepared-estimate compaction (below) covers the pre-request
 	// threshold check, including the new user text and ephemeral context.
-	a.messages = append(a.messages, llm.Message{Role: "user", Content: userText})
+	a.messages = append(a.messages, llm.Message{Role: "user", Content: userText, Images: images})
 	a.publishContext()
 }
 
@@ -137,9 +141,9 @@ func (r *promptRun) scanPrompt() {
 	}
 }
 
-func (r *promptRun) applySteer(item *session.SteeringInput) {
+func (r *promptRun) applySteer(item *steerMessage) {
 	a := r.agent
-	a.messages = append(a.messages, llm.Message{Role: "user", Content: item.Text})
+	a.messages = append(a.messages, llm.Message{Role: "user", Content: item.Text, Images: item.Images})
 	a.clearSteeredArtifacts()
 	a.resetQuestions()
 	r.identicalToolCalls = map[string]int{}

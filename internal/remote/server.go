@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"qcode/internal/agent"
+	"qcode/internal/llm"
 	"qcode/internal/redaction"
 	"qcode/internal/remoteview"
 	"qcode/internal/session"
@@ -556,7 +557,7 @@ func (m *Manager) reportRejectedRequest(r *http.Request, reason string) {
 func (m *Manager) index(w http.ResponseWriter, basePath string, mode remoteview.Mode) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = indexTemplate.Execute(w, remotePage{BasePath: basePath, AuthRequired: mode != remoteview.ModePureWebOpen})
 }
@@ -742,12 +743,52 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+// Text requests keep the JSON API. Multipart requests put the same JSON
+// first, followed by binary images in display order.
+func readPrompt(r *http.Request, input *session.PromptSubmission) error {
+	decode := func(reader io.Reader) error {
+		decoder := json.NewDecoder(reader)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(input) != nil || decoder.Decode(new(any)) != io.EOF {
+			return errors.New("invalid prompt")
+		}
+		return nil
+	}
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if media != "multipart/form-data" {
+		return decode(r.Body)
+	}
+	parts, err := r.MultipartReader()
+	if err != nil {
+		return errors.New("invalid multipart prompt")
+	}
+	meta, err := parts.NextPart()
+	if err != nil || meta.FormName() != "prompt" {
+		return errors.New("missing prompt metadata")
+	}
+	if err := decode(meta); err != nil {
+		return err
+	}
+	for {
+		part, err := parts.NextPart()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil || part.FormName() != "image" {
+			return errors.New("invalid image attachment")
+		}
+		image, err := llm.ReadImage(part)
+		if err != nil {
+			return fmt.Errorf("image %d: %w", len(input.Images)+1, err)
+		}
+		input.Images = append(input.Images, image)
+	}
+}
+
 func (m *Manager) prompt(w http.ResponseWriter, r *http.Request) {
 	var input session.PromptSubmission
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		http.Error(w, "invalid prompt", http.StatusBadRequest)
+	if err := readPrompt(r, &input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	ui, ok := m.ui.(remoteview.PromptProvider)
