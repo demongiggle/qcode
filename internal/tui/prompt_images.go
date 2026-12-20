@@ -111,28 +111,72 @@ func fileImage(root, path string) (llm.Image, error) {
 	return llm.ReadImage(file)
 }
 
+var (
+	errNoClipboardImage = errors.New("copy an image first or use /paste <path>")
+	supportedImageMIMEs = []string{"image/png", "image/jpeg", "image/webp", "image/gif"}
+)
+
+func selectImageMIME(mimes []string) string {
+	available := make(map[string]string, len(mimes))
+	for _, raw := range mimes {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		base := strings.ToLower(trimmed)
+		if semi := strings.IndexByte(base, ';'); semi >= 0 {
+			base = strings.TrimSpace(base[:semi])
+		}
+		if base == "image/jpg" {
+			if _, ok := available["image/jpeg"]; !ok {
+				available["image/jpeg"] = trimmed
+			}
+			continue
+		}
+		if _, ok := available[base]; !ok {
+			available[base] = trimmed
+		}
+	}
+	for _, want := range supportedImageMIMEs {
+		if actual, ok := available[want]; ok {
+			return actual
+		}
+	}
+	return ""
+}
+
 func clipboardImage() (llm.Image, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command",
-			`Add-Type -AssemblyName System.Windows.Forms
+		img, err := windowsClipboardImage(ctx)
+		if err != nil && !errors.Is(err, errNoClipboardImage) && errors.Is(err, exec.ErrNotFound) {
+			return llm.Image{}, fmt.Errorf("%w (try /paste <path>)", err)
+		}
+		return img, err
+	case "darwin":
+		return darwinClipboardImage(ctx)
+	default:
+		return unixClipboardImage(ctx)
+	}
+}
+
+func windowsClipboardImage(ctx context.Context) (llm.Image, error) {
+	img, _, err := readImageFromCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command",
+		`Add-Type -AssemblyName System.Windows.Forms
 $img = [System.Windows.Forms.Clipboard]::GetImage()
 if (!$img) { exit 1 }
 $buffer = New-Object System.IO.MemoryStream
 $img.Save($buffer, [System.Drawing.Imaging.ImageFormat]::Png)
 $buffer.WriteTo([Console]::OpenStandardOutput())`)
-	case "darwin":
-		cmd = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "get the clipboard as «class PNGf»")
-	default:
-		if os.Getenv("WAYLAND_DISPLAY") != "" {
-			cmd = exec.CommandContext(ctx, "wl-paste", "--no-newline", "--type", "image")
-		} else {
-			cmd = exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-out", "-target", "image/png")
-		}
-	}
+	return img, err
+}
+
+func darwinClipboardImage(ctx context.Context) (llm.Image, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "get the clipboard as «class PNGf»")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return llm.Image{}, err
@@ -140,23 +184,20 @@ $buffer.WriteTo([Console]::OpenStandardOutput())`)
 	if err = cmd.Start(); err != nil {
 		return llm.Image{}, fmt.Errorf("%w (try /paste <path>)", err)
 	}
-	var reader io.Reader = out
-	if runtime.GOOS == "darwin" {
-		// osascript prints PNG data as «data PNGf<hex>».
-		header := make([]byte, len("«data PNGf"))
-		if _, err = io.ReadFull(out, header); err != nil || string(header) != "«data PNGf" {
-			cancel()
-			cmd.Wait()
-			return llm.Image{}, errors.New("copy an image first")
-		}
-		encoded, err := io.ReadAll(io.LimitReader(out, 2*llm.MaxImageSize+16))
-		if err != nil || len(encoded) > 2*llm.MaxImageSize+8 {
-			cancel()
-			cmd.Wait()
-			return llm.Image{}, errors.New("could not read PNG within the 20 MiB limit")
-		}
-		reader = hex.NewDecoder(bytes.NewReader(bytes.TrimSuffix(bytes.TrimSpace(encoded), []byte("»"))))
+	// osascript prints PNG data as «data PNGf<hex>».
+	header := make([]byte, len("«data PNGf"))
+	if _, err = io.ReadFull(out, header); err != nil || string(header) != "«data PNGf" {
+		cancel()
+		_ = cmd.Wait()
+		return llm.Image{}, errors.New("copy an image first")
 	}
+	encoded, err := io.ReadAll(io.LimitReader(out, 2*llm.MaxImageSize+16))
+	if err != nil || len(encoded) > 2*llm.MaxImageSize+8 {
+		cancel()
+		_ = cmd.Wait()
+		return llm.Image{}, errors.New("could not read PNG within the 20 MiB limit")
+	}
+	reader := hex.NewDecoder(bytes.NewReader(bytes.TrimSuffix(bytes.TrimSpace(encoded), []byte("»"))))
 	image, readErr := llm.ReadImage(reader)
 	if readErr != nil {
 		cancel()
@@ -167,7 +208,7 @@ $buffer.WriteTo([Console]::OpenStandardOutput())`)
 			return llm.Image{}, errors.New("clipboard read timed out")
 		}
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
-			return llm.Image{}, errors.New("copy an image first or use /paste <path>")
+			return llm.Image{}, errNoClipboardImage
 		}
 		return llm.Image{}, readErr
 	}
@@ -175,4 +216,54 @@ $buffer.WriteTo([Console]::OpenStandardOutput())`)
 		return llm.Image{}, errors.New("could not read clipboard image")
 	}
 	return image, nil
+}
+
+type limitedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func readImageFromCommand(ctx context.Context, name string, args ...string) (llm.Image, string, error) {
+	cmdCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, name, args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return llm.Image{}, "", err
+	}
+	stderr := &limitedBuffer{max: 4096}
+	cmd.Stderr = stderr
+	if err = cmd.Start(); err != nil {
+		return llm.Image{}, "", err
+	}
+	image, readErr := llm.ReadImage(out)
+	if readErr != nil {
+		cancel()
+	}
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return llm.Image{}, stderr.buf.String(), errors.New("clipboard read timed out")
+		}
+		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
+			return llm.Image{}, stderr.buf.String(), errNoClipboardImage
+		}
+		return llm.Image{}, stderr.buf.String(), readErr
+	}
+	if waitErr != nil {
+		return llm.Image{}, stderr.buf.String(), errors.New("could not read clipboard image")
+	}
+	return image, stderr.buf.String(), nil
 }
