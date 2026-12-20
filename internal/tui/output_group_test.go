@@ -215,6 +215,8 @@ func TestFullWidthProgressRedrawDoesNotShiftTranscript(t *testing.T) {
 	for _, width := range []int{20, 80} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			u, _ := layoutFixture(t)
+			// Keep the independent footer spinner from advancing between redraws.
+			u.manager.(*layoutManager).states["main"] = session.StatusIdle
 			u.view.width = width
 			d := u.view.display.(*agentDisplay)
 			for i := 0; i < 30; i++ {
