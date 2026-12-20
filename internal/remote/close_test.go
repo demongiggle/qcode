@@ -21,7 +21,7 @@ func TestBrowserCloseReconcilesStaleViewsAndCaches(t *testing.T) {
 			}
 		}
 	}
-	for _, block := range [][2]string{{"function drawWaiting(", "setInterval("}, {"function renderTranscript(", "function render(){"}} {
+	for _, block := range [][2]string{{"function imagesFor(", "function attachImages("}, {"function drawWaiting(", "setInterval("}, {"function renderTranscript(", "function render(){"}} {
 		start := strings.Index(appJS, block[0])
 		if start < 0 {
 			t.Fatal("missing browser function", block[0])
@@ -32,7 +32,7 @@ func TestBrowserCloseReconcilesStaleViewsAndCaches(t *testing.T) {
 		}
 		functions = append(functions, appJS[start:start+end])
 	}
-	if len(functions) != 5 {
+	if len(functions) != 6 {
 		t.Fatal("browser render functions missing")
 	}
 	harness := `
@@ -43,6 +43,7 @@ const document={createElement:element,getElementById(){return queueSubmit}};
 let snapshot,active='agent-1',historyAtBeginning=false,promptNotice='',waitingSummary,waitingRunning=false,waitingQueued=0,waitingFrame=0;
 const drafts={'main':'main draft','agent-1':'worker draft'},cleared={'agent-1':5},queueExpanded={'agent-1':true},queueScroll={'agent-1':10},activityDetails={'agent-1':true},spinnerFrames=['x'];
 const ansiHTML=x=>x,escapeHTML=x=>x,waitingDetails=()=>'',renderLatestPrompt=()=>{},renderQueue=()=>{};
+const attachments=element(),imagesByAgent=new Map([['agent-1',[{file:{name:'draft.png'},url:'blob:test'}]]]);
 let shownInteraction;
 function renderInteractions(items){shownInteraction=items[0]}
 ` + strings.Join(functions, "\n") + `
@@ -53,7 +54,7 @@ assert.equal(active,'agent-1');assert.equal(tabs.children.length,2);assert.match
 command.dataset.agent='agent-1';command.children=['pending dialog'];input.value='unsent worker text';
 snapshot.runtime.agents=[{id:'main'}];snapshot.runtime.interactions=[];
 render();
-assert.equal(active,'main');assert.equal(input.value,'main draft');assert.equal(tabs.children.length,1);assert.equal(out.innerHTML,'main transcript');assert.equal(command.children.length,0);assert.equal(shownInteraction,undefined);
+assert.equal(active,'main');assert.equal(imagesByAgent.size,0);assert.equal(attachments.children.length,0);assert.equal(input.value,'main draft');assert.equal(tabs.children.length,1);assert.equal(out.innerHTML,'main transcript');assert.equal(command.children.length,0);assert.equal(shownInteraction,undefined);
 for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])assert.equal('agent-1' in cache,false);
 main.lines=['first edit details','second edit details','answer'];
 main.compact_rows=[{index:1,label:'Edited b.go'},{index:2}];

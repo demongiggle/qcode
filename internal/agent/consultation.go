@@ -84,7 +84,7 @@ func (m *AgentManager) consult(ctx context.Context, requests []ConsultationReque
 				err = fmt.Errorf("task must not be empty")
 			} else {
 				m.mu.Lock()
-				pending[i], _, err = m.submitRequestLocked(request.AgentID, strings.TrimSpace(request.Prompt), deadline, false, "consultation", actor)
+				pending[i], _, err = m.submitRequestLocked(session.PromptSubmission{AgentID: request.AgentID, Prompt: strings.TrimSpace(request.Prompt), Source: "consultation", Actor: actor}, deadline, false)
 				m.mu.Unlock()
 			}
 		}
@@ -192,6 +192,10 @@ func (m *AgentManager) recordRequestLocked(req *promptRequest, response string, 
 		return false
 	}
 	m.cancelSteersLocked(req)
+	// Cancelled queued prompts never transfer their attachments to the runner.
+	if req.input == nil {
+		req.images = nil
+	}
 	req.finished = true
 	work := m.recordFinished(req.journalIndex, response, err, files)
 	m.storeResultLocked(req, PromptResult{RequestID: req.id, TargetID: req.targetID, Response: work.Response}, err)

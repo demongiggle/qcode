@@ -248,7 +248,15 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 			label = prefix + " " + label
 		}
 	}
-	rows, cy, cx := inputRows(label+v.inputDisplay, utf8.RuneCountInString(label)+v.inputDisplayPosition, inputWidth, termtext.Width(label))
+	display, pos := v.inputDisplay, v.inputDisplayPosition
+	if standard && ctrl != nil {
+		if images := ctrl.draftImages(activeAgent); len(images) > 0 {
+			prefix := session.ImageLabels(len(images)) + " "
+			display = prefix + display
+			pos += len(prefix)
+		}
+	}
+	rows, cy, cx := inputRows(label+display, utf8.RuneCountInString(label)+pos, inputWidth, termtext.Width(label))
 	queued := v.QueuedPromptsLocked()
 	questionnaireActive := ctrl != nil && ctrl.QuestionnaireActive()
 	if questionnaireActive {
@@ -649,7 +657,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 			row = promptStyle + label + reset + row[len(label):]
 		}
 		if boxed {
-			if standard && v.inputDisplay == "" && i == 0 && inputWidth > visibleWidth(row) {
+			if standard && display == "" && i == 0 && inputWidth > visibleWidth(row) {
 				row += panelStyle(truncateDiffLine(frame.placeholder, inputWidth-visibleWidth(row), v.unicode), gray, color)
 			}
 			row = frame.body(row, v.width)

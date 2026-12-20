@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,8 +28,6 @@ import (
 )
 
 const maxOutput = 64 * 1024
-
-const maxImageSize = 20 * 1024 * 1024
 
 type Handler func(context.Context, json.RawMessage) (string, error)
 
@@ -371,28 +368,19 @@ func (r *Registry) viewImageAt(ctx context.Context, path string, args pathArgs, 
 	if !info.Mode().IsRegular() {
 		return ExecutionResult{}, fmt.Errorf("image path %q is not a regular file", args.Path)
 	}
-	if info.Size() > maxImageSize {
-		return ExecutionResult{}, fmt.Errorf("image %q is larger than the %d MiB limit", args.Path, maxImageSize/(1024*1024))
+	if info.Size() > llm.MaxImageSize {
+		return ExecutionResult{}, fmt.Errorf("image %q is larger than the %d MiB limit", args.Path, llm.MaxImageSize/(1024*1024))
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImageSize+1))
+	image, err := llm.ReadImage(file)
 	if err != nil {
-		return ExecutionResult{}, err
-	}
-	if len(data) > maxImageSize {
-		return ExecutionResult{}, fmt.Errorf("image %q is larger than the %d MiB limit", args.Path, maxImageSize/(1024*1024))
+		return ExecutionResult{}, fmt.Errorf("image %q: %w", args.Path, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ExecutionResult{}, err
 	}
-	mediaType := http.DetectContentType(data)
-	switch mediaType {
-	case "image/png", "image/jpeg", "image/webp", "image/gif":
-	default:
-		return ExecutionResult{}, fmt.Errorf("unsupported image type %q; use PNG, JPEG, WEBP, or GIF", mediaType)
-	}
 	return ExecutionResult{
-		Output: fmt.Sprintf("Loaded image %q (%s, %d bytes).", args.Path, mediaType, len(data)),
-		Images: []llm.Image{{MediaType: mediaType, Data: data}},
+		Output: fmt.Sprintf("Loaded image %q (%s, %d bytes).", args.Path, image.MediaType, len(image.Data)),
+		Images: []llm.Image{image},
 	}, nil
 }
 

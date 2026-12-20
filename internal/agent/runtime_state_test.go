@@ -75,7 +75,7 @@ func TestUsageTrackerSeparatesTotalsAndResponseBaseline(t *testing.T) {
 func TestPromptRunSteeringResetsRetriesAndRetainsDenials(t *testing.T) {
 	a := New(&responseProvider{}, "test", &skillToolset{}, trace.New(io.Discard, false), io.Discard, 2)
 	r := promptRun{agent: a, identicalToolCalls: map[string]int{"call": 2}, deniedCalls: map[string]bool{"call": true}, injectionSeen: true, recoveryInstruction: "retry", planningQuestionsActive: true}
-	item := &session.SteeringInput{ID: "steer", Text: "use a different approach"}
+	item := &steerMessage{ID: "steer", Text: "use a different approach"}
 	r.applySteer(item)
 	if len(r.identicalToolCalls) != 0 || r.recoveryInstruction != "" || r.planningQuestionsActive {
 		t.Fatal("steering kept recovery state from the previous turn")

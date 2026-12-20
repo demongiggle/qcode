@@ -238,6 +238,16 @@ func init() {
 			},
 		},
 		{
+			name: "/paste", usage: "/paste [image path]", description: "Attach a clipboard image or local file to the next prompt",
+			localOnly: true, presentation: commandQuiet,
+			examples: []string{"/paste", "/paste screenshot.png"},
+			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
+				ctrl := u.inputCtrl()
+				ctrl.attachImage(ctrl.currentHost(), imagePath(cmd.argument()))
+				return commandHandled
+			},
+		},
+		{
 			name: "/plan", usage: "/plan [off|show|act]", description: "Plan, review, or implement changes",
 			arguments: []helpArgument{
 				{name: "off", description: "Leave Plan mode without implementing the plan."},

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"qcode/internal/prompt"
 	"qcode/internal/question"
@@ -570,8 +571,18 @@ func (u *UI) SubmitRemote(actor, line string) error {
 	if line == "" {
 		return fmt.Errorf("command must not be empty")
 	}
+	// Keep browser text and control bytes out of local clipboard and path handling.
+	line = strings.ReplaceAll(line, "\t", " ")
+	if strings.IndexFunc(line, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid control character in command")
+	}
 	if remoteCommandRestricted(line) {
 		return fmt.Errorf("that command is restricted to the local terminal")
+	}
+	if parseSlashCommand(line).spec == nil {
+		id := u.inputCtrl().currentHost().ActiveAgentID()
+		_, err := u.SubmitRemotePrompt(actor, session.PromptSubmission{AgentID: id, Prompt: line, Intent: session.IntentQueue})
+		return err
 	}
 	u.view.PrintSystemMessage(dim + "Remote " + sanitizeDiffLine(actor, "<ESC>") + ": " + sanitizeDiffLine(line, "<ESC>") + reset)
 	u.dismissRemoteMenuForInput()

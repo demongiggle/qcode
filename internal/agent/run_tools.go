@@ -20,7 +20,7 @@ type toolTurn struct {
 	endTurn         bool
 	endTurnResponse string
 	userAnswer      string
-	nextSteer       *session.SteeringInput
+	nextSteer       *steerMessage
 }
 
 func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn, error) {

@@ -11,7 +11,7 @@ const authRequired=document.body.dataset.authRequired==='true';
 const storageKey='qcode.remote.session:'+new URL(document.baseURI).pathname;
 const events={close(){if(eventController)eventController.abort();eventController=null}};
 input.disabled=true;send.disabled=true;
-function lockSession(message){closed=true;events.close();clearTimeout(timer);sessionKey='';snapshot=null;latestPromptText.textContent='';latestPrompt.hidden=true;try{sessionStorage.removeItem(storageKey)}catch(_){}input.disabled=true;send.disabled=true;waitingRunning=false;drawWaiting();detailsToggle.hidden=true;liveAction.hidden=true;liveLabel.textContent="";queuePanel.hidden=true;tabs.replaceChildren();attention.replaceChildren();attentionKey='';interactionForms.clear();interaction.replaceChildren();interaction.className='interaction';command.replaceChildren();command.className='command-panel';out.textContent='Run /remote in the terminal for a new login link.';out.className='transcript empty';status.textContent=message}
+function lockSession(message){for(const id of imagesByAgent.keys())setImages(id,[]);closed=true;events.close();clearTimeout(timer);sessionKey='';snapshot=null;latestPromptText.textContent='';latestPrompt.hidden=true;try{sessionStorage.removeItem(storageKey)}catch(_){}input.disabled=true;send.disabled=true;waitingRunning=false;drawWaiting();detailsToggle.hidden=true;liveAction.hidden=true;liveLabel.textContent="";queuePanel.hidden=true;tabs.replaceChildren();attention.replaceChildren();attentionKey='';interactionForms.clear();interaction.replaceChildren();interaction.className='interaction';command.replaceChildren();command.className='command-panel';out.textContent='Run /remote in the terminal for a new login link.';out.className='transcript empty';status.textContent=message}
 async function apiFetch(path,options={}){if(authRequired&&!sessionKey)throw new Error('Authorization required. Run /remote for a new login link.');const headers=new Headers(options.headers);if(authRequired)headers.set('Authorization','Bearer '+sessionKey);const r=await fetch(path,{...options,headers});if(authRequired&&r.status===401){lockSession('Session is no longer authorized. Run /remote for a new login link.');throw new Error('Session is no longer authorized. Run /remote for a new login link.')}return r}
 function abortableDelay(ms,signal){return new Promise(resolve=>{if(signal.aborted){resolve();return}const finish=()=>{clearTimeout(id);signal.removeEventListener('abort',finish);resolve()};const id=setTimeout(finish,ms);signal.addEventListener('abort',finish,{once:true})})}
 async function streamEvents(){
@@ -240,11 +240,11 @@ function renderTranscript(v){
     if(host){host.append(detailsToggle);detailsToggle.hidden=false}
   }
 }
-function render(){if(!snapshot||!snapshot.presentation)return;const live=new Set(agents().map(a=>a.id));const views=(snapshot.presentation.views||[]).filter(v=>live.has(v.id));for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])for(const id of Object.keys(cache))if(!live.has(id))delete cache[id];const selectedClosed=!!active&&!live.has(active);if(command.dataset.agent&&!live.has(command.dataset.agent))closeCommand();if(!views.some(v=>v.id===active)){active=selectedClosed&&views.some(v=>v.id==='main')?'main':views.some(v=>v.id===snapshot.presentation.active)?snapshot.presentation.active:(views[0]&&views[0].id)||'';input.value=drafts[active]||'';}tabs.replaceChildren(...views.map(v=>{const b=document.createElement('button');b.className='tab '+(v.id===active?'active ':'')+(v.status==='running'?'running':'');b.textContent=(v.name||v.id)+(v.status==='closing'?' · closing':'');b.onclick=()=>selectAgent(v.id);return b}));const v=views.find(v=>v.id===active);const nearBottom=!historyAtBeginning&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;renderLatestPrompt(v);renderTranscript(v);status.innerHTML=ansiHTML(v&&v.status_bar||snapshot.presentation.status_bar||'Connecting to qcode…')+(promptNotice?'<span class="notice">'+escapeHTML(promptNotice)+'</span>':'');const activeSummary=agents().find(x=>x.id===active);waitingSummary=activeSummary||null;waitingRunning=!!activeSummary&&!!activeSummary.active_task_id;waitingQueued=waitingRunning&&activeSummary.queue_depth||0;if(!waitingRunning)waitingFrame=0;drawWaiting();send.textContent=activeSummary&&activeSummary.active_task_id?'Steer':'Send';document.getElementById('queue-submit').hidden=!(activeSummary&&activeSummary.active_task_id);renderQueue(v);renderInteractions(snapshot.runtime.interactions||[]);if(historyAtBeginning)scroll.scrollTop=0;else if(nearBottom)scroll.scrollTop=scroll.scrollHeight}
+function render(){if(!snapshot||!snapshot.presentation)return;const live=new Set(agents().map(a=>a.id));const views=(snapshot.presentation.views||[]).filter(v=>live.has(v.id));for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])for(const id of Object.keys(cache))if(!live.has(id))delete cache[id];for(const id of imagesByAgent.keys())if(!live.has(id))setImages(id,[]);const selectedClosed=!!active&&!live.has(active);if(command.dataset.agent&&!live.has(command.dataset.agent))closeCommand();if(!views.some(v=>v.id===active)){active=selectedClosed&&views.some(v=>v.id==='main')?'main':views.some(v=>v.id===snapshot.presentation.active)?snapshot.presentation.active:(views[0]&&views[0].id)||'';input.value=drafts[active]||'';renderImages();}tabs.replaceChildren(...views.map(v=>{const b=document.createElement('button');b.className='tab '+(v.id===active?'active ':'')+(v.status==='running'?'running':'');b.textContent=(v.name||v.id)+(v.status==='closing'?' · closing':'');b.onclick=()=>selectAgent(v.id);return b}));const v=views.find(v=>v.id===active);const nearBottom=!historyAtBeginning&&scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;renderLatestPrompt(v);renderTranscript(v);status.innerHTML=ansiHTML(v&&v.status_bar||snapshot.presentation.status_bar||'Connecting to qcode…')+(promptNotice?'<span class="notice">'+escapeHTML(promptNotice)+'</span>':'');const activeSummary=agents().find(x=>x.id===active);waitingSummary=activeSummary||null;waitingRunning=!!activeSummary&&!!activeSummary.active_task_id;waitingQueued=waitingRunning&&activeSummary.queue_depth||0;if(!waitingRunning)waitingFrame=0;drawWaiting();send.textContent=activeSummary&&activeSummary.active_task_id?'Steer':'Send';document.getElementById('queue-submit').hidden=!(activeSummary&&activeSummary.active_task_id);renderQueue(v);renderInteractions(snapshot.runtime.interactions||[]);if(historyAtBeginning)scroll.scrollTop=0;else if(nearBottom)scroll.scrollTop=scroll.scrollHeight}
 function selectAgent(id, interactionID=''){
   drafts[active]=input.value;
   active=id;
-  input.value=drafts[active]||'';
+  input.value=drafts[active]||'';renderImages();
   selectedInteraction=interactionID;
   historyAtBeginning=false;
   render();
@@ -646,9 +646,111 @@ function handleSettingsLine(line){
 }
 function handleCommand(line){if(line==='/model'){openCatalogSelector('model',line);return true}if(line==='/tool'){openCatalogSelector('tool',line);return true}if(line==='/skill'){openCatalogSelector('skill',line);return true}if(line==='/resume'){openCatalogSelector('resume',line);return true}if(line==='/agent'||line==='/agent new'){openCatalogSelector('agent-model',line);return true}if(line==='/agent list'||line==='/agent switch'){openCatalogSelector('agent',line);return true}const switching=line.match(/^\/agent switch\s+(\S+)$/);if(switching){const id=switching[1];if(!agents().some(x=>x.id===id)){status.innerHTML='<span class="notice">Unknown agent: '+escapeHTML(id)+'</span>';return true}clearComposerLine(active,line);selectAgent(id);submitLine('/agent switch '+id);return true}const closing=line.match(/^\/agent close\s+(\S+)$/);if(closing){clearComposerLine(active,line);openCloseAgent(closing[1]);return true}return false}
 async function promptAPI(path,options){const r=await apiFetch(path,options);if(!r.ok)throw new Error(await r.text());return r}
-async function submitPrompt(intent){const target=active,line=input.value.trim(),summary=agents().find(x=>x.id===target);if(!line)return;send.disabled=true;try{await promptAPI('api/v1/prompts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:target,observed_task_id:summary&&summary.active_task_id||'',prompt:line,intent})});promptNotice='';if(active===target){if(input.value.trim()===line)input.value='';drafts[target]=input.value}else if((drafts[target]||'').trim()===line)drafts[target]='';schedule()}catch(e){promptNotice=String(e);status.textContent=promptNotice;schedule()}finally{send.disabled=closed}}
+const attachments=document.getElementById('attachments');
+const picker=document.getElementById('image-files');
+const imagesByAgent=new Map();
+let submitting=false;
+
+function imagesFor(id){
+  return imagesByAgent.get(id)||[];
+}
+
+function setImages(id,images){
+  for(const item of imagesFor(id)){
+    if(!images.includes(item))URL.revokeObjectURL(item.url);
+  }
+  if(images.length)imagesByAgent.set(id,images);
+  else imagesByAgent.delete(id);
+  if(id===active)renderImages();
+}
+
+function renderImages(){
+  attachments.replaceChildren();
+  for(const [index,item] of imagesFor(active).entries()){
+    const button=document.createElement('button');
+    button.type='button';
+    button.title='Remove '+item.file.name;
+    button.setAttribute('aria-label','Remove image '+(index+1));
+    const img=document.createElement('img');
+    img.src=item.url;
+    img.alt='';
+    button.append(img,'#'+(index+1)+' ×');
+    button.onclick=()=>{
+      setImages(active,imagesFor(active).filter(other=>other!==item));
+      input.focus();
+    };
+    attachments.append(button);
+  }
+}
+
+function attachImages(files){
+  if(closed||input.disabled||!active||!files.length)return;
+  for(const file of files){
+    if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)||file.size>20*1024*1024){
+      promptNotice='Choose PNG, JPEG, WebP or GIF images up to 20 MiB each.';
+      status.textContent=promptNotice;
+      return;
+    }
+  }
+  promptNotice='';
+  setImages(active,imagesFor(active).concat(files.map(file=>({file,url:URL.createObjectURL(file)}))));
+  input.focus();
+}
+
+document.getElementById('attach').onclick=()=>{if(!input.disabled)picker.click()};
+picker.onchange=()=>{attachImages(Array.from(picker.files));picker.value=''};
+input.onpaste=event=>{
+  const files=Array.from(event.clipboardData.files).filter(file=>file.type.startsWith('image/'));
+  if(files.length){event.preventDefault();attachImages(files)}
+};
+form.ondragover=event=>event.preventDefault();
+form.ondrop=event=>{
+  if(!event.dataTransfer.files.length)return;
+  event.preventDefault();
+  attachImages(Array.from(event.dataTransfer.files));
+};
+input.onkeydown=event=>{
+  if(event.key==='Backspace'&&input.selectionStart===0&&input.selectionEnd===0&&imagesFor(active).length){
+    event.preventDefault();
+    setImages(active,imagesFor(active).slice(0,-1));
+  }
+};
+
+async function submitPrompt(intent){
+  const target=active,line=input.value.trim(),summary=agents().find(x=>x.id===target);
+  const images=imagesFor(target);
+  if(submitting||closed||(!line&&!images.length))return;
+  const metadata=JSON.stringify({agent_id:target,observed_task_id:summary&&summary.active_task_id||'',prompt:line,intent});
+  const options={method:'POST'};
+  if(images.length){
+    options.body=new FormData();
+    options.body.append('prompt',metadata);
+    for(const image of images)options.body.append('image',image.file,'image');
+  }else{
+    options.headers={'Content-Type':'application/json'};
+    options.body=metadata;
+  }
+  submitting=true;
+  send.disabled=true;
+  try{
+    await promptAPI('api/v1/prompts',options);
+    promptNotice='';
+    setImages(target,imagesFor(target).filter(item=>!images.includes(item)));
+    if(active===target){
+      if(input.value.trim()===line)input.value='';
+      drafts[target]=input.value;
+    }else if((drafts[target]||'').trim()===line)drafts[target]='';
+    schedule();
+  }catch(e){
+    promptNotice=String(e);
+    status.textContent=promptNotice;
+  }finally{
+    submitting=false;
+    send.disabled=closed;
+  }
+}
  document.getElementById('queue-submit').onclick=()=>submitPrompt('queue');
- form.onsubmit=e=>{e.preventDefault();const line=input.value.trim();if(!line)return;if(line==='/exit'||line==='/quit'){closed=true;events.close();status.textContent='Disconnected';send.disabled=true;input.disabled=true;waitingRunning=false;drawWaiting();renderInteractions([]);return}if(line==='/clear'){const v=(snapshot.presentation.views||[]).find(v=>v.id===active);cleared[active]=v?(v.base_id||0)+Math.max(0,v.lines.length-1):0;input.value='';render();return}if(/^\/export(?:\s|$)/.test(line)){downloadExport(line);return}if(handleCommand(line)||handleSettingsLine(line))return;if(line.startsWith('/'))submitLine(line,line);else submitPrompt('automatic')};
+ form.onsubmit=e=>{e.preventDefault();const line=input.value.trim();if(!line&&!imagesFor(active).length)return;if(line==='/exit'||line==='/quit'){closed=true;events.close();status.textContent='Disconnected';send.disabled=true;input.disabled=true;waitingRunning=false;drawWaiting();renderInteractions([]);return}if(line==='/clear'){const v=(snapshot.presentation.views||[]).find(v=>v.id===active);cleared[active]=v?(v.base_id||0)+Math.max(0,v.lines.length-1):0;input.value='';render();return}if(/^\/export(?:\s|$)/.test(line)){downloadExport(line);return}if(handleCommand(line)||handleSettingsLine(line))return;if(line.startsWith('/'))submitLine(line,line);else submitPrompt('automatic')};
 login();
 // Pasting a fresh login link into an already-open tab only changes its fragment.
 // Reload that document so the normal login bootstrap exchanges the new token.

@@ -6,21 +6,30 @@ import (
 	"strings"
 	"time"
 
+	"qcode/internal/llm"
 	"qcode/internal/session"
 )
 
 var ErrStaleTask = errors.New("observed task is no longer accepting steering")
 var ErrSteeringUnavailable = errors.New("steering is unavailable during manual compaction")
 
+// Only the runner receives the binary payload. The journal and events
+// retain the text and attachment labels.
+type steerMessage struct {
+	ID, Text string
+	Images   []llm.Image
+}
+
 type taskInput struct {
-	manager    *AgentManager
-	request    *promptRequest
-	toolCallID string
-	sealed     bool
+	manager       *AgentManager
+	request       *promptRequest
+	toolCallID    string
+	sealed        bool
+	pendingImages []llm.Image
 }
 
 // take arbitrates completion against acceptance under the same manager lock.
-func (c *taskInput) take(final bool) *session.SteeringInput {
+func (c *taskInput) take(final bool) *steerMessage {
 	if c == nil {
 		return nil
 	}
@@ -30,14 +39,16 @@ func (c *taskInput) take(final bool) *session.SteeringInput {
 	return c.takeLocked(final)
 }
 
-func (c *taskInput) takeLocked(final bool) *session.SteeringInput {
+func (c *taskInput) takeLocked(final bool) *steerMessage {
 	m := c.manager
 	work := &m.work[c.request.journalIndex]
 	for i := range work.Steers {
 		if work.Steers[i].State == session.InputPending {
 			m.steerStateLocked(c.request, i, session.InputReplanning)
 			item := work.Steers[i]
-			return &item
+			message := &steerMessage{ID: item.ID, Text: item.Text, Images: c.pendingImages}
+			c.pendingImages = nil
+			return message
 		}
 	}
 	if final {
@@ -60,6 +71,9 @@ func (c *taskInput) delivered(id string) {
 
 func (m *AgentManager) steerStateLocked(req *promptRequest, index int, state session.InputState) {
 	item := &m.work[req.journalIndex].Steers[index]
+	if state == session.InputCancelled && item.State == session.InputPending {
+		req.input.pendingImages = nil
+	}
 	item.State = state
 	item.Updated = time.Now().UTC()
 	m.recordSteeringEventLocked(req.targetID, *item)
@@ -83,7 +97,9 @@ func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Sub
 	if input.Intent != session.IntentAutomatic && input.Intent != session.IntentQueue && input.Intent != session.IntentSteer {
 		return session.Submission{}, errors.New("invalid submission intent")
 	}
-	if strings.TrimSpace(input.Prompt) == "" {
+	if len(input.Images) > 0 {
+		input.Prompt = session.ImageLabels(len(input.Images)) + "\n" + input.Prompt
+	} else if strings.TrimSpace(input.Prompt) == "" {
 		return session.Submission{}, errors.New("task must not be empty")
 	}
 	m.mu.Lock()
@@ -106,7 +122,7 @@ func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Sub
 			m.mu.Unlock()
 			return session.Submission{}, ErrStaleTask
 		}
-		_, sub, err := m.submitRequestLocked(input.AgentID, input.Prompt, time.Time{}, false, input.Source, input.Actor)
+		_, sub, err := m.submitRequestLocked(input, time.Time{}, false)
 		m.mu.Unlock()
 		sub.Intent = session.IntentQueue
 		sub.State = session.InputPending
@@ -140,6 +156,7 @@ func (m *AgentManager) SubmitPrompt(input session.PromptSubmission) (session.Sub
 			m.steerStateLocked(req, i, session.InputSuperseded)
 		}
 	}
+	req.input.pendingImages = input.Images
 	work.Steers = append(work.Steers, item)
 	m.steerStateLocked(req, len(work.Steers)-1, session.InputPending)
 	if m.onSteer != nil {

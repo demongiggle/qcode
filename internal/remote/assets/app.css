@@ -144,6 +144,7 @@ main {
   background: var(--panel);
   border-top: 1px solid var(--line);
 }
+#attachments,
 .status,
 .waiting,
 .interaction,
@@ -285,9 +286,13 @@ main {
 }
 .selector-empty { padding: .35rem 0; color: var(--muted); }
 
+#attachments { display: flex; gap: .5rem; overflow-x: auto; }
+#attachments:not(:empty) { padding-bottom: .5rem; }
+#attachments button { display: flex; align-items: center; gap: .4rem; white-space: nowrap; padding: .25rem .5rem; }
+#attachments img { width: 3rem; height: 3rem; object-fit: contain; }
 #form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: stretch;
   gap: .55rem;
 }
@@ -349,7 +354,8 @@ button:disabled { opacity: .5; cursor: default; }
   .interaction, .command-panel { padding: .6rem; }
   .command-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .command-actions button { width: 100%; }
-  #form { grid-template-columns: 1fr; gap: .4rem; }
+  #form { grid-template-columns: 1fr auto auto; gap: .35rem; }
+  #input { grid-column: 1 / -1; grid-row: 1; }
   #form button { width: 100%; }
   .selector-list { max-height: min(14rem, 30dvh); }
 }
