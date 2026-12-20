@@ -86,6 +86,9 @@ func merge(dst *Config, incoming Config) {
 	if incoming.ChatGPT.OAuthPath != "" {
 		dst.ChatGPT.OAuthPath = incoming.ChatGPT.OAuthPath
 	}
+	if transport := strings.ToLower(strings.TrimSpace(incoming.ChatGPT.Transport)); transport != "" {
+		dst.ChatGPT.Transport = transport
+	}
 	if incoming.Interactive != nil {
 		dst.Interactive = incoming.Interactive
 	}

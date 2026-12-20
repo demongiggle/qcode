@@ -1171,16 +1171,25 @@ provider can experience lower prompt-cache hit rates and faster token-quota
 burn than the official Codex app, along with the fixes landed and the tool-list
 stability audit.
 
-### Structural gaps vs. Codex app (outside `qcode` HTTP SIWC)
+### Structural gaps vs. Codex app (and WebSocket continuation)
 
-- **Transport and backend:** Codex can use persistent WebSocket connections
-  with connection-local `previous_response_id` delta continuation (and
-  first-party backend routing). `qcode` uses the public SIWC HTTP contract
-  (`POST https://api.openai.com/v1/responses`, `store: false`, full history
-  resend on every turn).
-- **Prefix and reasoning overhead:** On stateless HTTP turns, any avoidable
-  prefix mutation (`tools_changed`, moving per-turn instructions) or missing
-  reasoning replay directly increases uncached input and output reasoning
+- **Transport and backend:** On the official SIWC endpoint (`https://api.openai.com/v1`),
+  `qcode` now defaults to a persistent authenticated Responses WebSocket
+  (`wss://api.openai.com/v1/responses`, one connection per agent provider instance)
+  with connection-local `previous_response_id` delta continuation (`store: false`),
+  automatically falling back to HTTP/SSE when the socket cannot connect, hits a
+  cooldown/lock timeout, or drops before the first event. Configure `[chatgpt]
+  transport = "http"` (or `QCODE_CHATGPT_TRANSPORT=http`) to force HTTP/SSE only.
+  Custom/legacy `base_url` overrides stay on HTTP/SSE.
+- **Strict-extension continuation:** Each turn sends only the newly appended items
+  plus `previous_response_id` (stripping already-upstream response outputs) when the
+  request strictly extends the lane's prior turn on the same connection generation
+  (matching model, tools, top-level config, prefix hashes, idle TTL, and no top-level
+  `instructions`). Any mismatch, reconnect, or `previous_response_not_found` safely
+  falls back to a full-context frame.
+- **Prefix and reasoning overhead:** On full-context frames and HTTP fallback turns,
+  avoidable prefix mutations (`tools_changed`, moving per-turn instructions) or
+  missing reasoning replay still directly increase uncached input and output reasoning
   tokens.
 
 ### Fixes landed

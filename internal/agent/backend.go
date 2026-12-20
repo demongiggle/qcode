@@ -4,11 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"qcode/internal/llm"
 	"qcode/internal/session"
 )
+
+func closeLLMProvider(p llm.Provider) {
+	if closer, ok := p.(io.Closer); ok {
+		_ = closer.Close()
+	}
+}
 
 // Immutable view for concurrent catalog/status readers. Execution still owns the
 // mutable conversation; a switch is only permitted while execution is idle.
@@ -123,9 +130,13 @@ func (m *AgentManager) SwitchBackend(id string, expectedRevision uint64, next Ba
 	if backendChanged || a.model != next.Model && llm.ModelRouteFor(a.provider, a.model) != llm.ModelRouteFor(next.Provider, next.Model) {
 		stripOpaqueHistoryReplay(a.messages)
 	}
+	prevProvider := a.provider
 	a.setDiagnostics(llm.Response{})
 	a.chatGPTContext = chatGPTContextHistory{}
 	a.provider, a.endpoint, a.model, a.thinking = next.Provider, next.Endpoint, next.Model, level
+	if prevProvider != nil && prevProvider != next.Provider {
+		closeLLMProvider(prevProvider)
+	}
 	a.contextWindow, a.contextOverride = next.ContextCapacity, 0
 	a.contextUsage, a.contextMessages = nil, 0
 	a.invalidatePreparedCache()

@@ -178,8 +178,11 @@ func (s Skills) NormalizedSelection() (selected []string, always []string) {
 // ChatGPT holds the ChatGPT subscription (OAuth) settings. OAuthPath points
 // at the JSON file written by ChatGPT sign-in in `qcode setup`. Empty means the default
 // ~/.config/qcode/chatgpt-oauth.json. It never holds a secret itself.
+// Transport selects "websocket" (default on the official SIWC endpoint, with
+// bounded HTTP/SSE fallback) or "http" (HTTP/SSE only).
 type ChatGPT struct {
 	OAuthPath string `toml:"oauth_path"`
+	Transport string `toml:"transport"`
 }
 
 // ProviderProfile overrides connection fields independently. A nil field inherits;

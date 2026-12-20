@@ -47,9 +47,13 @@ func (b *providerBuilder) connection(name string, descriptor llm.ProviderDescrip
 	if endpoint != nil && !descriptor.UseProfileEndpoint {
 		base = *endpoint // An empty saved endpoint means the provider's default.
 	}
+	chatGPTTransport := b.config.ChatGPT.Transport
+	if env := strings.TrimSpace(os.Getenv("QCODE_CHATGPT_TRANSPORT")); env != "" {
+		chatGPTTransport = env
+	}
 	return llm.Config{InstanceName: name, BaseURL: base, APIKey: key, HTTP: b.launch.HTTP,
 		InsecureSkipVerify: b.launch.InsecureSkipVerify, ChatGPTOAuthPath: b.config.ChatGPT.OAuthPath,
-		RegisterSecrets: b.policy.RegisterSecrets}
+		ChatGPTTransport: chatGPTTransport, RegisterSecrets: b.policy.RegisterSecrets}
 }
 
 // availability checks the same connection policy as prepare without refresh,

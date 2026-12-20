@@ -387,7 +387,12 @@ type Config struct {
 	// ChatGPTOAuthPath points at the JSON file written by ChatGPT sign-in
 	// in `qcode setup`. Empty selects the default path. Only used by the chatgpt
 	// provider; other providers ignore it.
-	ChatGPTOAuthPath   string
+	ChatGPTOAuthPath string
+	// ChatGPTTransport selects the upstream Responses transport for the chatgpt
+	// provider: "" (default: persistent WebSocket with automatic HTTP/SSE
+	// fallback on the official SIWC endpoint), "websocket", or "http".
+	// Other providers ignore it.
+	ChatGPTTransport   string
 	InsecureSkipVerify bool
 	// ModelMeta supplies exact-model reasoning choices from Models.dev. Request
 	// and replay formats remain in qcode's provider adapters.
