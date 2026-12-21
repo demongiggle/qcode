@@ -1007,7 +1007,15 @@ func (u *UI) installStartObserver(manager AgentController) {
 	if source, ok := manager.(interface {
 		SetStartObserver(func(agentID, requestID, prompt string))
 	}); ok {
-		source.SetStartObserver(func(agentID, _, prompt string) { u.echoPrompt(agentID, prompt) })
+		source.SetStartObserver(func(agentID, _, prompt string) {
+			// A background tab may never have displayed the previous list.
+			if runner, ok := manager.Runner(agentID); ok {
+				if source, ok := runner.(todoSnapshotController); ok {
+					u.termView().archivePreviousTodo(agentID, source)
+				}
+			}
+			u.echoPrompt(agentID, prompt)
+		})
 	}
 }
 

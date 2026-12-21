@@ -114,9 +114,9 @@ const TodoSuffix = `
 Execution checklist: for multi-step work, maintain a short todo list with the
 todo_add, todo_update, and todo_done tools. Each tab owns its own list;
 sub-agents keep their own lists and never inherit the caller's. The list is
-per-prompt: each user request starts with a fresh list, and a finished list
-is archived to the transcript and cleared when the next request starts, so
-the next request creates a new list. Keep titles short (one line each) and
+per-prompt. Each new request starts with an empty list, even on follow-ups.
+Use conversation history to recreate only relevant remaining work. Steering
+during a running request keeps the active list. Keep titles short (one line each) and
 statuses current: add items as the work grows, flip an item to doing when
 you start it, and mark it done (todo_done, or todo_update with status done)
 when finished. Before giving your final response, review the checklist and

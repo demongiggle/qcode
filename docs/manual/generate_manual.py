@@ -1070,13 +1070,13 @@ def build_pdf(images: dict[str, Path]):
     )
     tip(pdf, "`/new` clears the saved plan. Plan commands need an idle agent with no running or queued work. Answer each question round; a vague answer earns a focused follow-up before qcode submits the plan.")
     h2(pdf, "Execution checklist (/todo)")
-    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Incomplete lists persist across requests; a finished list is archived when observed and cleared when the next request starts. Sub-agents keep their own lists; /plan act clears any pre-plan todo list along with old conversation history, and /new clears both.")
+    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. Sub-agents keep their own lists; /plan act clears any pre-plan todo list along with old conversation history, and /new clears both.")
     figure(pdf, images["todo"], "Figure 7b: Live Todo panel above the steer/queue area. Alt+T expands it; /todo show reviews the latest checklist.")
     bullets(
         pdf,
         [
             "A live `Todo done/total` panel sits above the steer/queue area while work is incomplete ([ ] todo, half-circle doing, [x] done). Collapsed it shows up to three items, preferring unfinished ones in creation order (the most recently finished backfill the remaining slots with their [x] marker); it shrinks to the header row alone when the terminal is too short. Alt+T expands all rows in creation order and Esc collapses.",
-            "Use `/todo show` to open the latest checklist in a scrollable view at any time. A finished list is archived once to the transcript and cleared when the next request starts.",
+            "Use `/todo show` to open the latest checklist in a scrollable view at any time. The terminal archives finished lists on completion and unfinished lists when the next prompt starts.",
             "Titles are one line (20 items max); the model should only call todo tools when the list changes, not every turn. Todo tools are unavailable in Plan and Skill Plan modes.",
         ],
     )

@@ -76,10 +76,8 @@ func (a *Agent) beginPrompt(userText string, images []llm.Image) {
 		}
 		a.skillContext.reset(a.activeSkillPromptSection())
 	}
-	// Per-prompt todo lifecycle: a finished checklist from the previous
-	// request is cleared here so the new request starts fresh and may reuse
-	// item ids. Incomplete lists are kept for continuation.
-	a.clearCompletedTodo()
+	// Steering stays within the current run and bypasses beginPrompt.
+	a.ClearTodo()
 	a.setLastResponse("")
 
 	// Pre-send prepared-estimate compaction (below) covers the pre-request
