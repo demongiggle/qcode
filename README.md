@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat&amp;logo=go" alt="Go Version"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&amp;logo=go" alt="Go Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/build-passing-brightgreen" alt="Build Status">
 </p>
@@ -53,7 +53,7 @@ Opt-in Linux sandbox (bubblewrap): fresh namespace per command, no network by de
 ## 🚀 Quick Start
 
 ```sh
-# Build from source (requires Go 1.23+)
+# Build from source (requires Go 1.25+)
 make build
 ./bin/qcode
 
