@@ -682,10 +682,10 @@ func (u *UI) applyStatuslineHidden(hidden []string) {
 	u.persistStatuslinePreference(normalized)
 	u.termView().DrawStatusBar()
 	if len(normalized) == 0 {
-		u.view.PrintSystemMessage(green + "Statusline: showing all segments." + reset)
+		u.view.ShowToast("Statusline: showing all segments.")
 		return
 	}
-	u.view.PrintSystemMessage(fmt.Sprintf("%sStatusline hidden: %s%s", green, statuslineSelectionText(normalized), reset))
+	u.view.ShowToast(fmt.Sprintf("Statusline hidden: %s", statuslineSelectionText(normalized)))
 }
 
 func (u *UI) persistStatuslinePreference(hidden []string) {

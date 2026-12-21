@@ -157,7 +157,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 				return
 			}
 			u.persistProviderPreference(writer, id, name, oldModel, oldThinking)
-			u.view.PrintSystemMessage(green + "Provider: " + u.providerLabel(name) + " (unchanged)" + reset)
+			u.view.ShowToast("Provider: " + u.providerLabel(name) + " (unchanged)")
 			return
 		}
 		fetchCtx, cancel := context.WithCancel(ctx)
@@ -255,7 +255,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 		}
 		u.signalPresentation()
 		u.termView().DrawStatusBar()
-		u.view.PrintSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.view.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
+		u.view.ShowToast("Provider: " + u.providerLabel(name) + interfaceGlyph(u.view.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>"))
 		if oldThinking != "" && level == "" {
 			u.view.PrintSystemMessage(dim + "Thinking reset to the target provider/model default." + reset)
 		}

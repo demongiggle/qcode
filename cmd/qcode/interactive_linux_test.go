@@ -177,9 +177,12 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 	first.send("/model\r")
 	first.expect("Select model")
 	first.send("\r")
-	first.expect("Model: first")
+	first.expect("✓ Model: first")
 	first.send("/model second\r")
-	first.expect("Model: second")
+	// The row diff preserves the unchanged checkmark and Model prefix.
+	first.expect("Waiting for models...")
+	first.expect("second")
+	first.expect("● Completed")
 	first.send("/quit extra\r")
 	first.expect(`accepted "/quit extra"`)
 	first.expect("Completed in")
@@ -221,9 +224,9 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 		t.Fatalf("saved %d views", len(display.Views))
 	}
 	history := strings.Join(append(display.Views[0].History.Archive, display.Views[0].History.Lines...), "\n")
-	for _, literal := range []string{"/memo saved once", "/history extra", "/resume too many"} {
+	for _, literal := range []string{"Model: first", "Model: second", "at most 7 review(s)", "/memo saved once", "/history extra", "/resume too many"} {
 		if strings.Contains(history, literal) {
-			t.Errorf("command %q was echoed to conversation history", literal)
+			t.Errorf("unexpected %q was written to conversation history", literal)
 		}
 	}
 	if !strings.Contains(history, "Memo saved (1 total).") {

@@ -952,11 +952,11 @@ func (u *UI) chooseModel(ctx context.Context) {
 	if !applied {
 		return
 	}
-	message := fmt.Sprintf("%sModel: %s", green, selected)
+	message := "Model: " + sanitizeDiffLine(selected, "<ESC>")
 	if level != "" {
 		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + level
 	}
-	u.view.PrintSystemMessage(message + reset)
+	u.view.ShowToast(message)
 	if llm.ProviderRouteChanged(runner, oldModel, selected) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
@@ -1028,7 +1028,7 @@ func (u *UI) setModelCommand(ctx context.Context, fields []string) {
 	if !applied {
 		return
 	}
-	u.view.PrintSystemMessage(green + "Model: " + sanitizeDiffLine(fields[1], "<ESC>") + reset)
+	u.view.ShowToast("Model: " + sanitizeDiffLine(fields[1], "<ESC>"))
 	if llm.ProviderRouteChanged(runner, oldModel, fields[1]) {
 		u.view.PrintSystemMessage(yellow + "History kept. This model uses a different backend than the previous one, so the next request may fail — if it does, run /new to start fresh." + reset)
 	}
@@ -1147,7 +1147,12 @@ func (u *UI) updateParallel(fields []string) {
 			}
 		}
 	}
-	u.view.PrintSystemMessage(fmt.Sprintf("%sParallel calls per local batch: %d%s", green, u.Parallel.Limit(), reset))
+	message := fmt.Sprintf("Parallel calls per local batch: %d", u.Parallel.Limit())
+	if len(fields) == 1 {
+		u.view.PrintSystemMessage(green + message + reset)
+		return
+	}
+	u.view.ShowToast(message)
 }
 
 func (u *UI) updateMaxSteps(fields []string) {
@@ -1183,7 +1188,7 @@ func (u *UI) updateMaxSteps(fields []string) {
 		return
 	}
 	u.persistMaxStepsPreference(maxSteps)
-	u.view.PrintSystemMessage(fmt.Sprintf("%sMax steps: %d%s", green, maxSteps, reset))
+	u.view.ShowToast(fmt.Sprintf("Max steps: %d", maxSteps))
 }
 
 func (u *UI) persistModelPreference(provider, model, thinking string) {
@@ -1350,13 +1355,14 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 			return
 		}
 		setPrompt(true)
-		u.view.PrintSystemMessage(green + "Plan mode enabled; workspace mutation tools are unavailable." + reset)
+		u.view.ShowToast("Plan mode enabled.")
+		u.view.PrintSystemMessage(dim + "Workspace mutation tools are unavailable." + reset)
 	case fields[1] == "off":
 		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
-		u.view.PrintSystemMessage(green + "Plan mode disabled." + reset)
+		u.view.ShowToast("Plan mode disabled.")
 	case fields[1] == "act":
 		plan, exists := controller.LatestPlanText()
 		if !exists {
@@ -1470,9 +1476,10 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 	u.termView().DrawStatusBar()
 	message := "Interactive questions " + fields[1] + "."
 	if fields[1] == "on" && !controller.InteractiveAvailable() {
-		message += " Questions are unavailable in this run."
+		u.view.PrintSystemMessage(green + message + " Questions are unavailable in this run." + reset)
+		return
 	}
-	u.view.PrintSystemMessage(green + message + reset)
+	u.view.ShowToast(message)
 }
 
 func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
@@ -1512,13 +1519,14 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 			return
 		}
 		setPrompt(true)
-		u.view.PrintSystemMessage(green + "Skill Plan mode enabled; describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
+		u.view.ShowToast("Skill Plan mode enabled.")
+		u.view.PrintSystemMessage(dim + "Describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
 	case len(fields) == 2 && fields[1] == "off":
 		if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
 			return
 		}
 		setPrompt(false)
-		u.view.PrintSystemMessage(green + "Skill Plan mode disabled." + reset)
+		u.view.ShowToast("Skill Plan mode disabled.")
 	case len(fields) == 2 && fields[1] == "create":
 		name, location, content, exists := controller.LatestSkillDraftParts()
 		if !exists {
@@ -1564,7 +1572,7 @@ func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
 			u.view.PrintSystemMessage(yellow + "Unable to start skill planning: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
-		u.view.PrintSystemMessage(green + "Skill Plan mode enabled; guided skill design started." + reset)
+		u.view.ShowToast("Skill Plan mode enabled; guided skill design started.")
 	default:
 		u.view.PrintSystemMessage(yellow + "Usage: /skillplan [off|show|create|<rough intention>]" + reset)
 	}

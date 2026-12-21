@@ -47,7 +47,7 @@ func (u *UI) chooseTheme() {
 	}
 	u.persistThemePreference(selected)
 	palette, _ := qtheme.Lookup(selected)
-	u.view.PrintSystemMessage(green + "Theme: " + palette.Name + " (" + palette.Appearance + ")." + reset)
+	u.view.ShowToast("Theme: " + palette.Name + " (" + palette.Appearance + ").")
 }
 
 func (u *UI) persistThemePreference(id string) {

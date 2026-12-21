@@ -191,7 +191,7 @@ func (u *UI) selectPlanProviderAndCommit(ctx context.Context, manager backendCon
 		cancel()
 		u.signalPresentation()
 		u.termView().DrawStatusBar()
-		u.view.PrintSystemMessage(green + "Provider: " + u.providerLabel(name) + interfaceGlyph(u.view.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>") + reset)
+		u.view.ShowToast("Provider: " + u.providerLabel(name) + interfaceGlyph(u.view.unicode, " · model: ", " | model: ") + sanitizeDiffLine(model, "<ESC>"))
 		if oldThinking != "" && level == "" {
 			u.view.PrintSystemMessage(dim + "Thinking reset to the target provider/model default." + reset)
 		}
@@ -292,10 +292,10 @@ func (u *UI) selectPlanModelAndCommit(ctx context.Context) bool {
 	if !applied {
 		return false
 	}
-	message := green + "Model: " + sanitizeDiffLine(selected, "<ESC>")
+	message := "Model: " + sanitizeDiffLine(selected, "<ESC>")
 	if level != "" {
 		message += interfaceGlyph(u.view.unicode, " · thinking: ", " | thinking: ") + sanitizeDiffLine(level, "<ESC>")
 	}
-	u.view.PrintSystemMessage(message + reset)
+	u.view.ShowToast(message)
 	return true
 }

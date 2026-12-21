@@ -61,6 +61,8 @@ type TerminalView struct {
 	inputCursorRow       int
 	inputCursorColumn    int
 	inputTaskRow         int
+	toastMessage         string
+	toastUntil           time.Time
 	panel                panelFields
 	inputActivityRow     int
 	busyTipIndex         int
@@ -279,6 +281,30 @@ func (v *TerminalView) ClearTransientStatus() {
 		return
 	}
 	_, _ = io.WriteString(v.display, "\r\x1b[2K")
+}
+
+// ShowToast replaces the execution row briefly without writing to history.
+func (v *TerminalView) ShowToast(message string) {
+	if !v.fixedInput {
+		v.PrintSystemMessage(green + message + reset)
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.showToastLocked(message, time.Now())
+}
+
+func (v *TerminalView) showToastLocked(message string, now time.Time) {
+	v.toastMessage = sanitizeDiffLine(strings.ReplaceAll(v.redaction.Text(redaction.Terminal, message), "\t", " "), "<ESC>")
+	v.toastUntil = now.Add(2 * time.Second)
+	v.DrawFixedTaskIndicatorLocked(now)
+}
+
+func (v *TerminalView) toastPrefix() string { return interfaceGlyph(v.unicode, "✓ ", "[OK] ") }
+
+func (v *TerminalView) clearToastLocked() {
+	v.toastMessage = ""
+	v.toastUntil = time.Time{}
 }
 
 // PrintSystemMessage separates status and command feedback from surrounding

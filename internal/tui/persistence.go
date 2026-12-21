@@ -555,6 +555,7 @@ func (u *UI) installSession(stage *stagedAgentViews, manager AgentController, ru
 }
 
 func (u *UI) applySessionPresentationLocked(presentation savedPresentation) {
+	u.view.clearToastLocked()
 	u.activeAgent = presentation.Active
 	u.inputController.ReplaceDrafts(presentation.Drafts)
 	u.verbose = presentation.Verbose

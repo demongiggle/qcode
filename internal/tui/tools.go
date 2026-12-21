@@ -57,7 +57,7 @@ func (u *UI) chooseTools() {
 	}, nil) {
 		return
 	}
-	u.view.PrintSystemMessage(fmt.Sprintf("%sTools enabled: %d of %d%s", green, enabled, len(names), reset))
+	u.view.ShowToast(fmt.Sprintf("Tools enabled: %d of %d", enabled, len(names)))
 }
 
 func (u *UI) setToolCommand(fields []string) {
@@ -95,7 +95,7 @@ func (u *UI) setToolCommand(fields []string) {
 		return
 	}
 	u.termView().DrawStatusBar()
-	u.view.PrintSystemMessage(fmt.Sprintf("%sTool %s: %s%s", green, sanitizeDiffLine(fields[1], "<ESC>"), fields[2], reset))
+	u.view.ShowToast(fmt.Sprintf("Tool %s: %s", sanitizeDiffLine(fields[1], "<ESC>"), fields[2]))
 }
 
 func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner, visible, width int, color bool) ([]toolStatus, error) {

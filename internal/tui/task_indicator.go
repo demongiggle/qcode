@@ -107,6 +107,9 @@ func (v *TerminalView) DrawTaskIndicator() {
 }
 
 func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, now time.Time) string {
+	if !v.toastUntil.IsZero() && !now.Before(v.toastUntil) {
+		v.clearToastLocked()
+	}
 	if v.ActiveViewportLocked().browsing {
 		return shortcutHints(truncateDiffLine("History paused | Up/Down, PgUp/PgDn: scroll | PgDn: resume", v.width, v.unicode), v.ColorEnabled())
 	}
@@ -121,6 +124,13 @@ func (v *TerminalView) FixedTaskIndicatorMessageLocked(summary session.Summary, 
 	}
 	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
 		summary.Status = session.StatusWaitingForApproval
+	}
+	switch summary.Status {
+	case "", session.StatusIdle, session.StatusCompleted, session.StatusCancelled:
+		if summary.QueueDepth == 0 && v.toastMessage != "" {
+			line := v.toastPrefix() + v.toastMessage
+			return panelStyle(truncateDiffLine(line, v.width, v.unicode), green, v.ColorEnabled())
+		}
 	}
 	message := executionMessage(summary, now, v.unicode, v.ColorEnabled(), details, activeLabel)
 	return v.panel.executionRow(message, v.width, v.unicode, v.ColorEnabled())

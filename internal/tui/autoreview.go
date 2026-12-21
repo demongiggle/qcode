@@ -52,6 +52,7 @@ type autoreviewHost interface {
 	PersistAutoreviewModel(provider, model string)
 	PersistAutoreviewRuns(runs int)
 	DrawStatusBar()
+	ShowToast(message string)
 	PrintSystemMessage(message string)
 }
 
@@ -259,9 +260,9 @@ func (c *AutoreviewController) HandleCommand(ctx context.Context, fields []strin
 				msg += " Reviewer: " + provider + "/" + model + "."
 			}
 			msg += fmt.Sprintf(" Max reviews: %d.", c.Runs())
-			host.PrintSystemMessage(green + msg + reset)
+			host.ShowToast(msg)
 		} else {
-			host.PrintSystemMessage(green + "Autoreview off." + reset)
+			host.ShowToast("Autoreview off.")
 		}
 		return
 	}
@@ -283,7 +284,7 @@ func (c *AutoreviewController) HandleCommand(ctx context.Context, fields []strin
 		enabled, provider, model := c.Status()
 		host.DrawStatusBar()
 		if enabled && provider != "" && model != "" {
-			host.PrintSystemMessage(green + "Autoreview on. Reviewer: " + provider + "/" + model + "." + reset)
+			host.ShowToast("Autoreview on. Reviewer: " + provider + "/" + model + ".")
 		}
 		return
 	}
@@ -315,7 +316,7 @@ func (c *AutoreviewController) HandleRunsCommand(args []string) {
 	c.runs = runs
 	c.mu.Unlock()
 	host.PersistAutoreviewRuns(runs)
-	host.PrintSystemMessage(green + fmt.Sprintf("Autoreview will run at most %d review(s) per change.", runs) + reset)
+	host.ShowToast(fmt.Sprintf("Autoreview will run at most %d review(s) per change.", runs))
 }
 
 func (c *AutoreviewController) pickReviewer(ctx context.Context, host autoreviewHost) bool {
@@ -903,6 +904,8 @@ func (h uiAutoreviewHost) PersistAutoreviewRuns(runs int) {
 func (h uiAutoreviewHost) DrawStatusBar() {
 	h.ui.termView().DrawStatusBar()
 }
+
+func (h uiAutoreviewHost) ShowToast(message string) { h.ui.view.ShowToast(message) }
 
 func (h uiAutoreviewHost) PrintSystemMessage(message string) {
 	h.ui.view.PrintSystemMessage(message)

@@ -111,7 +111,7 @@ func (u *UI) chooseSkills() {
 	if !u.applySkillSelection(target, runner, names, alwaysNames, summaries, bodies) {
 		return
 	}
-	u.view.PrintSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.view.width, u.view.unicode, ColorEnabled(u.view.out), green))
+	u.view.confirmSkillSelection(names, alwaysNames)
 }
 
 func (u *UI) setSkillCommand(fields []string) {
@@ -158,7 +158,20 @@ func (u *UI) setSkillCommand(fields []string) {
 		return
 	}
 	u.termView().DrawStatusBar()
-	u.view.PrintSystemMessage(formatSkillSelectionModes("Skills enabled", names, alwaysNames, u.view.width, u.view.unicode, ColorEnabled(u.view.out), green))
+	u.view.confirmSkillSelection(names, alwaysNames)
+}
+
+func (v *TerminalView) confirmSkillSelection(names, always []string) {
+	message := formatSkillSelectionModes("Skills enabled", names, always, 0, v.unicode, false, green)
+	// Keep detailed selections readable when the list would be cut off.
+	v.mu.Lock()
+	width := v.width
+	v.mu.Unlock()
+	if len(names) > 1 && visibleWidth(message)+visibleWidth(v.toastPrefix()) > width {
+		v.PrintSystemMessage(green + message + reset)
+		return
+	}
+	v.ShowToast(message)
 }
 
 func resolveSkillSelection(catalog []prompt.SkillSummary, requested []string) (names, alwaysNames []string, summaries []prompt.SkillSummary, err error) {

@@ -417,7 +417,7 @@ func init() {
 				if enabled {
 					state = "on"
 				}
-				u.view.PrintSystemMessage(fmt.Sprintf("%sVerbose tracing: %s%s", dim, state, reset))
+				u.view.ShowToast("Verbose tracing: " + state)
 				return commandHandled
 			},
 		},

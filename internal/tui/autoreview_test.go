@@ -557,6 +557,7 @@ func (h *fakeAutoreviewHost) ActiveAgentID() string       { return h.activeAgent
 func (h *fakeAutoreviewHost) Display() historyDisplay     { return h.display }
 func (h *fakeAutoreviewHost) WorkingDirectory() string    { return h.workdir }
 func (h *fakeAutoreviewHost) DrawStatusBar()              { h.statusDraws++ }
+func (h *fakeAutoreviewHost) ShowToast(m string)          { h.messages = append(h.messages, m) }
 func (h *fakeAutoreviewHost) PrintSystemMessage(m string) { h.messages = append(h.messages, m) }
 func (h *fakeAutoreviewHost) PersistAutoreviewPreference(enabled bool) {
 	h.persistedOn = append(h.persistedOn, enabled)

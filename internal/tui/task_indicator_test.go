@@ -257,3 +257,99 @@ func TestFixedTaskIndicatorKeepsWaitingAndTogglesModelDetails(t *testing.T) {
 		t.Fatalf("compaction progress hidden in compact view: %q", compacting)
 	}
 }
+
+func TestToastReplacesAndExpiresInPlace(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.manager.(*layoutManager).states["main"] = session.StatusIdle
+	v := u.termView()
+	v.unicode = true
+	v.RenderInput(inputPrompt, "draft", 3)
+	before := frame()
+	now := time.Now()
+	v.showToastLocked("First", now)
+	if !strings.Contains(frame(), "✓ First") {
+		t.Fatal(frame())
+	}
+	v.showToastLocked("Second", now.Add(time.Second))
+	v.DrawFixedTaskIndicatorLocked(now.Add(3*time.Second - time.Nanosecond))
+	if !strings.Contains(frame(), "✓ Second") || strings.Contains(frame(), "First") {
+		t.Fatal(frame())
+	}
+	v.DrawFixedTaskIndicatorLocked(now.Add(3 * time.Second))
+	if frame() != before {
+		t.Fatalf("did not restore initial screen: %s", frame())
+	}
+}
+
+func TestToastTypingResizeAndPriority(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.manager.(*layoutManager).states["main"] = session.StatusIdle
+	v := u.termView()
+	v.RenderInput(inputPrompt, "", 0)
+	v.ShowToast("Model: something long")
+	v.RenderInput(inputPrompt, "draft", 5)
+	if !strings.Contains(frame(), "draft") || !strings.Contains(frame(), "[OK] Model: something long") {
+		t.Fatal(frame())
+	}
+	v.width = 14
+	v.height = 12
+	v.RenderInput(inputPrompt, "draft", 5)
+	if got := v.inputScreenRows[v.inputTaskRow]; got != "[OK] Model:..." {
+		t.Fatalf("ascii row %q", got)
+	}
+	v.unicode = true
+	v.RenderInput(inputPrompt, "draft", 5)
+	if got := v.inputScreenRows[v.inputTaskRow]; got != "✓ Model: some…" {
+		t.Fatalf("unicode row %q", got)
+	}
+	v.width = 80
+	for _, status := range []session.Status{session.StatusRunning, session.StatusWaitingForApproval, session.StatusFailed, session.StatusClosing} {
+		if got := v.FixedTaskIndicatorMessageLocked(session.Summary{Status: status}, time.Now()); strings.Contains(got, "something long") {
+			t.Errorf("toast covered %s", status)
+		}
+	}
+	v.ActiveViewportLocked().browsing = true
+	if got := v.FixedTaskIndicatorMessageLocked(session.Summary{}, time.Now()); !strings.Contains(got, "History paused") {
+		t.Fatal(got)
+	}
+}
+
+func TestSwitchAgentClearsToast(t *testing.T) {
+	out, err := os.CreateTemp(t.TempDir(), "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	u := New(nil, out, statusRunner{}, "test", "model", t.TempDir())
+	m := &persistenceManager{}
+	for _, id := range []string{"main", "agent-1"} {
+		u.AddAgentView(id, "test", "model")
+		m.agents = append(m.agents, session.SavedAgent{Summary: session.Summary{ID: id, Name: id, Status: session.StatusIdle}})
+	}
+	u.setTestAgentManager(m)
+	u.view.fixedInput = true
+	u.view.width, u.view.height = 80, 24
+	u.view.ShowToast("main only")
+	if err := u.switchAgent("agent-1"); err != nil {
+		t.Fatal(err)
+	}
+	if u.view.toastMessage != "" {
+		t.Fatal("toast survived tab switch")
+	}
+}
+
+func TestSkillConfirmationKeepsDetailedLists(t *testing.T) {
+	u, _ := layoutFixture(t)
+	u.manager.(*layoutManager).states["main"] = session.StatusIdle
+	v := u.termView()
+	v.width = 32
+	v.confirmSkillSelection([]string{"short"}, nil)
+	if !strings.Contains(v.toastMessage, "short") {
+		t.Fatal("missing skill toast")
+	}
+	v.confirmSkillSelection([]string{"first-long-name", "second-long-name"}, nil)
+	history := strings.Join(v.display.Lines(), "\n")
+	if strings.Contains(history, "short") || !strings.Contains(history, "second-long-name") {
+		t.Fatalf("unexpected history %q", history)
+	}
+}

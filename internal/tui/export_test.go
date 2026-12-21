@@ -76,6 +76,9 @@ func TestUIExportSessionCapturesAllAgentViews(t *testing.T) {
 	_, _ = mainDisplay.Write([]byte("main output\n"))
 	_, _ = reviewDisplay.Write([]byte("review output\n"))
 
+	u.view.fixedInput = true
+	u.view.width, u.view.height = 80, 24
+	u.view.ShowToast("temporary confirmation")
 	path, err := u.exportSession("raw")
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +91,9 @@ func TestUIExportSessionCapturesAllAgentViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
+	if strings.Contains(text, "temporary confirmation") {
+		t.Fatal("toast leaked into raw export")
+	}
 	for _, want := range []string{"main output", "review output", "main-model", "review-model"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("export missing %q:\n%s", want, text)

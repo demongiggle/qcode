@@ -677,6 +677,9 @@ func (u *UI) switchAgent(id string) error {
 		u.view.mu.Unlock()
 		return fmt.Errorf("agent %q has no terminal view", id)
 	}
+	if u.activeAgent != id {
+		u.view.clearToastLocked()
+	}
 	u.activeAgent = id
 	view.unseen = false
 	u.view.display = view.display
