@@ -26,15 +26,15 @@ type wsReceivedFrame struct {
 }
 
 type scriptedWSServer struct {
-	mu          sync.Mutex
-	server      *httptest.Server
-	connSeq     atomic.Int64
-	httpCalls   atomic.Int64
-	wsUpgrades  atomic.Int64
-	frames      []wsReceivedFrame
-	onUpgrade   func(w http.ResponseWriter, r *http.Request) bool // return true if handled (rejected)
-	onHTTPPost  func(w http.ResponseWriter, r *http.Request)
-	onFrame     func(connID int, conn *websocket.Conn, frame map[string]any) bool // return true to keep reading on same conn
+	mu         sync.Mutex
+	server     *httptest.Server
+	connSeq    atomic.Int64
+	httpCalls  atomic.Int64
+	wsUpgrades atomic.Int64
+	frames     []wsReceivedFrame
+	onUpgrade  func(w http.ResponseWriter, r *http.Request) bool // return true if handled (rejected)
+	onHTTPPost func(w http.ResponseWriter, r *http.Request)
+	onFrame    func(connID int, conn *websocket.Conn, frame map[string]any) bool // return true to keep reading on same conn
 }
 
 func newScriptedWSServer(t *testing.T) *scriptedWSServer {
@@ -744,17 +744,17 @@ func TestChatGPTWSSeparateLanesAndBusyLockFallback(t *testing.T) {
 	}()
 
 	<-chatInFlight
-	// Concurrent learning call while chat holds WS lock falls back to HTTP/SSE cleanly.
-	learnResp, err := p.Complete(context.Background(), Request{
+	// Concurrent auxiliary call while chat holds WS lock falls back to HTTP/SSE cleanly.
+	auxResp, err := p.Complete(context.Background(), Request{
 		Model:     "gpt-6.2-sol",
-		Messages:  []Message{{Role: "user", Content: "extract learnings"}},
-		Responses: &ResponsesOptions{PromptCacheKey: "learn-lane"},
+		Messages:  []Message{{Role: "user", Content: "extract summary"}},
+		Responses: &ResponsesOptions{PromptCacheKey: "aux-lane"},
 	}, nil)
 	if err != nil {
-		t.Fatalf("concurrent learning call failed: %v", err)
+		t.Fatalf("concurrent auxiliary call failed: %v", err)
 	}
-	if learnResp.Message.Content != "http-fallback-ok" {
-		t.Fatalf("expected busy WS lock to fall back to HTTP, got %q", learnResp.Message.Content)
+	if auxResp.Message.Content != "http-fallback-ok" {
+		t.Fatalf("expected busy WS lock to fall back to HTTP, got %q", auxResp.Message.Content)
 	}
 
 	close(releaseChat)
@@ -763,13 +763,13 @@ func TestChatGPTWSSeparateLanesAndBusyLockFallback(t *testing.T) {
 		t.Fatalf("chat turn 1 failed: %v", chatErr1)
 	}
 
-	// Sequential learning call on its own lane must NOT clobber chat-lane!
+	// Sequential auxiliary call on its own lane must NOT clobber chat-lane!
 	if _, err := p.Complete(context.Background(), Request{
 		Model:     "gpt-6.2-sol",
-		Messages:  []Message{{Role: "user", Content: "sequential learn"}},
-		Responses: &ResponsesOptions{PromptCacheKey: "learn-lane"},
+		Messages:  []Message{{Role: "user", Content: "sequential summary"}},
+		Responses: &ResponsesOptions{PromptCacheKey: "aux-lane"},
 	}, nil); err != nil {
-		t.Fatalf("sequential learn failed: %v", err)
+		t.Fatalf("sequential auxiliary call failed: %v", err)
 	}
 
 	// Chat turn 2 still continues resp_1 on chat-lane!
@@ -787,7 +787,7 @@ func TestChatGPTWSSeparateLanesAndBusyLockFallback(t *testing.T) {
 		t.Fatalf("frames = %d, want 3", len(frames))
 	}
 	if frames[2].Body["previous_response_id"] != "resp_1" {
-		t.Fatalf("chat turn 2 should still continue resp_1 despite learn-lane call: %v", frames[2].Body)
+		t.Fatalf("chat turn 2 should still continue resp_1 despite aux-lane call: %v", frames[2].Body)
 	}
 }
 

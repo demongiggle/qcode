@@ -246,7 +246,7 @@ func endsInPlanningQuestion(text string) bool {
 
 func (r *promptRun) prepareTurn(ctx context.Context) preparedRequest {
 	a := r.agent
-	// Prepared-request path (#79): resolve learning/requestContext once,
+	// Prepared-request path (#79): resolve requestContext once,
 	// apply every request-only addition in order, capture tools once,
 	// and estimate the exact Messages+Tools Complete will receive.
 	// The recovery notice stays ephemeral: it helps the next model
@@ -254,9 +254,6 @@ func (r *promptRun) prepareTurn(ctx context.Context) preparedRequest {
 	// provider-specific assistant/tool pairing.
 	pendingRecovery := r.recoveryInstruction
 	prep := a.prepareNormalRequest(ctx, pendingRecovery)
-	if trust.Suspicious(a.learningContext) {
-		r.warnInjection("learning context", a.learningContext)
-	}
 	if trust.Suspicious(a.dynamicContext) {
 		r.warnInjection("additional context", a.dynamicContext)
 	}

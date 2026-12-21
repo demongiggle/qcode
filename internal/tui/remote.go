@@ -547,11 +547,6 @@ func (u *UI) ResolveRemoteInteraction(actor, id string, value []byte) error {
 		if json.Unmarshal(value, &decision) != nil || decision != "create" && decision != "stay" {
 			return fmt.Errorf("invalid skill plan decision")
 		}
-	case session.InteractionLearningApproval:
-		var approved bool
-		if json.Unmarshal(value, &approved) != nil {
-			return fmt.Errorf("invalid learning approval")
-		}
 	default:
 		return fmt.Errorf("unsupported interaction kind %q", target.Kind)
 	}

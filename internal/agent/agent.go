@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"qcode/internal/learning"
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
 	"qcode/internal/question"
@@ -36,11 +35,7 @@ type Agent struct {
 	agentSettings
 	usageTracker
 
-	redaction         *redaction.Policy
-	learningStore     learning.Store
-	learningBudget    int
-	learningContext   string
-	learningSessionID string
+	redaction *redaction.Policy
 	// cacheSessionID is the agent-owned random session identity for
 	// prompt_cache_key namespacing (#81). It is independent of
 	// provider-instance routing IDs and persists as SavedState.CacheSessionID.
@@ -52,8 +47,7 @@ type Agent struct {
 	stateMu        sync.RWMutex
 	requestContext func() string
 
-	learningResolves int
-	contextResolves  int
+	contextResolves int
 	// warnedSuspicious records content hashes already surfaced as
 	// prompt-injection warnings so repeated runs do not re-warn (and
 	// re-gate) the same history. Denied fingerprints persist so a denied
@@ -251,8 +245,6 @@ func (a *Agent) resetSession() {
 	a.pendingImages = nil
 	a.setLastResponse("")
 	a.resetUsage(llm.SessionUsage{})
-	a.learningContext = ""
-	a.learningSessionID = ""
 	a.planMode.Store(false)
 	a.skillPlanMode.Store(false)
 	a.questionsAsked = 0
@@ -290,7 +282,6 @@ func (a *Agent) resetForPlanExecution() {
 	a.taskContext, a.dynamicContext = "", ""
 	a.setLastResponse("")
 	a.setDiagnostics(llm.Response{})
-	a.learningContext = ""
 	a.questionsAsked = 0
 	a.planningQuestionRounds = 0
 	a.askedQuestions = nil

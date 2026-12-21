@@ -12,10 +12,6 @@ type WebSearch struct {
 	Backend string `toml:"backend"`
 }
 
-type Learning struct {
-	ContextBudget *int `toml:"context_budget"`
-}
-
 // Skills configures additional directories containing skill folders. Each
 // directory should contain <name>/SKILL.md entries.
 //
@@ -219,7 +215,6 @@ type Config struct {
 	globalAPIKey           string
 
 	Redaction            redaction.Config  `toml:"redaction"`
-	Learning             Learning          `toml:"learning"`
 	Skills               Skills            `toml:"skills"`
 	WebSearch            WebSearch         `toml:"web_search"`
 	Provider             string            `toml:"provider"`

@@ -18,7 +18,6 @@ import (
 	"qcode/internal/config"
 	"qcode/internal/control"
 	"qcode/internal/demo"
-	"qcode/internal/learning"
 	"qcode/internal/llm"
 	"qcode/internal/mcpclient"
 	"qcode/internal/memo"
@@ -37,7 +36,6 @@ import (
 var version = "dev"
 
 type options struct {
-	learningBudget       int
 	searchBackend        string
 	provider             string
 	model                string
@@ -157,7 +155,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	}
 	selectedSession := selected
 
-	opts := options{learningBudget: learning.DefaultBudget, autoCompactThreshold: agent.DefaultAutoCompactThreshold}
+	opts := options{autoCompactThreshold: agent.DefaultAutoCompactThreshold}
 	var configPaths []string
 	var configuredSkillPaths []string
 	var configuredAutoloadPaths []string
@@ -439,15 +437,8 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			opts.thinking = ""
 		}
 	}
-	var learningStore learning.Store
 	var memoStore *memo.FileStore
 	if !opts.demo {
-		dir, err := learning.DefaultDirectory()
-		if err != nil {
-			fmt.Fprintln(diagnosticsOut, "Learning unavailable:", err)
-		} else {
-			learningStore = learning.New(dir, func(message string) { fmt.Fprintln(diagnosticsOut, "Learning warning:", message) })
-		}
 		memoDir, err := memo.DefaultDirectory()
 		if err != nil {
 			fmt.Fprintln(diagnosticsOut, "Memos unavailable:", err)
@@ -464,7 +455,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			parallel.Set(*loadedConfig.Parallel)
 		}
 		initial := agent.InitialSettings{Thinking: opts.thinking, Skills: autoloadSkills, AlwaysContents: autoloadAlwaysBodies, Parallel: &parallel}
-		return nil, runOneShot(ctx, promptText, provider, opts.model, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, learningStore, opts.learningBudget, initial, policy)
+		return nil, runOneShot(ctx, promptText, provider, opts.model, toolset, stderr, stdout, opts.jsonEvents, opts.verbose, opts.maxSteps, system, initial, policy)
 	}
 
 	if opts.verbose {
@@ -626,7 +617,6 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			runner.SetVerbose(ui.VerboseEnabled())
 			runner.SetQuestioner(ui.AgentQuestioner(id))
 			runner.SetTaskIndicator(false)
-			runner.SetLearning(learningStore, opts.learningBudget)
 			if isMain && saved == nil && selected == nil {
 				runner.SetContextWindow(opts.contextWindow)
 			}
@@ -760,7 +750,7 @@ func launchFlagTakesValue(name string) bool {
 // runOneShot parameter order mirrors the flag definitions: jsonEvents then
 // verbose. The two are mutually exclusive and rejected during flag validation.
 // Trace and activity events are hidden unless verbose is set.
-func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, verbose bool, maxSteps int, system string, learningStore learning.Store, learningBudget int, initial agent.InitialSettings, policies ...*redaction.Policy) error {
+func runOneShot(ctx context.Context, promptText string, provider llm.Provider, model string, toolset agent.Toolset, stderr, stdout *os.File, jsonEvents bool, verbose bool, maxSteps int, system string, initial agent.InitialSettings, policies ...*redaction.Policy) error {
 	var policy *redaction.Policy
 	if len(policies) > 0 {
 		policy = policies[0]
@@ -778,7 +768,6 @@ func runOneShot(ctx context.Context, promptText string, provider llm.Provider, m
 		}
 		runner.SetRedaction(policy)
 		runner.SetInteractiveAvailable(false)
-		runner.SetLearning(learningStore, learningBudget)
 		return runner, nil
 	})
 	if _, err := host.CreateMain(model); err != nil {
@@ -971,9 +960,6 @@ func applyConfig(opts *options, cfg config.Config, setFlags map[string]bool) {
 		opts.agentTimeout, _ = time.ParseDuration(*cfg.AgentTimeout) // Validated by config.Load.
 	}
 	opts.searchBackend = cfg.WebSearch.Backend
-	if cfg.Learning.ContextBudget != nil {
-		opts.learningBudget = *cfg.Learning.ContextBudget
-	}
 	if !setFlags["provider"] && os.Getenv("QCODE_PROVIDER") == "" && cfg.Provider != "" {
 		opts.provider = cfg.Provider
 	}

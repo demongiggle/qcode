@@ -612,7 +612,6 @@ func TestStartPlanImplementationClearsHistoryAndPreservesSessionState(t *testing
 	a.setSkillsWithContents([]prompt.SkillSummary{{Name: "my-skill", Description: "desc"}}, nil)
 	a.SetInteractiveMode(true)
 	a.SetMaxSteps(12)
-	a.learningContext = "stale learning"
 	a.pendingImages = []llm.Image{{MediaType: "image/png", Data: []byte("img")}}
 	a.chatGPTContext = chatGPTContextHistory{last: chatGPTContextFields{cwd: "old-cwd"}}
 

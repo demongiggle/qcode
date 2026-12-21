@@ -120,6 +120,6 @@ func TestPaymentStreamingEveryBoundaryAndDisabledSinks(t *testing.T) {
 		}
 	}
 	if !optOut.ContainsSecret(input) {
-		t.Fatal("learning detection depends on display switches")
+		t.Fatal("secret detection depends on display switches")
 	}
 }

@@ -685,7 +685,7 @@ def build_pdf(images: dict[str, Path]):
         "In this manual: install once, tour the screen (including pasted blocks\n"
         "and the execution checklist), try practical use cases, clarifying\n"
         "questions, switch models and providers (including ChatGPT login),\n"
-        "use agents with working directories and allowed-model roster, plan, todo, skills, memory,\n"
+        "use agents with working directories and allowed-model roster, plan, todo, skills,\n"
         "tools with approvals, sessions, browser control, and settings.",
         align="C",
         new_x=XPos.LMARGIN, new_y=YPos.NEXT,
@@ -696,10 +696,10 @@ def build_pdf(images: dict[str, Path]):
     h1(pdf, "How to use this manual")
     body(
         pdf,
-        "Read chapters 1-3 to start. Keep chapters 4 and 15 nearby as a command "
+        "Read chapters 1-3 to start. Keep chapters 4 and 14 nearby as a command "
         "reference. The Use cases pages after chapter 3 offer complete example workflows. "
-        "Chapters 5-12 are task guides you can read when you need them: "
-        "models, agents with working directories and allowed-model roster, planning, skills, memory, tools with approvals and web, sessions, and phone/browser control.",
+        "Chapters 5-11 are task guides you can read when you need them: "
+        "models, agents with working directories and allowed-model roster, planning, skills, tools with approvals and web, sessions, and phone/browser control.",
     )
     bullets(
         pdf,
@@ -833,7 +833,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             "One question at a time, with suggested choices or your own custom answer. A question with choices prompts \"Choose an option or type your own answer.\"; an open-ended question with no choices prompts \"Type your answer.\" At most 3 distinct questions per submitted prompt.",
-            "Your answer becomes context for that agent and is included in saved sessions. It is not added to global learning automatically; use /learn to retain a reusable preference.",
+            "Your answer becomes context for that agent and is included in saved sessions.",
             "The composer border shows [INTERACTIVE] while enabled ([INT] when narrow). Your half-typed draft is saved and restored around the question.",
             "/interactive on|off saves the default for future terminal sessions from any agent tab. Each existing or resumed tab keeps its own setting; demo changes stay session-only.",
             "Esc defers a question and opens the composer; Esc returns to it. A steer withdraws unanswered interactions. Ctrl+C cancels active work. The browser can also answer.",
@@ -909,7 +909,7 @@ def build_pdf(images: dict[str, Path]):
 
     # 4 Commands
     h1(pdf, "4. Slash commands at a glance")
-    body(pdf, "Type `/help` to list commands or `/help <name>` for one command. The leading `/` is optional in the name. Agent, skill, learning, plan, remote, model, tool, and interactive commands are covered in their chapters below.")
+    body(pdf, "Type `/help` to list commands or `/help <name>` for one command. The leading `/` is optional in the name. Agent, skill, plan, remote, model, tool, and interactive commands are covered in their chapters below.")
     figure(pdf, images["slash"], "Figure 3: /help lists commands. Typing /mo filters the suggestions to /model; Tab completes the first match.")
     body(pdf, "Keep typing and the list filters itself. When only one command still matches, its first-argument subcommands appear indented beneath it (for example `/agent` shows new, list, switch, rename, cancel, close, and allow-models); keep typing to narrow them, then press Tab to complete the highlighted subcommand.")
     tip(pdf, "Type `/agent` and pause: the indented rows are completable subcommands. `/agent al` narrows to allow-models; Tab finishes it.")
@@ -943,7 +943,6 @@ def build_pdf(images: dict[str, Path]):
             ("/skill [...]", "Pick reusable skills; Space cycles off/lazy/always-load."),
             ("/plan ...", "Enter, review, implement, or leave read-only planning."),
             ("/interactive ...", "Toggle inline clarifying questions for normal work."),
-            ("/learn ...", "Save, list, forget, or compact reusable preferences."),
             ("/skillplan ...", "Guided review-first skill creation."),
             ("/remote", "Control the live session from a browser."),
             ("/quit, /exit", "Save the session and exit qcode."),
@@ -1010,7 +1009,7 @@ def build_pdf(images: dict[str, Path]):
     tip(pdf, "On `main`, /model and /maxsteps remember your choice. Other tabs, demo, one-shot, and piped runs keep changes for that session only.")
     h2(pdf, "One-shot and demo")
     code(pdf, "qcode prompt \"explain this repository\"\nqcode prompt \"explain this repository\" | other-harness\nqcode --verbose prompt \"explain this repository\"\nqcode --json-events prompt \"run the tests\" 2>events.jsonl\nprintf '%s\\n' 'explain this repository' | qcode prompt\nqcode --demo prompt \"show me how qcode works\"")
-    body(pdf, "Put flags before the prompt subcommand. Quote the message as one argument or pipe nonempty text to qcode prompt. Answers use stdout; trace and activity events are suppressed by default, so the output is just the assistant text and is safe to pipe into other tools even if they capture stderr; pass --verbose to print those events on stderr (warnings and errors always print). One-shot and piped runs never wait for questions or directory approvals and do not save sessions. Configured skill autoloading and learning retrieval still apply. With --json-events, each completion also emits a usage event with provider, model, per-completion usage (null when unavailable), and session totals. Demo tools are mocked; /export still writes a file. qcode --demo starts the automatic interactive showcase.")
+    body(pdf, "Put flags before the prompt subcommand. Quote the message as one argument or pipe nonempty text to qcode prompt. Answers use stdout; trace and activity events are suppressed by default, so the output is just the assistant text and is safe to pipe into other tools even if they capture stderr; pass --verbose to print those events on stderr (warnings and errors always print). One-shot and piped runs never wait for questions or directory approvals and do not save sessions. Configured skill autoloading still applies. With --json-events, each completion also emits a usage event with provider, model, per-completion usage (null when unavailable), and session totals. Demo tools are mocked; /export still writes a file. qcode --demo starts the automatic interactive showcase.")
 
     # 6 Agents
     h1(pdf, "6. Working with multiple agents")
@@ -1112,30 +1111,8 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
 
-    # 9 Learn
-    h1(pdf, "9. Remembering preferences with /learn")
-    body(pdf, "Use `/learn` after a good answer to save a durable preference or reusable procedure. qcode shows a preview and asks `Apply these global learning changes? [y/N]`. Nothing is saved unless you answer `y` or `yes`; Enter, `n`, or Ctrl+C cancels.")
-    cmd_table(
-        pdf,
-        [
-            ("/learn", "Propose memory from recent conversation."),
-            ("/learn list", "Show saved items and IDs."),
-            ("/learn forget <id>", "Review then delete one item."),
-            ("/learn compact", "Merge duplicates (asks first, backs up)."),
-        ],
-    )
-    bullets(
-        pdf,
-        [
-            "Memory is per user on this device and shared across folders. Retrieval ranks learning against the latest prompt (up to 3 items, about 1200 tokens by default).",
-            "Set context_budget = 0 under [learning] to stop retrieving learning while keeping /learn working and saved records intact.",
-            "Keep entries reusable: state the language or condition when they apply.",
-            "Review proposals: secrets are rejected, but you decide what is worth keeping.",
-        ],
-    )
-
-    # 10 Web
-    h1(pdf, "10. Tools, working directories, approvals, and web")
+    # 9 Web
+    h1(pdf, "9. Tools, working directories, approvals, and web")
     h2(pdf, "Choosing tools")
     body(pdf, "Use /tool to filter and toggle the active tab's tools: read, write, edit, list, search, shell, change_directory, view_image, skill, web_fetch, and web_search, plus request_directory_access where offered. The header shows Matches with a Filter row; Space toggles, Enter applies, Esc clears the filter first and then leaves, and Ctrl+C cancels immediately. Or use /tool <name> on|off, for example /tool shell off. New conversations restore tool defaults. Plan and Skill Plan show only their allowed tools; /interactive controls questions, not /tool.")
     h2(pdf, "Working directories")
@@ -1178,8 +1155,8 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "MCP servers add extra tools via local stdio commands or remote Streamable HTTP endpoints. Configure them with qcode setup -> MCP servers (recommended) or [mcp_servers.<name>] in config.toml: [mcp_servers.local] uses command plus optional args/env, [mcp_servers.remote] uses url. Servers are trusted to act without per-call approval and are unavailable in sandbox, plan, and skill-plan modes.")
     tip(pdf, "If a page needs login or runs an app, fetch will not see it. Paste the relevant text into qcode instead.")
 
-    # 11 Sessions
-    h1(pdf, "11. Sessions: autosave, resume, and export")
+    # 10 Sessions
+    h1(pdf, "10. Sessions: autosave, resume, and export")
     figure(pdf, images["resume"], "Figure 9: /resume with Matches/Filter headers and preview. Pinned sessions sort first; Tab opens Rename, Pin/Unpin, and Delete, while Ctrl+D opens Delete all. Esc clears the filter first; Ctrl+C closes immediately.")
     bullets(
         pdf,
@@ -1200,8 +1177,8 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "When you resume an older session, qcode filters and rewrites it before showing the restored conversation. If that rewrite fails, resume stops. Redacted saved text cannot be recovered, so the resumed conversation may need missing context supplied again.")
     body(pdf, "Filtering applies to local text, not requests sent to a model provider, shell commands, workspace file writes, or image contents. It covers five sinks (terminal, persistence, exports, json_events, remote); each can be toggled under [redaction]. Detection can miss unfamiliar formats. Use [redaction] settings for custom patterns, fields, and paths; see docs/privacy.md and docs/configuration.md for coverage and options.")
 
-    # 12 Remote
-    h1(pdf, "12. Controlling qcode from a browser")
+    # 11 Remote
+    h1(pdf, "11. Controlling qcode from a browser")
     body(pdf, "Type /remote to control the same session from a phone or browser. Choose Pure Web for a trusted LAN, Tailscale for your tailnet, or Pure Web (No auth, danger!) for open control by anyone with the URL; reserve no-auth for open, short-lived trusted-network demos. Pure Web is plain HTTP on your LAN: use only networks you trust.")
     figure(pdf, images["remote"], "Figure 10: /remote screen. Scan or open the link, then Accept. Save QR as PNG if it does not fit.", w=160)
     numbered(
@@ -1229,8 +1206,8 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
 
-    # 13 Config
-    h1(pdf, "13. Settings you actually change")
+    # 12 Config
+    h1(pdf, "12. Settings you actually change")
     body(pdf, "Most daily choices live in the terminal (`/model`, `/maxsteps`, `/statusline`, `/theme`, `/tool`). Use a config file only for defaults you always want.")
     h2(pdf, "Terminal colors and workspace visibility")
     body(pdf, "Use /theme to preview terminal palettes with Up/Down and PgUp/PgDn. The header shows Position; Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
@@ -1249,7 +1226,7 @@ def build_pdf(images: dict[str, Path]):
             "Command flags beat environment variables. Both beat config files. Config files beat built-ins. `--api-key` beats config and environment keys.",
             "Prefer `qcode setup` or environment variables for keys: QCODE_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY/GOOGLE_API_KEY, or `[providers.<name>].api_key_path` (0600 file, one line, no quotes). Inline `api_key` and root `base_url`/`model`/`thinking` are deprecated; new defaults belong under `[providers.<name>]`.",
             "Extra tools via MCP servers: `[mcp_servers.local]` (command + args/env) or `[mcp_servers.remote]` (Streamable HTTP url); prefer `qcode setup` -> MCP servers. Servers are trusted without per-call approval and are disabled in sandbox/plan modes.",
-            "Common knobs: provider/model/thinking, agent_timeout like \"5m\", interactive true/false, autoreview plus autoreview_provider/autoreview_model/autoreview_runs, statusline_hidden, web_search backend, learning context_budget, skills paths, autoload_paths, selected/selected_always, [[agents.allow_models]] roster, [providers.<name>] profiles and named instances with `type`, [chatgpt] oauth_path, redaction sinks/patterns, context_window and auto_compact_threshold.",            "Restart after changing the web backend. /model, /maxsteps, /statusline, /skill, /agent allow-models, and /autoreview (on/off, reviewer, and runs) on main save automatically; worker-tab changes to these settings stay within the session.",
+            "Common knobs: provider/model/thinking, agent_timeout like \"5m\", interactive true/false, autoreview plus autoreview_provider/autoreview_model/autoreview_runs, statusline_hidden, web_search backend, skills paths, autoload_paths, selected/selected_always, [[agents.allow_models]] roster, [providers.<name>] profiles and named instances with `type`, [chatgpt] oauth_path, redaction sinks/patterns, context_window and auto_compact_threshold.",            "Restart after changing the web backend. /model, /maxsteps, /statusline, /skill, /agent allow-models, and /autoreview (on/off, reviewer, and runs) on main save automatically; worker-tab changes to these settings stay within the session.",
         ],
     )
     h2(pdf, "Working directories under the sandbox")
@@ -1263,8 +1240,8 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "Context capacity")
     body(pdf, "The CTX meter shows remaining capacity with a 10-cell bar plus percent (percentage only on narrow terminals), with ~ for an estimate or unknown when no limit is available. Use --context-window 32768 or context_window = 32768 for an unlisted model; this sets terminal-agent accounting and compaction capacity without changing the provider's allocation. Switching models clears the override. --disable-auto-compact disables automatic summaries in terminal sessions; /compact remains available. One-shot runs use provider capacity and the built-in 80% threshold.")
 
-    # 14 Troubleshooting
-    h1(pdf, "14. Troubleshooting and tips")
+    # 13 Troubleshooting
+    h1(pdf, "13. Troubleshooting and tips")
     cmd_table(
         pdf,
         [
@@ -1297,8 +1274,8 @@ def build_pdf(images: dict[str, Path]):
         pdf.add_page()
     tip(pdf, "Good defaults for most users: local model for drafts, stronger hosted model for final edits, Plan mode for risky changes, /autoreview for file-changing work, one agent per independent job. When Plan mode keeps asking, it is narrowing scope, edge cases, or validation: answer the round or say what to defer. Before /plan act, put every decision the implementation needs into the submitted plan itself.")
 
-    # 15 Cheat sheet
-    h1(pdf, "15. Cheat sheet (copy this page)")
+    # 14 Cheat sheet
+    h1(pdf, "14. Cheat sheet (copy this page)")
     cmd_table(
         pdf,
         [
@@ -1312,7 +1289,6 @@ def build_pdf(images: dict[str, Path]):
             ("/skill", "Enable instruction bundles."),
             ("/skillplan ...", "Draft, show, create, or leave skill design."),
             ("/interactive", "Let normal work ask up to 3 questions per prompt."),
-            ("/learn ...", "Save/list/forget/compact preferences."),
             ("/memo [text]", "Save or manage global scratchpad memos."),
             ("/tool", "Choose file, shell, image, skill, web, directory tools."),
             ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
@@ -1370,13 +1346,12 @@ def build_pdf(images: dict[str, Path]):
             "6. Working with multiple agents",
             "7. Planning before coding",
             "8. Skills and SkillPlan",
-            "9. Remembering preferences with /learn",
-            "10. Tools, working directories, approvals, and web",
-            "11. Sessions: autosave, resume, and export",
-            "12. Controlling qcode from a browser",
-            "13. Settings you actually change",
-            "14. Troubleshooting and tips",
-            "15. Cheat sheet",
+            "9. Tools, working directories, approvals, and web",
+            "10. Sessions: autosave, resume, and export",
+            "11. Controlling qcode from a browser",
+            "12. Settings you actually change",
+            "13. Troubleshooting and tips",
+            "14. Cheat sheet",
         ],
     )
 

@@ -430,7 +430,7 @@ func deprecationWarnings(path string, data []byte, cfg Config) []Issue {
 func keyFromDecodeError(err error) string {
 	msg := err.Error()
 	// go-toml strict errors mention the key; surface a dotted path when present.
-	for _, key := range []string{"providers", "provider_models", "provider_thinking", "redaction", "learning", "skills", "agents", "web_search", "chatgpt"} {
+	for _, key := range []string{"providers", "provider_models", "provider_thinking", "redaction", "skills", "agents", "web_search", "chatgpt"} {
 		if strings.Contains(msg, key) {
 			return key
 		}
@@ -476,8 +476,6 @@ func keyAndFixForValidateError(msg string) (string, string) {
 		return "provider_models", "Use [providers.<name>] model (for example [providers.openai] model = \"...\") and remove provider_models entries."
 	case strings.Contains(msg, "provider_thinking"):
 		return "provider_thinking", "Use [providers.<name>] thinking and remove provider_thinking entries."
-	case strings.Contains(msg, "learning.context_budget"):
-		return "learning.context_budget", "Set [learning] context_budget to 0-12000 (for example 1200)."
 	case strings.Contains(msg, "context_window"):
 		return "context_window", "Set context_window to a non-negative integer (for example 32768) or remove it for automatic."
 	case strings.Contains(msg, "auto_compact_threshold"):

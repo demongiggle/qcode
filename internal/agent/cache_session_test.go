@@ -100,14 +100,13 @@ func TestCachePurposeNamespaceDiffers(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
 	chat := a.prepareNormalRequest(context.Background(), "").Request.ResponsesOptions().PromptCacheKey
-	// Compaction and learning keys via helpers (same base, distinct purpose).
+	// Compaction key via helper (same base, distinct purpose).
 	compact := a.compactCacheKey("openai", "test-model")
-	learn := a.learnCacheKey("openai", "test-model")
-	if chat == "" || compact == "" || learn == "" {
+	if chat == "" || compact == "" {
 		t.Fatal("empty purpose key")
 	}
-	if chat == compact || chat == learn || compact == learn {
-		t.Fatalf("purposes share key: chat=%q compact=%q learn=%q", chat, compact, learn)
+	if chat == compact {
+		t.Fatalf("purposes share key: chat=%q compact=%q", chat, compact)
 	}
 }
 
@@ -229,7 +228,7 @@ func TestCacheKeyAbsentFromTraceAndUnrelatedToPrompt(t *testing.T) {
 	}
 }
 
-func TestCacheCompactionAndLearningUseSeparatePurposes(t *testing.T) {
+func TestCacheCompactionUsesSeparatePurpose(t *testing.T) {
 	provider := &captureAgentProvider{name: "openai"}
 	a := newCacheTestAgent(provider)
 	a.messages = append(a.messages,

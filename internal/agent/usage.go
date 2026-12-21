@@ -74,7 +74,7 @@ func (a *usageTracker) SessionUsage() llm.SessionUsage {
 
 // recordUsage aggregates exactly one provider completion into the session
 // total. Callers invoke it once per Complete result (normal turns, each
-// compaction attempt, learning calls); stream snapshots never aggregate
+// compaction attempt); stream snapshots never aggregate
 // separately. Failures without usage are recorded separately. A
 // failed call that still carried valid usage keeps that usage. Only one
 // provider-level completion is promised: internal provider retries (for

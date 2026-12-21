@@ -62,8 +62,6 @@ max_steps = 48
 sandbox = true
 agent_timeout = "90s"
 interactive = true
-[learning]
-context_budget = 0
 [web_search]
 backend = "brave"
 [skills]
@@ -84,8 +82,6 @@ sandbox = false
 danger_skip_tls_verify = true
 agent_timeout = "5m"
 interactive = false
-[learning]
-context_budget = 1200
 [web_search]
 backend = "duckduckgo"
 [skills]
@@ -110,7 +106,7 @@ autoload_paths = ["low-auto", " /opt/auto-skills ", ""]
 	if cfg.Interactive == nil || !*cfg.Interactive {
 		t.Fatalf("interactive = %v, want true", cfg.Interactive)
 	}
-	if cfg.Learning.ContextBudget == nil || *cfg.Learning.ContextBudget != 0 || cfg.WebSearch.Backend != "brave" {
+	if cfg.WebSearch.Backend != "brave" {
 		t.Fatalf("nested settings = %+v", cfg)
 	}
 	if got, want := strings.Join(cfg.Skills.Paths, ","), "low,/opt/skills,high"; got != want {
@@ -153,7 +149,6 @@ func TestLoadRejectsUnknownFieldsBySkippingLayer(t *testing.T) {
 
 func TestValidationSkipsInvalidValues(t *testing.T) {
 	for _, tc := range []struct{ content, message string }{
-		{"[learning]\ncontext_budget = -1\n", "learning.context_budget"},
 		{"context_window = -1\n", "context_window"},
 		{"auto_compact_threshold = 100\n", "auto_compact_threshold"},
 		{"max_steps = 0\n", "max_steps"},

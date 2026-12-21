@@ -53,9 +53,6 @@ func validateConfig(path string, cfg Config, partial bool) error {
 	if cfg.AutoReviewRuns != nil && (*cfg.AutoReviewRuns < 1 || *cfg.AutoReviewRuns > MaxAutoReviewRuns) {
 		return fmt.Errorf("parse config %s: autoreview_runs must be between 1 and %d", path, MaxAutoReviewRuns)
 	}
-	if cfg.Learning.ContextBudget != nil && (*cfg.Learning.ContextBudget < 0 || *cfg.Learning.ContextBudget > 12000) {
-		return fmt.Errorf("parse config %s: learning.context_budget must be between 0 and 12000", path)
-	}
 	if cfg.ContextWindow != nil && *cfg.ContextWindow < 0 {
 		return fmt.Errorf("parse config %s: context_window must be non-negative", path)
 	}

@@ -115,13 +115,6 @@ var tipTexts = []string{
 	"Run `/skill` again after adding a skill; discovery refreshes without restarting qcode.",
 	"Lazy skills add names and summaries; `[*]` skills inject full text. Space cycles off -> lazy -> always.",
 
-	// Durable learning.
-	"Run `/learn` after useful work to propose reusable preferences; review the preview and answer yes to save.",
-	"Learning is shared across your workspaces on this device; save general preferences and procedures with clear scope.",
-	"Run `/learn list` for saved record IDs, then `/learn forget <id>` to review and remove an item.",
-	"Run `/learn compact` to review merges and cleanup of saved learning; approved changes create a backup.",
-	"Set `context_budget = 0` under `[learning]` to stop retrieving learning while keeping saved records.",
-	"`/new` keeps global learning; use `/learn forget <id>` to remove a preference you no longer want.",
 	"Run `/memo idea text` to stash a thought while busy; bare `/memo` lists memos newest-first with put-to-prompt.",
 
 	// File tools, web access, and sandboxing.

@@ -27,8 +27,8 @@ import (
 //   - RestoreState keeps a valid stored identity, generates once for legacy
 //     saves missing the field, and regenerates safely on malformed values.
 //   - RestoreFreshState never imports the stored identity.
-//   - Normal turns use the chat purpose; compaction and learning use
-//     separate purposes so auxiliary requests cannot share the chat key.
+//   - Normal turns use the chat purpose; compaction uses a
+//     separate purpose so auxiliary requests cannot share the chat key.
 
 // ensureCacheSessionID returns the agent's base cache identity, generating
 // one lazily when missing (legacy saves) or malformed. Generation uses only
@@ -67,11 +67,6 @@ func (a *Agent) chatCacheKey(provider, model string) string {
 // compactCacheKey returns the transmitted key for compaction summaries.
 func (a *Agent) compactCacheKey(provider, model string) string {
 	return llm.NamespacedCacheKey(a.ensureCacheSessionID(), provider, model, llm.CachePurposeCompact)
-}
-
-// learnCacheKey returns the transmitted key for learning proposals.
-func (a *Agent) learnCacheKey(provider, model string) string {
-	return llm.NamespacedCacheKey(a.ensureCacheSessionID(), provider, model, llm.CachePurposeLearn)
 }
 
 // rotateCacheSessionID mints a fresh identity for /new. Failures leave the

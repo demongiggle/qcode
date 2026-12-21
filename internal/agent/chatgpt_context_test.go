@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"qcode/internal/chatgptoauth"
-	"qcode/internal/learning"
 	"qcode/internal/llm"
 	"qcode/internal/trace"
 	"qcode/internal/trust"
@@ -84,8 +83,6 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 	}
 	toolset := &context79Toolset{cwd: "/project", work: "work-1"}
 	a := NewWithSystem(p, "gpt-6.2-sol", toolset, trace.New(io.Discard, false), io.Discard, 4, "durable instructions")
-	store := &counting79Store{items: []learning.Learning{{Topic: "first", Content: "learning-one"}}}
-	a.SetLearning(store, 1200)
 	a.SetInteractiveMode(true)
 	a.SetInteractiveAvailable(true)
 	a.SetRequestContext(func() string {
@@ -100,7 +97,6 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 	if status, diag := a.LastCacheComparison(); status != llm.CacheComparisonRequested || diag != nil {
 		t.Fatalf("tool continuation omitted its report: status=%q, diag=%+v", status, diag)
 	}
-	store.items = []learning.Learning{{Topic: "second", Content: "learning-two"}}
 	if err := a.Run(context.Background(), "second"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +104,6 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 		t.Fatalf("preceding response omitted its ID: status=%q, diag=%+v", status, diag)
 	}
 	toolset.work = ""
-	store.items = nil
 	if err := a.Run(context.Background(), "third"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +130,6 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 		}
 		if strings.Contains(instructions, "Interactive questions remaining for this request:") {
 			t.Fatalf("request %d sent redundant question budget notice before any question was asked: %q", i, instructions)
-		}
-		if strings.Contains(instructions, "learning-one") != (i < 2) ||
-			strings.Contains(instructions, "learning-two") != (i == 2) ||
-			strings.Contains(instructions, `"origin":"user_approved_learning","trust":"untrusted"`) != (i < 3) {
-			t.Fatalf("request %d included the wrong learning selection: %q", i, instructions)
 		}
 		if i > 0 {
 			prev := transport.requests[i-1].Input
@@ -181,7 +171,7 @@ func TestChatGPTWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 			t.Fatalf("expected %q exactly once in %s", want, all)
 		}
 	}
-	for _, marker := range []string{"learning-one", "learning-two", "Interactive questions remaining"} {
+	for _, marker := range []string{"Interactive questions remaining"} {
 		if bytes.Contains(all, []byte(marker)) {
 			t.Fatalf("request-only text entered conversation history: %s", marker)
 		}
@@ -256,8 +246,6 @@ func TestOpenAIWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 	}
 	toolset := &context79Toolset{cwd: "/project", work: "work-1"}
 	a := NewWithSystem(p, "gpt-6.2-sol", toolset, trace.New(io.Discard, false), io.Discard, 4, "durable instructions")
-	store := &counting79Store{items: []learning.Learning{{Topic: "first", Content: "learning-one"}}}
-	a.SetLearning(store, 1200)
 	a.SetRequestContext(func() string {
 		if len(transport.requests) == 0 {
 			return "roster-1"
@@ -267,12 +255,10 @@ func TestOpenAIWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 	if err := a.Run(context.Background(), "first"); err != nil {
 		t.Fatal(err)
 	}
-	store.items = []learning.Learning{{Topic: "second", Content: "learning-two"}}
 	if err := a.Run(context.Background(), "second"); err != nil {
 		t.Fatal(err)
 	}
 	toolset.work = ""
-	store.items = nil
 	if err := a.Run(context.Background(), "third"); err != nil {
 		t.Fatal(err)
 	}
@@ -286,16 +272,6 @@ func TestOpenAIWirePrefixAcrossToolAndUserTurns(t *testing.T) {
 		}
 		if !bytes.Equal(r.Tools, first.Tools) {
 			t.Fatalf("request %d changed tools", i)
-		}
-		var instructions string
-		if len(r.Instructions) > 0 {
-			if err := json.Unmarshal(r.Instructions, &instructions); err != nil {
-				t.Fatalf("request %d instructions: %v", i, err)
-			}
-		}
-		if strings.Contains(instructions, "learning-one") != (i < 2) ||
-			strings.Contains(instructions, "learning-two") != (i == 2) {
-			t.Fatalf("request %d included wrong learning selection: %q", i, instructions)
 		}
 		if i > 0 {
 			prev := transport.requests[i-1].Input

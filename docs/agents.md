@@ -244,5 +244,4 @@ The system prompt instructs the model:
 The interactive banner lists enabled and disabled tools for the active agent.
 `/clear` redraws this summary, including changes made with `/tool`. `/new`,
 `/model`, `/skill`, and `/tool` change the active tab; `/model` on main also
-saves its startup default. `/learn` proposes records from the active tab's
-conversation, but approved learning is shared across workspaces and sessions.
+saves its startup default.

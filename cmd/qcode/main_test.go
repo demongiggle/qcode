@@ -149,7 +149,7 @@ func TestAutoloadSkillDataAndOneShotPrompt(t *testing.T) {
 	}
 	defer stderr.Close()
 	provider := &autoloadProvider{}
-	if err := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, false, 3, prompt.System, nil, 0, agent.InitialSettings{Skills: summaries}); err != nil {
+	if err := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, false, 3, prompt.System, agent.InitialSettings{Skills: summaries}); err != nil {
 		t.Fatal(err)
 	}
 	system := provider.request.Messages[0].Content
@@ -203,7 +203,7 @@ func runOneShotForTest(t *testing.T, provider llm.Provider, verbose bool) (strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	runErr := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, verbose, 3, prompt.System, nil, 0, agent.InitialSettings{})
+	runErr := runOneShot(context.Background(), "hello", provider, "test-model", registry, stderr, stdout, false, verbose, 3, prompt.System, agent.InitialSettings{})
 	// Close before reading back so all buffered writes are flushed to the file.
 	if err := stdout.Close(); err != nil {
 		t.Fatal(err)
@@ -522,19 +522,6 @@ func TestSearchBackendConfiguration(t *testing.T) {
 	applyConfig(&opts, cfg, map[string]bool{"provider": true})
 	if opts.searchBackend != "duckduckgo" {
 		t.Fatalf("backend = %q", opts.searchBackend)
-	}
-}
-
-func TestLearningConfiguration(t *testing.T) {
-	opts := options{learningBudget: 1200}
-	applyConfig(&opts, config.Config{}, nil)
-	if opts.learningBudget != 1200 {
-		t.Fatal("missing configuration changed default")
-	}
-	zero := 0
-	applyConfig(&opts, config.Config{Learning: config.Learning{ContextBudget: &zero}}, nil)
-	if opts.learningBudget != 0 {
-		t.Fatal("zero budget not applied")
 	}
 }
 

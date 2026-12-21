@@ -169,19 +169,6 @@ func init() {
 			},
 		},
 		{
-			name: "/learn", usage: "/learn [list|forget <id>|compact]", description: "Save, list, remove, or combine reusable instructions",
-			arguments: []helpArgument{
-				{name: "list", description: "Show saved learning and its IDs."},
-				{name: "forget <id>", description: "Review and remove one saved item."},
-				{name: "compact", description: "Review changes that consolidate duplicate items."},
-			},
-			examples: []string{"/learn", "/learn list", "/learn forget record-123"},
-			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
-				u.learn(ctx, cmd.argument())
-				return commandHandled
-			},
-		},
-		{
 			name: "/maxsteps", usage: "/maxsteps [positive integer]", description: "Show or change the model-turn limit for each request",
 			arguments: []helpArgument{{name: "positive integer", description: "New limit; omit it to show the current limit."}},
 			examples:  []string{"/maxsteps", "/maxsteps 64"},

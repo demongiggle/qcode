@@ -50,7 +50,7 @@ The composer border names the mode (`PROMPT`, `STEER`, `QUEUE`) with its placeho
 
 ## Slash commands
 
-The following UI-focused commands are available in interactive mode. Feature-specific commands (`/agent`, `/skill`, `/learn`) are documented in their respective topic pages.
+The following UI-focused commands are available in interactive mode. Feature-specific commands (`/agent`, `/skill`) are documented in their respective topic pages.
 
 Six more everyday commands also live here: `/bash` runs a shell command, `/compact [show]` manages context compaction, `/export [pretty|raw]` saves HTML, `/help [command]` explains any command, and `/exit`/`/quit` save the session and leave qcode.
 

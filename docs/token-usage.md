@@ -1,6 +1,6 @@
 # Session token usage
 
-The metrics bar shows compact session totals such as `↑1.5M ↓11K Σ1.5M` (`I:1.5M O:11K T:1.5M` in ASCII mode) for the active agent. When width is tight, the row collapses to the total alone (`Σ1.5M`) before the token segment is dropped; there is no fixed minimum terminal width. Counts accumulate across completion requests, including tool-loop steps, compaction, and learning requests.
+The metrics bar shows compact session totals such as `↑1.5M ↓11K Σ1.5M` (`I:1.5M O:11K T:1.5M` in ASCII mode) for the active agent. When width is tight, the row collapses to the total alone (`Σ1.5M`) before the token segment is dropped; there is no fixed minimum terminal width. Counts accumulate across completion requests, including tool-loop steps and compaction.
 
 Before any requests, totals are zero. If a provider omits usage, the display shows `unknown` when no tokens have been reported, or adds `?` to reported totals. Failed or cancelled requests without usage also make totals incomplete. These are provider-reported token counts, not cost estimates.
 

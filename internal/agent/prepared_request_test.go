@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"qcode/internal/learning"
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
 	"qcode/internal/trace"
@@ -30,22 +29,6 @@ func (p *capture79Provider) Complete(_ context.Context, req llm.Request, _ llm.S
 	return llm.Response{Message: llm.Message{Role: "assistant", Content: "done"}, Usage: usage}, nil
 }
 
-type counting79Store struct {
-	searches int
-	items    []learning.Learning
-}
-
-func (s *counting79Store) Snapshot(context.Context) (learning.Snapshot, error) {
-	return learning.Snapshot{}, nil
-}
-func (s *counting79Store) Search(_ context.Context, _ string, _ int) ([]learning.Learning, error) {
-	s.searches++
-	return s.items, nil
-}
-func (s *counting79Store) Apply(context.Context, learning.Plan) (string, error) {
-	return "", nil
-}
-
 type context79Toolset struct {
 	contextCalls int
 	dynamic      string
@@ -67,8 +50,6 @@ func TestPreparedEstimateIncludesRequestOnlyOnce(t *testing.T) {
 	p := &capture79Provider{}
 	ts := &context79Toolset{work: "WORK-HISTORY", cwd: "/test/cwd"}
 	a := NewWithSystem(p, "test", ts, trace.New(io.Discard, false), io.Discard, 3, "BASE-SYSTEM")
-	store := &counting79Store{items: []learning.Learning{{Topic: "T", Content: "C"}}}
-	a.SetLearning(store, 1200)
 	dynamics := 0
 	a.SetRequestContext(func() string { dynamics++; return "DYN-CONTEXT" })
 	a.SetInteractiveAvailable(true)
@@ -82,7 +63,6 @@ func TestPreparedEstimateIncludesRequestOnlyOnce(t *testing.T) {
 	sys := prep.Request.Messages[0].Content
 	for _, marker := range []string{
 		`Current agent working directory: "/test/cwd"`,
-		prompt.LearningReference,
 		trust.Wrap("request_context", "DYN-CONTEXT"),
 		trust.Wrap("work_history", "WORK-HISTORY"),
 		"Interactive questions remaining for this request:",
@@ -102,8 +82,8 @@ func TestPreparedEstimateIncludesRequestOnlyOnce(t *testing.T) {
 	if !stablePrefixEqual(a.messages[1:], prep.Request.Messages[1:]) {
 		t.Fatal("durable tail not byte-identical in prepared copy")
 	}
-	if dynamics != 1 || store.searches != 1 {
-		t.Fatalf("resolves = dynamic %d learning %d, want 1 each", dynamics, store.searches)
+	if dynamics != 1 {
+		t.Fatalf("resolves = dynamic %d, want 1", dynamics)
 	}
 	// Deterministic: identical inputs produce identical normalized output and
 	// the base system content stays leading.
@@ -120,25 +100,23 @@ func TestPublishNeverResolvesEphemeralSources(t *testing.T) {
 	p := &capture79Provider{}
 	ts := &context79Toolset{}
 	a := New(p, "test", ts, trace.New(io.Discard, false), io.Discard, 3)
-	store := &counting79Store{items: []learning.Learning{{Topic: "T", Content: "C"}}}
-	a.SetLearning(store, 1200)
 	dynamics := 0
 	a.SetRequestContext(func() string { dynamics++; return "DYN" })
 	a.messages = append(a.messages, llm.Message{Role: "user", Content: "hello"})
 	a.prepareNormalRequest(context.Background(), "")
-	if dynamics != 1 || store.searches != 1 {
-		t.Fatalf("prepare resolves = %d/%d", dynamics, store.searches)
+	if dynamics != 1 {
+		t.Fatalf("prepare resolves = %d, want 1", dynamics)
 	}
 	for range 5 {
 		a.publishContext()
 		_, _, _ = a.ContextRemaining()
 		_, _ = a.ContextCapacity()
 	}
-	if dynamics != 1 || store.searches != 1 {
-		t.Fatalf("publish triggered resolves: dynamic=%d learning=%d", dynamics, store.searches)
+	if dynamics != 1 {
+		t.Fatalf("publish triggered resolves: dynamic=%d, want 1", dynamics)
 	}
-	if a.learningResolves != 1 || a.contextResolves != 1 {
-		t.Fatalf("resolve counters = %d/%d", a.learningResolves, a.contextResolves)
+	if a.contextResolves != 1 {
+		t.Fatalf("resolve counter = %d, want 1", a.contextResolves)
 	}
 }
 
@@ -266,8 +244,6 @@ func TestGoldenRequestPreservesTrustAndReplay(t *testing.T) {
 	p := &capture79Provider{}
 	ts := &context79Toolset{work: "WORK", cwd: "/w"}
 	a := NewWithSystem(p, "test", ts, trace.New(io.Discard, false), io.Discard, 3, "GOLDEN-BASE")
-	store := &counting79Store{items: []learning.Learning{{Topic: "T", Content: "C"}}}
-	a.SetLearning(store, 1200)
 	a.SetRequestContext(func() string { return "DYN" })
 	a.taskContext = "WORK"
 	a.messages = append(a.messages,
@@ -288,7 +264,6 @@ func TestGoldenRequestPreservesTrustAndReplay(t *testing.T) {
 	for _, want := range []string{
 		trust.Wrap("request_context", "DYN"),
 		trust.Wrap("work_history", "WORK"),
-		prompt.LearningReference,
 	} {
 		if !strings.Contains(msgs[0].Content, want) {
 			t.Fatalf("missing wrapper %q", want)
@@ -415,7 +390,7 @@ func TestGeminiChangingContextPreservesConversationPrefix(t *testing.T) {
 // TestOpenAIChangingContextPreservesConversationPrefix mirrors the ChatGPT
 // prefix test: OpenAI Responses keeps durable messages[0] byte-stable,
 // appends context updates in place as developer messages, and routes
-// request-only guidance (learning/recovery/notices) through
+// request-only guidance (recovery/notices) through
 // RequestOnlyInstructions. Wire prefix stays stable for implicit-cache match;
 // PrefixHash still invalidates on dynamic change.
 func TestOpenAIChangingContextPreservesConversationPrefix(t *testing.T) {

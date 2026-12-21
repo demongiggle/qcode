@@ -46,7 +46,7 @@ Opt-in Linux sandbox (bubblewrap): fresh namespace per command, no network by de
 - **Plan mode** — look before it leaps; read-only recon, then explicit `act` in a fresh context.
 - **Todo panel (`Alt+T`)** — quiet checklist that proves progress happened.
 - **It asks before it guesses** — up to 3 sharp questions instead of broad searches.
-- **It remembers** — global learning, skills, and MCP servers travel with you.
+- **It remembers** — skills and MCP servers travel with you.
 - **It redacts** — keys and card numbers never make it to disk or screen.
 - **It counts** — live context/token meter, themes that match your terminal, sessions you can resume, rename, and pin in this workspace (`/resume`) or any workspace (`/sessions`).
 

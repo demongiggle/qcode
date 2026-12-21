@@ -9,7 +9,7 @@ Choose a starting point by task. If you have a failing request or a specific err
 | Get started | [Illustrated manual (PDF)](manual/qcode-user-manual.pdf) · [Command line](cli.md) · [Terminal interface](interface.md) |
 | Connect a model | [Providers and named instances](providers.md) · [Configuration and precedence](configuration.md) |
 | Plan and delegate | [Plan mode](plan-mode.md) · [Interactive questions](interactive-mode.md) · [Multi-agent sessions](agents.md) |
-| Save and reuse knowledge | [Memos](memo.md) · [Learning](learning.md) · [Skills](skills.md) · [Skill Plan mode](skillplan.md) |
+| Save and reuse knowledge | [Memos](memo.md) · [Skills](skills.md) · [Skill Plan mode](skillplan.md) |
 | Work across machines | [Browser control](remote-control.md) · [Web tools](web-tools.md) |
 | Understand limits and data handling | [Context](context.md) · [Token usage](token-usage.md) · [Privacy](privacy.md) · [Trust model](trust-model.md) |
 

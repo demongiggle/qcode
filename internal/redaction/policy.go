@@ -107,7 +107,7 @@ func New(c Config, exactValues []string) (*Policy, error) {
 	for _, name := range paymentFields {
 		p.fields[normalize(name)] = true
 	}
-	// Retain the learning detector's spelling variants, including API KEY.
+	// Retain the secret detector's spelling variants, including API KEY.
 	assignments = append(assignments, `api[_ -]?key`, `access[_ -]?token`, `client[_ -]?secret`, `private[_ -]?key`, `refresh[_ -]?token`)
 	p.assignment = regexp.MustCompile(`(?i)(?:["']?(?:\b|_)(?:` + strings.Join(assignments, "|") + `)["']?[ \t]*[:=][ \t]*)(?:(?:\[REDACTED\])|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s"'<>;,}\]]+)`)
 	literals := append([]string(nil), exactValues...)
@@ -259,7 +259,7 @@ func (p *Policy) Text(s Sink, text string) string {
 	return stream.Feed(text) + stream.Flush()
 }
 
-// Redact applies detection regardless of sink switches, for learning review.
+// Redact applies detection regardless of sink switches.
 func (p *Policy) Redact(text string) string {
 	detector := *effective(p)
 	detector.enabled[Persistence] = true

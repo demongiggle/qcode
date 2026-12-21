@@ -19,7 +19,6 @@ func FilterSavedState(p *redaction.Policy, data json.RawMessage) (json.RawMessag
 	text := func(value string) string { return p.Text(redaction.Persistence, value) }
 	s.System = text(s.System)
 	s.LastResponse = text(s.LastResponse)
-	s.LearningContext = text(s.LearningContext)
 	s.Endpoint = text(s.Endpoint)
 	for i := range s.Messages {
 		m := &s.Messages[i]

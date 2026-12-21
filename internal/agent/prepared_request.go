@@ -11,20 +11,17 @@ import (
 	"strconv"
 	"strings"
 
-	"qcode/internal/learning"
 	"qcode/internal/llm"
 	"qcode/internal/prompt"
-	"qcode/internal/redaction"
-	"qcode/internal/transcript"
 	"qcode/internal/trust"
 )
 
 // Prepared-request estimation for epic #70 issue #79.
 //
 // The normal model request is built once per turn on the agent's owning
-// goroutine by prepareNormalRequest. It resolves the two ephemeral sources
-// (learning search and requestContext) exactly once, applies every
-// request-only addition to a byte-for-byte copy of the durable history in the
+// goroutine by prepareNormalRequest. It resolves the ephemeral
+// requestContext source exactly once, applies every request-only addition
+// to a byte-for-byte copy of the durable history in the
 // long-standing order, captures the enabled tool schemas once, and estimates
 // the context that Complete will receive with the existing approximate
 // estimator (estimateTokens).
@@ -41,7 +38,7 @@ import (
 // Calibration: the previous completion's reported InputTokens is reused as an
 // exact baseline only when complete (KnownInput) and when the request prefix
 // fingerprint (model/backend/thinking, tool selection, mode, cwd,
-// learning/dynamic/work context, question-budget notice, recovery notice) is
+// dynamic/work context, question-budget notice, recovery notice) is
 // unchanged. Newly appended durable material (including assistant replay) is
 // estimated locally; reported output/reasoning counts are never treated as
 // replay sizes. Any prefix change, compaction, restore, or missing input
@@ -66,7 +63,6 @@ type preparedRequest struct {
 
 	// Request-only instruction content (for invalidation comparisons).
 	Cwd          string
-	Learning     string
 	Dynamic      string
 	Task         string
 	Notice       string
@@ -78,7 +74,7 @@ type preparedRequest struct {
 }
 
 // preparedSnapshot is the cached immutable estimate publishContext reads.
-// It never triggers learning search or requestContext.
+// It never triggers requestContext resolution.
 type preparedSnapshot struct {
 	valid        bool
 	estimate     int
@@ -89,7 +85,6 @@ type preparedSnapshot struct {
 	thinking     string
 	mode         string
 	cwd          string
-	learning     string
 	dynamic      string
 	task         string
 	notice       string
@@ -109,7 +104,6 @@ type requestCalibration struct {
 	thinking     string
 	mode         string
 	cwd          string
-	learning     string
 	dynamic      string
 	task         string
 	notice       string
@@ -139,9 +133,9 @@ func hashToolsForEstimate(tools []llm.Tool) string {
 // identity that decides them. Durable history is covered separately by count
 // and byte comparisons; the prefix hash must change on any dynamic-only or
 // notice change even when history length is unchanged.
-func hashRequestPrefix(systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery, skillSection string) string {
+func hashRequestPrefix(systemContent, toolsHash, backend, model, thinking, mode, cwd, dynamic, task, notice, recovery, skillSection string) string {
 	h := sha256.New()
-	for _, s := range []string{systemContent, toolsHash, backend, model, thinking, mode, cwd, learningText, dynamic, task, notice, recovery, skillSection} {
+	for _, s := range []string{systemContent, toolsHash, backend, model, thinking, mode, cwd, dynamic, task, notice, recovery, skillSection} {
 		fmt.Fprintf(h, "%d\x00%s\x00", len(s), s)
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -180,39 +174,6 @@ func (a *Agent) questionBudgetNotice() string {
 	return ""
 }
 
-// resolveLearningOnce performs exactly one learning search for this
-// preparation and records resolve counts for tests. It updates
-// a.learningContext (invalidating calibration when changed) without mutating
-// durable history.
-func (a *Agent) resolveLearningOnce(ctx context.Context) string {
-	a.learningResolves++
-	extra := ""
-	if a.learningStore != nil && a.learningBudget > 0 {
-		query := ""
-		for i := len(a.messages) - 1; i >= 0; i-- {
-			if a.messages[i].Role == "user" {
-				query = a.messages[i].Content
-				break
-			}
-		}
-		budget := a.learningBudget - learning.EstimatedTokens(prompt.LearningReference)
-		if budget > 0 && query != "" {
-			items, err := a.learningStore.Search(ctx, query, budget)
-			if err != nil {
-				transcript.PrintNotice(a.out, "Learning warning: "+a.redaction.Error(redaction.Terminal, err).Error())
-			} else if len(items) > 0 {
-				extra = prompt.LearningReference + trust.Wrap("user_approved_learning", learning.Context(items))
-			}
-		}
-	}
-	if a.learningContext != extra {
-		a.contextUsage = nil
-		a.calibration.valid = false
-	}
-	a.learningContext = extra
-	return extra
-}
-
 // resolveDynamicOnce invokes the ephemeral requestContext source exactly once
 // for this preparation.
 func (a *Agent) resolveDynamicOnce() string {
@@ -231,7 +192,6 @@ func (a *Agent) resolveDynamicOnce() string {
 // prepareNormalRequest builds the exact normal-turn request on the owning
 // goroutine. All provider-specific additions apply to a copy of durable history.
 func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction string) preparedRequest {
-	extra := a.resolveLearningOnce(ctx)
 	dynamic := a.resolveDynamicOnce()
 
 	messages := a.ContextSnapshot()
@@ -294,9 +254,9 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		if useBaselineThinking {
 			baselineThinking = chatGPTContext.baseThinking
 		}
-		requestOnlyInstructions = extra + transient
+		requestOnlyInstructions = transient
 	} else if len(messages) > 0 {
-		suffix := fields.cwd + restored + extra + fields.dynamic + fields.work + transient
+		suffix := fields.cwd + restored + fields.dynamic + fields.work + transient
 		if kind == "gemini" {
 			if strings.TrimSpace(suffix) != "" {
 				messages = append(messages, llm.Message{Role: "user", Content: suffix})
@@ -320,7 +280,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	if len(messages) > 0 {
 		systemContent = messages[0].Content
 	}
-	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, cwd, extra, dynamic, a.taskContext, notice, recovery, skillSection)
+	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, cwd, dynamic, a.taskContext, notice, recovery, skillSection)
 	request := llm.Request{
 		Model: a.model, Thinking: a.thinking, Messages: messages, Tools: toolsCopy,
 		Responses: &llm.ResponsesOptions{
@@ -349,7 +309,6 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		Thinking:     a.thinking,
 		Mode:         mode,
 		Cwd:          cwd,
-		Learning:     extra,
 		Dynamic:      dynamic,
 		Task:         a.taskContext,
 		Notice:       notice,
@@ -371,7 +330,7 @@ func (a *contextBudget) cachePreparedSnapshot(prep preparedRequest) {
 		valid: true, estimate: prep.Estimate,
 		prefixHash: prep.PrefixHash, toolsHash: prep.ToolsHash,
 		backend: prep.Backend, model: prep.Model, thinking: prep.Thinking, mode: prep.Mode,
-		cwd: prep.Cwd, learning: prep.Learning, dynamic: prep.Dynamic,
+		cwd: prep.Cwd, dynamic: prep.Dynamic,
 		task: prep.Task, notice: prep.Notice, recovery: prep.Recovery,
 		skillSection: prep.SkillSection,
 		durableCount: prep.DurableCount,
@@ -400,7 +359,7 @@ func (a *contextBudget) updateCalibration(prep preparedRequest, usage *llm.Usage
 		valid: true, inputTokens: input,
 		prefixHash: prep.PrefixHash, toolsHash: prep.ToolsHash,
 		backend: prep.Backend, model: prep.Model, thinking: prep.Thinking, mode: prep.Mode,
-		cwd: prep.Cwd, learning: prep.Learning, dynamic: prep.Dynamic,
+		cwd: prep.Cwd, dynamic: prep.Dynamic,
 		task: prep.Task, notice: prep.Notice, recovery: prep.Recovery,
 		skillSection: prep.SkillSection,
 		durableCount: prep.DurableCount,
@@ -416,7 +375,7 @@ func (a *contextBudget) calibrationMatches() bool {
 	c, p := a.calibration, a.prepared
 	return c.prefixHash == p.prefixHash && c.toolsHash == p.toolsHash &&
 		c.backend == p.backend && c.model == p.model && c.thinking == p.thinking && c.mode == p.mode &&
-		c.cwd == p.cwd && c.learning == p.learning && c.dynamic == p.dynamic &&
+		c.cwd == p.cwd && c.dynamic == p.dynamic &&
 		c.task == p.task && c.notice == p.notice && c.recovery == p.recovery &&
 		c.skillSection == p.skillSection
 }
@@ -459,9 +418,6 @@ func (a *Agent) currentUsedTokens() int {
 	used := estimateTokens(a.messages) + estimateTokens(a.enabledSchemas())
 	if a.taskContext != "" {
 		used += estimateTokens(a.taskContext)
-	}
-	if a.learningContext != "" {
-		used += (len(a.learningContext) + 3) / 4
 	}
 	for _, u := range a.skillContext.updates {
 		used += estimateTokens(u.text)

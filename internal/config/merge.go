@@ -62,9 +62,6 @@ func merge(dst *Config, incoming Config) {
 		dst.ProviderThinking[name] = thinking
 	}
 	mergeRedaction(&dst.Redaction, incoming.Redaction)
-	if incoming.Learning.ContextBudget != nil {
-		dst.Learning.ContextBudget = incoming.Learning.ContextBudget
-	}
 	if incoming.WebSearch.Backend != "" {
 		dst.WebSearch.Backend = incoming.WebSearch.Backend
 	}
