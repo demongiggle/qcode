@@ -53,7 +53,7 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 			a.publishContext()
 			continue
 		}
-		if planning && call.Name == "ask_questions" {
+		if call.Name == "ask_questions" && (planning || a.InteractiveMode()) {
 			asked = true
 			if deferPlanningAsk {
 				r.deferQuestionnaire(call)
@@ -105,6 +105,11 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	}
 	activityDetails, activity, toolSpan := a.startToolActivity(call, false, false, 0)
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
+	// Missing options have their own bounded retry budget. An identical
+	// third attempt must reach the free-text fallback.
+	if errors.Is(toolErr, errQuestionOptions) {
+		delete(r.identicalToolCalls, fingerprint)
+	}
 	a.debug.tool(call, execution, toolErr)
 	if toolErr == nil {
 		execution = r.deduplicateSkillResult(call, execution)
@@ -330,7 +335,11 @@ func (a *Agent) endToolActivity(activityDetails trace.Activity, activity *trace.
 	} else {
 		activity.EndWithOutput(toolErr, execution.Output)
 	}
-	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: activityDetails.Completed, Success: toolErr == nil})
+	summary := activityDetails.Completed
+	if activityDetails.Action == "ask_questions" && toolErr != nil {
+		summary = "Questionnaire not completed"
+	}
+	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: summary, Success: toolErr == nil})
 }
 
 func (a *Agent) skipTool(call llm.ToolCall, reason string) {

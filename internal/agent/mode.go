@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ type modeState struct {
 	requestedAutoreview      atomic.Bool
 	nonInteractiveNotice     atomic.Bool
 	questionsAsked           int
+	questionOptionRetries    int
 	planningQuestionRounds   int
 	askedQuestions           map[string]bool
 	questioner               Questioner
@@ -404,11 +406,9 @@ func proposeSkillSchema() llm.Tool {
 
 func askQuestionsSchema(limit ...int) llm.Tool {
 	maxItems := 8
-	required := []string{"question", "options"}
 	description := prompt.AskQuestionsTool
 	if len(limit) > 0 {
 		maxItems = limit[0]
-		required = []string{"question"}
 		description = prompt.InteractiveQuestionsTool
 	}
 	question := map[string]any{
@@ -418,12 +418,13 @@ func askQuestionsSchema(limit ...int) llm.Tool {
 			"question": map[string]any{"type": "string", "description": prompt.QuestionTextParameter},
 			"options": map[string]any{
 				"type":        "array",
+				"minItems":    2,
 				"maxItems":    6,
 				"items":       map[string]any{"type": "string"},
 				"description": prompt.QuestionOptionsParameter,
 			},
 		},
-		"required": required,
+		"required": []string{"question", "options"},
 	}
 	return llm.Tool{Name: "ask_questions", Description: description, Parameters: map[string]any{
 		"type":                 "object",
@@ -434,6 +435,9 @@ func askQuestionsSchema(limit ...int) llm.Tool {
 }
 
 const maxPlanningQuestionRounds = 3
+const maxQuestionOptionRetries = 2
+
+var errQuestionOptions = errors.New("retry ask_questions with 2-6 meaningful options for each question. Users can also type a custom answer")
 
 func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (llm.ToolResult, error) {
 	var request struct {
@@ -470,13 +474,14 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 		return llm.ToolResult{}, fmt.Errorf("planning question round limit (%d) reached for this request; submit the %s now with %s using reasonable defaults for any minor remaining details", maxPlanningQuestionRounds, artifact, submitTool)
 	}
 	questions := make([]Question, len(request.Questions))
+	var missing []int
 	for i, item := range request.Questions {
 		questions[i] = Question{Text: strings.TrimSpace(item.Text), AllowCustom: true}
 		if questions[i].Text == "" {
 			return llm.ToolResult{}, fmt.Errorf("question %d must not be empty", i+1)
 		}
-		if !normal && item.Options == nil {
-			return llm.ToolResult{}, fmt.Errorf("question %d requires an options array: put each decision in a separate question with 2-6 choices, or use [] for an open-ended answer", i+1)
+		if len(item.Options) == 0 {
+			missing = append(missing, i+1)
 		}
 		for _, rawOption := range item.Options {
 			option, description, err := parseQuestionOption(rawOption)
@@ -490,9 +495,17 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 			questions[i].OptionDescriptions = append(questions[i].OptionDescriptions, description)
 		}
 		if len(questions[i].Options) == 1 || len(questions[i].Options) > 6 {
-			return llm.ToolResult{}, fmt.Errorf("question %d must have either no options or 2-6 options", i+1)
+			return llm.ToolResult{}, fmt.Errorf("question %d must have 2-6 options", i+1)
 		}
 	}
+
+	// Count rejected questionnaires, not individual questions. On the third
+	// attempt keep any supplied choices and allow free text for the rest.
+	if len(missing) > 0 && a.questionOptionRetries < maxQuestionOptionRetries {
+		a.questionOptionRetries++
+		return llm.ToolResult{}, fmt.Errorf("missing options for questions %v: %w", missing, errQuestionOptions)
+	}
+	a.questionOptionRetries = 0
 
 	a.artifactMu.RLock()
 	questioner := a.questioner
@@ -857,6 +870,7 @@ func (a *modeState) ArtifactVersion() uint64 {
 
 func (a *modeState) resetQuestions() {
 	a.questionsAsked = 0
+	a.questionOptionRetries = 0
 	a.planningQuestionRounds = 0
 	a.askedQuestions = make(map[string]bool)
 }

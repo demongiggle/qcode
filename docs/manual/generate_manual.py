@@ -832,7 +832,7 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "One question at a time, with suggested choices or your own custom answer. A question with choices prompts \"Choose an option or type your own answer.\"; an open-ended question with no choices prompts \"Type your answer.\" At most 3 distinct questions per submitted prompt.",
+            "One question at a time with 2-6 suggested choices. You can always type a custom answer. If choices are missing, qcode requests up to two retries before accepting free text. At most 3 distinct questions per submitted prompt.",
             "Your answer becomes context for that agent and is included in saved sessions.",
             "The composer border shows [INTERACTIVE] while enabled ([INT] when narrow). Your half-typed draft is saved and restored around the question.",
             "/interactive on|off saves the default for future terminal sessions from any agent tab. Each existing or resumed tab keeps its own setting; demo changes stay session-only.",
@@ -1054,7 +1054,7 @@ def build_pdf(images: dict[str, Path]):
         pdf,
         [
             "Type `/plan` to enter. The composer border shows the `[PLAN]` badge (hideable via `/statusline hide mode`).",
-            "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. Each question carries its own 2-6 concrete choices where alternatives exist, or no choices for an open-ended answer such as a path or name (the prompt then reads `Type your answer.`); type a custom answer any time, and expect follow-ups when an answer leaves an important ambiguity.",
+            "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. qcode requests 2-6 choices per question and allows two retries before falling back to free text. You can always type a custom answer. You can expect follow-ups when an answer leaves an important ambiguity.",
             "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
             "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. Once implementation starts, prior conversation history and any pre-plan todo list are cleared and the agent works only from the submitted plan in a fresh context; your working directory, directory grants, tool and skill selections, provider/model/thinking, cumulative usage, and terminal scrollback are kept, and `/plan show` still shows the saved plan. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
         ],
@@ -1062,7 +1062,7 @@ def build_pdf(images: dict[str, Path]):
     bullets(
         pdf,
         [
-            "Plan mode only advertises inspection tools (read, list, search, view_image, skills, and explicitly enabled web tools). Mutation, shell execution, extra directory grants, and sub-agent delegation are rejected at the tool boundary. Asking beats guessing: the agent inspects what is cheap to find, then asks in rounds with 2-6 concrete choices where alternatives exist.",
+            "Plan mode only advertises inspection tools (read, list, search, view_image, skills, and explicitly enabled web tools). Mutation, shell execution, extra directory grants, and sub-agent delegation are rejected at the tool boundary. Asking beats guessing: the agent inspects what is cheap to find, then asks in rounds with 2-6 suggested choices per question.",
             "Earlier plan revisions stay visible while you are planning, but only the latest submitted plan is used for the /plan act handoff. Because execution clears prior history, that submitted plan should carry all necessary context, decisions, file paths, and assumptions on its own.",
             "A multi-question round keeps a sticky progress area above the transcript and waits for a final confirmation review step before submitting. Use /back and /next (or Alt+Left/Alt+Right) and /1../8 to revisit and re-answer earlier questions; the current answer is shown and Enter keeps it. On the review step, confirm [Y/n] (Enter or y submits, n or /back revises, /done submits). Esc/tab deferral preserves collected answers.",
             "If a custom reply asks for clarification, the explanation reaches you before any re-ask: a questionnaire sent in the same turn as the explanation is held back once. Actions the agent batches after a questionnaire wait until your answers have been processed. Planning questions always arrive through the questionnaire — a question left in plain text is sent back once, and a repeated plain-text question ends the planning request with an error.",

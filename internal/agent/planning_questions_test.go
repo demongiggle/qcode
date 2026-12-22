@@ -124,7 +124,7 @@ func TestPlanningQuestionBatchDefersActionsUntilRepliesAreProcessed(t *testing.T
 	for _, mode := range []ExecutionMode{ModePlan, ModeSkillPlan} {
 		t.Run(string(mode), func(t *testing.T) {
 			ask := planningQuestionMessage()
-			ask.ToolCalls[0].Arguments = json.RawMessage(`{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]},{"question":"Which directory?","options":[]}]}`)
+			ask.ToolCalls[0].Arguments = json.RawMessage(`{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]},{"question":"Which directory?","options":["data/","db/"]}]}`)
 			ask.ToolCalls = append(ask.ToolCalls,
 				llm.ToolCall{ID: "read", Name: "read", Arguments: json.RawMessage(`{"path":"unrelated.go"}`)},
 				planningSubmissionMessage(mode).ToolCalls[0],
@@ -428,5 +428,33 @@ func TestPlanningRepeatedProseQuestionStopsAfterRetry(t *testing.T) {
 	err := a.Run(context.Background(), "Plan storage")
 	if err == nil || !strings.Contains(err.Error(), "without opening the questionnaire") || len(provider.requests) != 2 {
 		t.Fatalf("requests=%d err=%v", len(provider.requests), err)
+	}
+}
+
+func TestPlanningMissingOptionsFallback(t *testing.T) {
+	ask := planningQuestionMessage()
+	ask.ToolCalls[0].Arguments = json.RawMessage(`{"questions":[{"question":"Which store?","options":["SQLite","Postgres"]},{"question":"Which directory?","options":[]}]}`)
+	provider := &planningDialogueProvider{messages: []llm.Message{ask, ask, ask, planningSubmissionMessage(ModePlan)}}
+	a := New(provider, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 5)
+	a.SetPlanMode(true)
+	shown := 0
+	a.SetQuestioner(func(_ context.Context, qs []Question) ([]string, error) {
+		shown++
+		if len(provider.requests) != 3 || len(qs) != 2 || len(qs[0].Options) != 2 || len(qs[1].Options) != 0 || !qs[1].AllowCustom {
+			t.Fatalf("unexpected questionnaire on turn %d: %+v", len(provider.requests), qs)
+		}
+		return []string{"SQLite", "data/"}, nil
+	})
+	if err := a.Run(context.Background(), "Plan storage"); err != nil {
+		t.Fatal(err)
+	}
+	if shown != 1 || a.planningQuestionRounds != 1 || len(provider.requests) != 4 || a.questionOptionRetries != 0 {
+		t.Fatalf("shown=%d rounds=%d requests=%d retries=%d", shown, a.planningQuestionRounds, len(provider.requests), a.questionOptionRetries)
+	}
+	for _, req := range provider.requests[1:3] {
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != "tool" || !strings.Contains(last.Content, "missing options for questions [2]") || !strings.Contains(last.Content, "retry ask_questions") {
+			t.Fatalf("missing correction: %+v", last)
+		}
 	}
 }

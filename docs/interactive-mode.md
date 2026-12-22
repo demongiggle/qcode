@@ -20,11 +20,11 @@ when space is tight. Plan and Skill Plan modes show their own mode labels and
 retain their existing question behavior. Newly inherited agents copy their
 parent's setting; `/new` keeps the toggle, and saved sessions restore it.
 
-The agent may ask one question at a time, with suggested choices or a custom
-answer. It can ask at most three distinct questions per submitted prompt. A
-question with choices prompts `Choose an option or type your own answer.`; an
-open-ended question with no choices prompts `Type your answer.` Your answer
-becomes user context in that agent's conversation.
+The agent may ask one question at a time, up to three distinct questions per
+submitted prompt. qcode requests 2–6 suggestions and allows a custom answer.
+If suggestions are missing, qcode asks the model to retry up to twice before
+showing a free-text prompt. Only answered questions count toward the limit.
+Your answer becomes user context in that agent's conversation.
 
 While answering, the question is shown in the output and the view follows to it.
 Use PgUp/PgDn to review earlier output while answering. Your answer stays in the

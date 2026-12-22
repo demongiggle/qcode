@@ -51,9 +51,13 @@ func (*batchQuestionProvider) Name() string { return "batch-question-test" }
 func (p *batchQuestionProvider) Complete(_ context.Context, request llm.Request, _ llm.StreamCallback) (llm.Response, error) {
 	p.calls++
 	p.messages = request.Messages
-	if p.calls == 1 {
+	if p.calls <= 2 {
+		args := json.RawMessage(`{"questions":[{"question":"Which flow?"}]}`)
+		if p.calls == 2 {
+			args = json.RawMessage(`{"questions":[{"question":"Which flow?","options":["Login","OAuth"]}]}`)
+		}
 		return llm.Response{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
-			{ID: "ask-1", Name: "ask_questions", Arguments: json.RawMessage(`{"questions":[{"question":"Which flow?"}]}`)},
+			{ID: "ask-1", Name: "ask_questions", Arguments: args},
 			{ID: "read-1", Name: "read", Arguments: json.RawMessage(`{"path":"unrelated.go"}`)},
 		}}}, nil
 	}
@@ -96,7 +100,7 @@ func TestInteractiveQuestionsGateBudgetAndUserAnswer(t *testing.T) {
 		t.Fatalf("duplicate question error = %v", err)
 	}
 	for _, text := range []string{"Which service?", "Which file?"} {
-		args, _ := json.Marshal(map[string]any{"questions": []map[string]any{{"question": text}}})
+		args, _ := json.Marshal(map[string]any{"questions": []map[string]any{{"question": text, "options": []string{"A", "B"}}}})
 		if _, err := a.executeDetailed(context.Background(), llm.ToolCall{Name: "ask_questions", Arguments: args}); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +204,15 @@ func TestQuestionsKeepOptionsAcrossModes(t *testing.T) {
 					}
 					return []string{test.answer}, nil
 				})
-				result, err := a.executeDetailed(context.Background(), llm.ToolCall{Name: "ask_questions", Arguments: json.RawMessage(test.arguments)})
+				call := llm.ToolCall{Name: "ask_questions", Arguments: json.RawMessage(test.arguments)}
+				if len(test.options) == 0 {
+					for range 2 {
+						if _, err := a.executeDetailed(context.Background(), call); err == nil || !strings.Contains(err.Error(), "retry ask_questions") || asked {
+							t.Fatalf("expected correction before display: asked=%v err=%v", asked, err)
+						}
+					}
+				}
+				result, err := a.executeDetailed(context.Background(), call)
 				if err != nil || !asked || !strings.Contains(result.Output+result.UserAnswer, test.answer) {
 					t.Fatalf("question choices did not reach the user: asked=%v result=%+v err=%v", asked, result, err)
 				}

@@ -30,9 +30,8 @@ details, routine edge cases, or standard validation steps: pick sensible
 defaults for those and state your assumptions in the plan summary.
 
 Bundle related questions into 1-2 focused rounds (at most 3 rounds per request)
-with one decision per questions array entry. Give the user 2-6 choices where
-alternatives exist. Use an empty options array for open-ended answers such as
-paths or names. Ask again only if a blocking ambiguity remains.
+with one decision per questions array entry. Ask again only if a blocking
+ambiguity remains.
 
 Once the core spec is clear—or when the 3-round question budget is reached—
 submit one complete, self-contained implementation plan with the propose_plan
@@ -50,8 +49,9 @@ remain; list only items the user explicitly deferred or could not answer.` + Pla
 // can read the answer before deciding.
 const PlanningQuestionContinuation = `
 
-Present blocking questions through ask_questions. Plain text is appropriate for a
-standalone informational answer. Continue the same planning request after
+Present blocking questions through ask_questions. Provide 2-6 meaningful
+options for every question. Users can always type a custom answer.
+Plain text is appropriate for a standalone informational answer. Continue the same planning request after
 ask_questions returns. A reply may ask for clarification. Answer that
 question first in a text-only response with no tool calls, so the user can
 read it before deciding. Only on a later turn, use ask_questions again for
@@ -94,7 +94,8 @@ const InteractiveModeSuffix = `
 
 Interactive questions are enabled. If scope, intent, or ownership is unclear
 after one or two useful tool calls, and resolving it would require several
-broad searches or reads, ask one focused question with ask_questions. Inspect
+broad searches or reads, ask one focused question with ask_questions.
+Provide 2-6 meaningful options. Users can always type a custom answer. Inspect
 the workspace when the answer is cheap to find. Do not repeat a question or
 ask about facts already in the conversation. When you need an answer, call
 ask_questions and continue the same request after it returns; do not end your
@@ -450,7 +451,7 @@ const (
 	SkillLocationParameter   = "Supported skill root where the skill should be created"
 	SkillContentParameter    = "Complete UTF-8 SKILL.md content, including a concise description near the top and all required instructions"
 	QuestionTextParameter    = "Ask one focused question in user-facing language. Put each decision in its own questions array entry and keep tool instructions out of the question"
-	QuestionOptionsParameter = "Provide 2-6 mutually exclusive choices as plain strings when there are concrete alternatives, including yes/no decisions. Keep choices in this options array rather than only in the question text. Use an empty array for an open-ended answer such as a path, name, or detailed description; users can always type a custom answer."
+	QuestionOptionsParameter = "Provide 2-6 meaningful alternatives as plain strings in the options array for every question. Users can also type a custom answer."
 	TodoIDParameter          = "Stable item reference: 1-32 lowercase letters, digits, hyphens, or underscores"
 	TodoTitleParameter       = "Short checklist title, at most 120 characters"
 	TodoStatusParameter      = "New lifecycle state for the item: todo, doing, or done"

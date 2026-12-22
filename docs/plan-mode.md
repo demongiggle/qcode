@@ -27,10 +27,11 @@ Commands:
   spec-defining decisions (goals and scope, key user-visible behavior or API
   changes, architecture, or compatibility) and uses sensible defaults for minor
   details. Questions are bundled into 1-2 focused rounds (capped at 3 rounds
-  per request), one decision per question. Each question carries 2-6 concrete
-  choices where alternatives exist, or an empty choice list for an open-ended
-  answer (paths, names, detailed descriptions), which the prompt shows as
-  `Type your answer.`; either way you can type a custom answer. Each round
+  per request), one decision per question. qcode requests 2–6 choices for
+  each question. If choices are missing, qcode asks the model to retry up
+  to twice without using a question round. On the third attempt, questions
+  still missing choices accept free text. You can always type a custom
+  answer, even when choices are available. Each round
   lets the same planning request continue, and actions the model batches after
   a questionnaire in the same turn wait until your answers have been
   processed. Ctrl+C cancels the questionnaire.
