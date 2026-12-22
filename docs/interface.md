@@ -52,7 +52,7 @@ The composer border names the mode (`PROMPT`, `STEER`, `QUEUE`) with its placeho
 
 The following UI-focused commands are available in interactive mode. Feature-specific commands (`/agent`, `/skill`, `/learn`) are documented in their respective topic pages.
 
-Six more everyday commands also live here: `/bash` runs a shell command, `/compact [show]` manages context compaction, `/export [pretty|raw]` saves HTML, `/help [command]` explains any command, and `/exit`/`/quit` save the session and leave qcode.
+Six more everyday commands also live here: `/bash` runs a shell command, `/compact [show]` manages context compaction, `/export [pretty|raw|debug]` saves HTML or a JSON debug trace, `/help [command]` explains any command, and `/exit`/`/quit` save the session and leave qcode.
 
 Use `/help` to list commands, or `/help <command>` to see a command's arguments and a short description. The leading `/` is optional in the command name.
 
@@ -90,7 +90,7 @@ position. Ctrl+C in the normal composer cancels the active agent task.
 - `/diff` and `/diff N` expand the latest write/edit diff preview (see below).
 - `/bash <cmd>` runs a shell command in the active agent's environment (e.g. `/bash pwd`); Ctrl+C cancels a running `/bash` without exiting qcode.
 - `/compact` summarizes old context to make room for new work; `/compact show` opens the compacted context (system + summary + recent tail) in a history-style debug view.
-- `/export`, `/export pretty`, and `/export raw` save a readable conversation export or the full styled transcript as standalone HTML (`qcode-session-<mode>-<timestamp>.html` in the workspace; custom paths are not accepted). See [HTML exports](#html-exports).
+- `/export`, `/export pretty`, and `/export raw` save a readable conversation export or the full styled transcript as standalone HTML (`qcode-session-<mode>-<timestamp>.html` in the workspace; custom paths are not accepted). Use `/export debug` for a [JSON debug trace](#debug-exports). See [HTML exports](#html-exports).
 - `/help [command]` lists all slash commands or explains one command (the leading `/` is optional in the name).
 - `/exit` and `/quit` save the session and exit qcode.
 - `/history` opens a searchable, newest-first list of completed prompts for the active agent. Select a prompt to read only that prompt and its final response; leaving the browser restores the conversation view without changing its reading position.
@@ -230,3 +230,28 @@ compaction, `/new`, and session restores. Older sessions without a journal may
 have no structured prompt history; use `/export raw` to read their available
 transcript instead. Times use the exporting machine's local timezone and show
 the UTC offset.
+
+
+## Debug exports
+
+Run `/export debug` in the session you want to investigate. The terminal writes
+`qcode-session-debug-<timestamp>.json` in the workspace. The browser downloads
+the same JSON. Review it before sharing. Export redaction applies, but prompts,
+source code, command output, images, and other private data can still be present.
+
+The file includes the work history, terminal transcripts, and a chronological
+`trace.events` list across agents. Follow `agent_id` and `request_id` to isolate a
+task. For each request, look up each `data.Messages` index and the `data.Tools`
+index in `trace.values` to reconstruct the messages and tool schemas. Indices
+start at zero. Identical payloads share one entry to keep long sessions smaller.
+
+The trace captures qcode's calls to provider adapters, including system prompts,
+model options, streamed text grouped by kind, responses, usage, and errors.
+Tool events include arguments, results as returned to the agent, diffs, and
+reasons for skipped actions. Tool limits and read approvals still apply.
+Provider-internal retries, HTTP headers, and network frames are outside the trace.
+
+Detailed events stay in memory through context compaction and `/clear`.
+Export before leaving the session. After a restore, `restored_messages` references
+the conversation retained in the checkpoint. Earlier individual calls cannot
+be reconstructed from that checkpoint.

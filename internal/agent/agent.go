@@ -30,6 +30,7 @@ const repeatedToolRecoveryTemplate = `Recovery notice: the tool %q has been requ
 const DefaultAutoCompactThreshold = 80
 
 type Agent struct {
+	debug debugRecorder
 	conversation
 	contextBudget
 	modeState

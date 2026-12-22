@@ -267,3 +267,19 @@ type SteeringEvent struct {
 	AgentID  string        `json:"agent_id"`
 	Input    SteeringInput `json:"input"`
 }
+
+// DebugTrace is a live-session export only. Request Messages and Tools are
+// zero-based indices into Values. Published JSON payloads are immutable.
+type DebugTrace struct {
+	Values []json.RawMessage `json:"values"`
+	Events []DebugEvent      `json:"events"`
+}
+
+type DebugEvent struct {
+	Time      time.Time       `json:"time"`
+	AgentID   string          `json:"agent_id"`
+	RequestID string          `json:"request_id,omitempty"`
+	Kind      string          `json:"kind"`
+	Data      json.RawMessage `json:"data"`
+	Error     string          `json:"error,omitempty"`
+}

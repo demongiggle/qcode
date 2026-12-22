@@ -93,6 +93,7 @@ type promptRequest struct {
 // AgentManager owns independent agent lifecycles and the shared workspace
 // mutation lock. Terminal presentation remains the UI's responsibility.
 type AgentManager struct {
+	debug debugJournal
 	resultCache
 	eventHub
 	workJournal
@@ -285,6 +286,7 @@ func (m *AgentManager) createPrepared(id, name, model string, main bool, prepare
 			return AgentSummary{}, err
 		}
 	}
+	runner.debug = debugRecorder{journal: &m.debug, agentID: id}
 	runner.SetActivityRecorder(func(event session.WorkActivity) { m.RecordActivity(id, event) })
 	runner.directoryRecorder = func(cwd string) { m.directoryChanged(id, cwd) }
 	runner.progressRecorder = func(progress *session.Progress) { m.setProgress(id, progress) }
@@ -605,6 +607,7 @@ func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *pro
 		var err error
 		var outputTokens *int
 		var modelDuration time.Duration
+		runner.debug.requestID = req.id
 		if req.compact {
 			outcome, err = runner.Compact(runCtx)
 		} else {
@@ -615,6 +618,7 @@ func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *pro
 			err = runCtx.Err()
 		}
 		cancel()
+		runner.debug.requestID = ""
 		m.finish(id, req, err, outcome, outputTokens, modelDuration)
 	}()
 }

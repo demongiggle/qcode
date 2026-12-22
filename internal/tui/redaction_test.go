@@ -23,6 +23,11 @@ type redactionManager struct {
 	resolution   session.Resolution
 }
 
+func (m *redactionManager) DebugTrace() session.DebugTrace {
+	data, _ := json.Marshal(map[string]any{"call": map[string]string{"arguments": `{"key":"` + tuiTestSecret + `"}`}, "result": map[string]string{"Output": tuiTestSecret}})
+	return session.DebugTrace{Events: []session.DebugEvent{{Kind: "tool_result", Data: data}}}
+}
+
 func (m *redactionManager) WorkRecords() []session.WorkRecord           { return m.records }
 func (m *redactionManager) QueuedPrompts(string) []session.QueuedPrompt { return m.queued }
 func (m *redactionManager) PendingInteractions() []session.Interaction  { return m.interactions }
@@ -45,7 +50,7 @@ func TestTerminalRemoteExportsAndClearRedactIndependentCopies(t *testing.T) {
 	u.view.display.Clear()
 	fmt.Fprintln(u.view.display, "new output "+tuiTestSecret)
 	original := strings.Join(u.view.display.Lines(), "\n")
-	for _, mode := range []string{"raw", "pretty"} {
+	for _, mode := range []string{"raw", "pretty", "debug"} {
 		document, err := u.GenerateExport(mode)
 		if err != nil {
 			t.Fatal(err)

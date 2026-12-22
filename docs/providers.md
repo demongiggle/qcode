@@ -431,7 +431,7 @@ window for `scripted-demo`. Tools are mocked: the agent's tour does not read or
 change workspace files or execute shell commands. Configuration files,
 provider credentials, and saved sessions are skipped; model and provider flags
 do not select a real model. Interactive commands remain usable, including
-`/export`, which writes an HTML file when explicitly invoked.
+`/export`, which writes HTML by default or JSON with `/export debug`.
 
 ## Environment variables
 

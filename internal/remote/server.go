@@ -647,7 +647,11 @@ func (m *Manager) export(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, m.redact(err.Error()), status)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if strings.TrimSpace(query.Get("mode")) == "debug" {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": document.Filename}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(document.Data)

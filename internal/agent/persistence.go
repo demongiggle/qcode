@@ -482,6 +482,7 @@ func (m *AgentManager) RestoreAgents(saved []session.SavedAgent, nextID int) err
 		if err := s.runner.RestoreState(item.State); err != nil {
 			return err
 		}
+		s.runner.debug.record("restored_messages", s.runner.debug.messages(s.runner.messages), nil)
 		s.summary = item.Summary
 		s.summary.Provider = s.runner.provider.Name()
 		s.summary.Cwd = s.runner.WorkingDirectory()

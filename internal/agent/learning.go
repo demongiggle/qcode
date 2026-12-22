@@ -112,7 +112,7 @@ func (a *Agent) Learn(ctx context.Context, arguments string, approve LearningApp
 			},
 			Responses: &llm.ResponsesOptions{PromptCacheKey: a.learnCacheKey(backend, a.model)},
 		}
-		response, requestErr := a.provider.Complete(proposalCtx, request, func(event llm.StreamEvent) {
+		response, requestErr := a.completeRecorded(proposalCtx, request, func(event llm.StreamEvent) {
 			streamedBytes += len(event.Text)
 			if streamedBytes > learning.MaxProposalBytes {
 				cancel()

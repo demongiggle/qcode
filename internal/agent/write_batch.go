@@ -58,11 +58,12 @@ func (r *promptRun) tryWriteBatch(ctx context.Context, calls []llm.ToolCall) (to
 			if ctx.Err() != nil {
 				reason = "Skipped: cancelled before this action started."
 			}
-			a.messages = append(a.messages, llm.Message{Role: "tool", Name: slot.call.Name, ToolCallID: slot.call.ID, Content: reason})
+			a.skipTool(slot.call, reason)
 			continue
 		}
 		r.identicalToolCalls[fingerprints[i]]++
 		details, activity, span := a.startToolActivity(slot.call, true, i == lastStarted, slot.duration)
+		a.debug.tool(slot.call, slot.result, slot.err)
 		a.endToolActivity(details, activity, span, slot.result, slot.err)
 		r.finishTool(slot.call, fingerprints[i], slot.result, slot.err, &turn)
 	}

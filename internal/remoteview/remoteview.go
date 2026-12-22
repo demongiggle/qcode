@@ -17,7 +17,7 @@ import (
 
 var (
 	// ErrExportUsage indicates an unsupported export mode or obsolete output-path argument.
-	ErrExportUsage = errors.New("Usage: /export [pretty|raw] (output filenames are generated automatically)")
+	ErrExportUsage = errors.New("Usage: /export [pretty|raw|debug] (output filenames are generated automatically)")
 	// ErrInvalidAgentSettings indicates a malformed or empty remote agent settings update.
 	ErrInvalidAgentSettings = errors.New("invalid agent settings")
 	// ErrSessionChanged indicates the live session was replaced while a settings update ran.

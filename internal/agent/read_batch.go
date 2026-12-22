@@ -157,6 +157,7 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 	a.publishContext()
 	a.recordBatch(b.slots, batchDuration, trace.ActivityRead)
 	for i, slot := range b.slots {
+		a.debug.tool(slot.call, slot.result, slot.err)
 		details, activity, span := a.startToolActivity(slot.call, true, i == len(b.slots)-1, slot.duration)
 		span.End(slot.err)
 		if slot.suspicious {
@@ -176,7 +177,7 @@ func (r *promptRun) discardReads(ctx context.Context, b *readBatch, turn toolTur
 		return turn, err
 	}
 	for _, slot := range b.slots {
-		r.agent.messages = append(r.agent.messages, llm.Message{Role: "tool", Name: slot.call.Name, ToolCallID: slot.call.ID, Content: reason})
+		r.agent.skipTool(slot.call, reason)
 	}
 	r.agent.publishContext()
 	return turn, nil

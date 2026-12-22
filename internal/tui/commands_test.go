@@ -1052,7 +1052,7 @@ func TestMatchingSlashSubcommands(t *testing.T) {
 	}
 
 	hints, _, ok = matchingSlashSubcommands("/export ")
-	if !ok || join(hintNames(hints)) != "pretty,raw" {
+	if !ok || join(hintNames(hints)) != "pretty,raw,debug" {
 		t.Fatalf("/export hints = %v, ok=%v", hintNames(hints), ok)
 	}
 

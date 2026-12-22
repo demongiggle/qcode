@@ -42,14 +42,14 @@ func (r *promptRun) executeTools(ctx context.Context, msg llm.Message) (toolTurn
 			turn.nextSteer = r.input.take(false)
 		}
 		if turn.nextSteer != nil {
-			a.messages = append(a.messages, llm.Message{Role: "tool", Content: "Skipped: user steering arrived before this action started.", Name: call.Name, ToolCallID: call.ID})
+			a.skipTool(call, "Skipped: user steering arrived before this action started.")
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return turn, err
 		}
 		if asked {
-			a.messages = append(a.messages, llm.Message{Role: "tool", Content: "Action deferred until the questionnaire result has been processed.", Name: call.Name, ToolCallID: call.ID})
+			a.skipTool(call, "Action deferred until the questionnaire result has been processed.")
 			a.publishContext()
 			continue
 		}
@@ -87,7 +87,7 @@ func (r *promptRun) deferQuestionnaire(call llm.ToolCall) {
 	// Defer at most once per custom reply, even if the provider always includes
 	// a preamble. Pair the skipped call in history without printing model instructions.
 	r.clarificationPending = false
-	r.agent.messages = append(r.agent.messages, llm.Message{Role: "tool", Content: "Questionnaire deferred. Answer the user's clarification before asking again.", Name: call.Name, ToolCallID: call.ID})
+	r.agent.skipTool(call, "Questionnaire deferred. Answer the user's clarification before asking again.")
 	r.agent.publishContext()
 	r.recoveryInstruction = prompt.PlanningQuestionContinuation
 }
@@ -105,6 +105,10 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	}
 	activityDetails, activity, toolSpan := a.startToolActivity(call, false, false, 0)
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
+	a.debug.tool(call, execution, toolErr)
+	if toolErr == nil {
+		execution = r.deduplicateSkillResult(call, execution)
+	}
 	a.endToolActivity(activityDetails, activity, toolSpan, execution, toolErr)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -151,11 +155,7 @@ func (r *promptRun) invokeTool(ctx context.Context, call llm.ToolCall, fingerpri
 	if turn.nextSteer = r.input.take(false); turn.nextSteer != nil {
 		return llm.ToolResult{}, errors.New("Skipped: user steering arrived before this action started")
 	}
-	execution, err := a.executeDetailed(ctx, call)
-	if err != nil {
-		return execution, err
-	}
-	return r.deduplicateSkillResult(call, execution), nil
+	return a.executeDetailed(ctx, call)
 }
 
 // deduplicateSkillResult replaces a repeated skill load with a short note
@@ -331,4 +331,9 @@ func (a *Agent) endToolActivity(activityDetails trace.Activity, activity *trace.
 		activity.EndWithOutput(toolErr, execution.Output)
 	}
 	a.recordActivity(session.WorkActivity{Action: activityDetails.Action, Summary: activityDetails.Completed, Success: toolErr == nil})
+}
+
+func (a *Agent) skipTool(call llm.ToolCall, reason string) {
+	a.debug.record("tool_skipped", map[string]any{"call": debugCall(call), "reason": reason}, nil)
+	a.messages = append(a.messages, llm.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID, Content: reason})
 }

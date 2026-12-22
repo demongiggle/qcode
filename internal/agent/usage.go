@@ -56,7 +56,7 @@ func (a *Agent) runWithUsage(ctx context.Context, userText string, input *taskIn
 // including automatic compaction. Session-wide accounting is unchanged.
 func (a *Agent) completeWithRunUsage(ctx context.Context, request llm.Request, stream llm.StreamCallback) (llm.Response, error) {
 	started := time.Now()
-	response, err := a.provider.Complete(ctx, request, stream)
+	response, err := a.completeRecorded(ctx, request, stream)
 	elapsed := time.Since(started)
 	if run, ok := ctx.Value(runUsageKey{}).(*runUsage); ok {
 		run.usage.AddResult(response.Usage, err)

@@ -176,7 +176,7 @@ Serve strips the path prefix. URLs with a trailing slash also work.
 
 - `/exit` and `/quit` disconnect the browser view. `/clear` clears the visible
   transcript for the selected browser tab. The terminal session keeps running.
-- `/export [pretty|raw]` uses the browser download endpoint.
+- `/export [pretty|raw|debug]` uses the browser download endpoint.
 - Bare `/model`, `/tool`, and `/skill` open catalog-backed selectors. Applying a
   selection or typing those commands with arguments uses
   `POST /api/v1/agents/{id}/settings` for the selected browser agent. The terminal
@@ -223,6 +223,8 @@ In pretty exports, the **Show detailed tool events** checkbox reveals concise
 activity summaries beside each exchange; it is unchecked by default. Filenames
 are generated automatically; custom paths are no longer accepted.
 
-Downloads use `GET api/v1/export?mode=pretty` (or `raw`) through the existing
-remote access controls. The response is an HTML attachment with caching disabled.
+`/export debug` downloads a [JSON debug trace](interface.md#debug-exports) that can contain sensitive prompts, images, and tool output. Review it before sharing.
+
+Downloads use `GET api/v1/export?mode=pretty` (or `raw` or `debug`) through the existing
+remote access controls. The response is an HTML or JSON attachment with caching disabled.
 Browser exports do not write files in the host workspace.

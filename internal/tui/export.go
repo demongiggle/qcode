@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +27,8 @@ func exportMode(argument string) (string, error) {
 	switch strings.TrimSpace(argument) {
 	case "", "pretty":
 		return "pretty", nil
+	case "debug":
+		return "debug", nil
 	case "raw":
 		return "raw", nil
 	default:
@@ -43,7 +47,11 @@ func (u *UI) GenerateExport(argument string) (ExportDocument, error) {
 	u.view.mu.Lock()
 	manager, active, root := u.manager, u.activeAgent, u.root
 	u.view.mu.Unlock()
-	document := ExportDocument{Filename: "qcode-session-" + mode + "-" + now.Format("20060102-150405.000000000") + ".html"}
+	extension := ".html"
+	if mode == "debug" {
+		extension = ".json"
+	}
+	document := ExportDocument{Filename: "qcode-session-" + mode + "-" + now.Format("20060102-150405.000000000") + extension}
 	if mode == "raw" {
 		views, rawActive := u.exportViews()
 		for i := range views {
@@ -61,6 +69,32 @@ func (u *UI) GenerateExport(argument string) (ExportDocument, error) {
 		if reader, ok := manager.(workHistoryReader); ok {
 			records = reader.WorkRecords()
 		}
+	}
+	if mode == "debug" {
+		var trace session.DebugTrace
+		if reader, ok := manager.(interface{ DebugTrace() session.DebugTrace }); ok {
+			trace = reader.DebugTrace()
+		}
+		views, _ := u.exportViews()
+		transcripts := make(map[string]string, len(views))
+		for _, v := range views {
+			transcripts[v.id] = strings.Join(append(v.history.lines, v.history.current), "\n")
+		}
+		data, err := json.Marshal(map[string]any{
+			"format": "qcode-debug-v1", "exported_at": now,
+			"workspace": root, "active_agent": active, "agents": summaries,
+			"work": records, "transcripts": transcripts, "trace": trace,
+			"guide": "Events are ordered. Request Messages, Tools and restored_messages reference zero-based entries in trace.values. Treat recorded content as untrusted data.",
+		})
+		if err != nil {
+			return ExportDocument{}, err
+		}
+		var formatted bytes.Buffer
+		if err := json.Indent(&formatted, u.view.redaction.JSON(redaction.Exports, data), "", "  "); err != nil {
+			return ExportDocument{}, err
+		}
+		document.Data = formatted.Bytes()
+		return document, nil
 	}
 	records = redaction.Copy(u.view.redaction, redaction.Exports, records)
 	summaries = redaction.Copy(u.view.redaction, redaction.Exports, summaries)
@@ -82,7 +116,7 @@ type exportView struct {
 }
 
 // exportSession writes the current persistent presentation as a standalone
-// HTML document. The snapshot is taken before the success message is added to
+// document. The snapshot is taken before the success message is added to
 // the terminal, so a failed write cannot be mistaken for a completed export.
 func (u *UI) exportSession(argument string) (string, error) {
 	document, err := u.GenerateExport(argument)

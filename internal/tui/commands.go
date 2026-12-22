@@ -121,12 +121,13 @@ func init() {
 			aliasFor: "/quit",
 		},
 		{
-			name: "/export", usage: "/export [pretty|raw]", description: "Export conversations or the full transcript as HTML",
+			name: "/export", usage: "/export [pretty|raw|debug]", description: "Export conversation HTML or a JSON debug trace",
 			arguments: []helpArgument{
 				{name: "pretty", description: "Default: agent tabs with completed prompt/response pairs, oldest first."},
 				{name: "raw", description: "Full styled transcript, including tool activity and thinking."},
+				{name: "debug", description: "JSON of model requests, responses and tool results. Review sensitive data before sharing."},
 			},
-			examples: []string{"/export", "/export pretty", "/export raw"},
+			examples: []string{"/export", "/export pretty", "/export raw", "/export debug"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
 				path, err := u.exportSession(cmd.argument())
 				if err != nil {

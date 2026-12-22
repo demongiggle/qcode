@@ -89,7 +89,7 @@ func TestPrettyExportEmptyStates(t *testing.T) {
 func TestExportModesAndGeneratedFiles(t *testing.T) {
 	root := t.TempDir()
 	u := &UI{root: root, manager: &historyBrowserManager{records: []session.WorkRecord{{AgentID: "main", Status: "completed", Prompt: "Saved prompt", Response: "Saved response"}}}}
-	for _, mode := range []string{"", "pretty", "raw"} {
+	for _, mode := range []string{"", "pretty", "raw", "debug"} {
 		doc, err := u.GenerateExport(mode)
 		if err != nil {
 			t.Fatal(err)
@@ -98,7 +98,11 @@ func TestExportModesAndGeneratedFiles(t *testing.T) {
 		if expectedMode == "" {
 			expectedMode = "pretty"
 		}
-		if !strings.HasPrefix(doc.Filename, "qcode-session-"+expectedMode+"-") || filepath.Base(doc.Filename) != doc.Filename || !strings.HasSuffix(doc.Filename, ".html") {
+		extension := ".html"
+		if mode == "debug" {
+			extension = ".json"
+		}
+		if !strings.HasPrefix(doc.Filename, "qcode-session-"+expectedMode+"-") || filepath.Base(doc.Filename) != doc.Filename || !strings.HasSuffix(doc.Filename, extension) {
 			t.Fatalf("filename %q", doc.Filename)
 		}
 		if mode != "raw" && !bytes.Contains(doc.Data, []byte("Saved response")) {
