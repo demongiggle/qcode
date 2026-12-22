@@ -158,6 +158,9 @@ type Event struct {
 // WorkRecord retains one request independently of conversation compaction,
 // result-cache eviction, and closing an agent tab.
 type WorkRecord struct {
+	// HelperOnly keeps a helper's journal entry out of main's model context
+	// even after the helper changes folders or closes.
+	HelperOnly          bool            `json:"helper_only,omitempty"`
 	Source              string          `json:"source,omitempty"`
 	Actor               string          `json:"actor,omitempty"`
 	Steers              []SteeringInput `json:"steers,omitempty"`

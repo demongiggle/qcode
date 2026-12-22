@@ -2,8 +2,10 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 	"time"
 
@@ -415,6 +417,10 @@ func (u *UI) resumeSessionID(requestedID string) {
 	}
 	id := requestedID
 	if id == "" {
+		if u.sessionCatalog != nil {
+			u.browseSessions(false)
+			return
+		}
 		choices, err := p.List()
 		if err != nil {
 			u.view.PrintSystemMessage("Cannot list sessions: " + err.Error())
@@ -443,6 +449,19 @@ func (u *UI) resumeSessionID(requestedID string) {
 		}
 	} else {
 		if err := u.restoreSession(id); err != nil {
+			if errors.Is(err, os.ErrNotExist) && u.sessionCatalog != nil {
+				entries, lookupErr := u.sessionCatalog.ListForWorkspace(p.Current().Workspace, id)
+				switch {
+				case lookupErr != nil:
+					err = lookupErr
+				case len(entries) > 1:
+					err = fmt.Errorf("ambiguous session ID, use the /resume picker")
+				case len(entries) == 1 && entries[0].Linked:
+					if err = u.openSessionEntry(entries[0]); err == nil {
+						return
+					}
+				}
+			}
 			u.view.PrintSystemMessage("Cannot resume: " + err.Error())
 			return
 		}

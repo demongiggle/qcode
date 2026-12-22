@@ -64,7 +64,7 @@ func (c *InputController) attachImage(host inputHost, path string) {
 	host.RepaintActive()
 }
 
-func imagePath(text string) string {
+func inputPath(text string) string {
 	path := strings.TrimSpace(text)
 	if len(path) >= 2 && (path[0] == '"' || path[0] == '\'') && path[0] == path[len(path)-1] {
 		path = path[1 : len(path)-1]
@@ -80,7 +80,7 @@ func droppedImagePath(line, root string) bool {
 	if strings.ContainsAny(line, "\r\n\x00") {
 		return false
 	}
-	path := imagePath(line)
+	path := inputPath(line)
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
 		if !filepath.IsAbs(path) {

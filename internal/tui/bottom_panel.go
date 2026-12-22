@@ -11,6 +11,7 @@ import (
 // panelFields holds display values allowed by /statusline. The same model
 // toggle has always controlled both the model name and its provider.
 type panelFields struct {
+	workspaceSuffix                                                    string
 	provider, model, workspace, context, tokens, steps, mode, thinking string
 	remote, autoreview                                                 bool
 }
@@ -113,7 +114,11 @@ func (p panelFields) statusRow(width int, unicode, color bool) string {
 	divider := interfaceGlyph(unicode, "│", "|")
 	sep := panelStyle(" "+divider+" ", gray, color)
 	render := func() string {
-		return joinFields(sep, icon+provider, ws, ctx, steps, tokens)
+		label := ws
+		if ws != "" {
+			label += p.workspaceSuffix
+		}
+		return joinFields(sep, icon+provider, label, ctx, steps, tokens)
 	}
 	row := render()
 	if width <= 0 {

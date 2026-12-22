@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -156,4 +157,52 @@ func TestCatalogDeleteAllExceptKeepsExcludedAndValidates(t *testing.T) {
 	if entries, err := c.List(); err != nil || len(entries) != 1 || entries[0].ID != keep.ID {
 		t.Fatalf("catalog after DeleteAllExcept = %+v, %v", entries, err)
 	}
+}
+
+func TestWorkspacePickerIndexesRegistrationsAcrossTabs(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := NewCatalog(dir, nil, nil)
+	api, docs, temporary := t.TempDir(), t.TempDir(), t.TempDir()
+	snap, _ := store.New()
+	tab := func(paths ...string) SavedAgent {
+		state, _ := json.Marshal(map[string]any{"Tools": map[string]any{
+			"directories": paths, "cwd": temporary, "Grants": []string{temporary},
+		}})
+		return SavedAgent{State: state}
+	}
+	save := func(tabs ...SavedAgent) {
+		t.Helper()
+		snap.Agents = tabs
+		if _, err := snap.updateMetadata(Checkpoint{Agents: tabs}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(workspace string, want int) {
+		t.Helper()
+		entries, err := catalog.ListForWorkspace(workspace, "")
+		if err != nil || len(entries) != want {
+			t.Fatalf("workspace %q: %v, %v", workspace, entries, err)
+		}
+		if want > 0 && (entries[0].ID != snap.ID || entries[0].Workspace != snap.Workspace) {
+			t.Fatal("lost snapshot identity", entries[0])
+		}
+	}
+	save(tab(snap.Workspace, api), tab(api, docs))
+	check(snap.Workspace, 1)
+	check(api, 1)
+	check(docs, 1)
+	check(temporary, 0)
+	save(tab(snap.Workspace), tab(api, docs))
+	check(api, 1)
+	save(tab(snap.Workspace))
+	check(api, 0)
+	check(docs, 0)
+	check(snap.Workspace, 1)
 }

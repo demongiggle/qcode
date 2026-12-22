@@ -564,6 +564,7 @@ func (m *AgentManager) submitRequestLocked(input session.PromptSubmission, deadl
 		deadline: deadline, source: input.Source, actor: input.Actor,
 	}
 	req.journalIndex = m.recordQueued(req, s.summary)
+	m.work[req.journalIndex].HelperOnly = len(m.helperOnlyDirsLocked(id)) > 0
 	position := 0
 	if s.active == nil {
 		m.startRequestLocked(id, s, req)
@@ -835,7 +836,7 @@ func (m *AgentManager) RecordActivity(id string, event session.WorkActivity) {
 }
 
 func (m *AgentManager) RosterContext() string {
-	list := m.List()
+	list := m.modelRoster()
 	var lines []string
 	for _, item := range list {
 		if item.ID == "main" {

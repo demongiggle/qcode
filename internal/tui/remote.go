@@ -421,7 +421,8 @@ func (u *UI) remoteStatusBar() string {
 	u.view.mu.Lock()
 	defer u.view.mu.Unlock()
 	hidden := append([]string(nil), u.view.statuslineHidden...)
-	bar := statusBarWithStatuslineHidden(u.provider, u.model, u.view.redaction.Text(redaction.Remote, displayRoot(u.workingDirectory())), u.view.width, u.view.unicode, true, remote, hidden, webStatusModelColor, webStatusWorkspaceColor, u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel())
+	cwd, suffix := statusWorkspace(u.runner, u.root)
+	bar := statusBarWithDirectories(u.provider, u.model, u.view.redaction.Text(redaction.Remote, displayRoot(cwd)), suffix, u.view.width, u.view.unicode, true, remote, hidden, webStatusModelColor, webStatusWorkspaceColor, u.contextLabel(), u.usageLabel(), u.stepsLabel(), u.modeLabel(), u.thinkingLabel())
 	return u.autoreview.StatusPrefix(bar, u.view.unicode, true)
 }
 
@@ -445,7 +446,8 @@ func (u *UI) remoteAgentStatusBar(id, provider, model, cwd string) string {
 	}
 	u.view.mu.Lock()
 	defer u.view.mu.Unlock()
-	bar := statusBarWithStatuslineHidden(provider, model, u.view.redaction.Text(redaction.Remote, displayRoot(cwd)), u.view.width, u.view.unicode, true, remote, u.view.statuslineHidden, webStatusModelColor, webStatusWorkspaceColor, contextLabelFor(runner), usageLabelFor(runner, u.view.unicode), stepsLabelFor(runner), modeLabelFor(runner), thinkingLabelFor(runner))
+	cwd, suffix := statusWorkspace(runner, cwd)
+	bar := statusBarWithDirectories(provider, model, u.view.redaction.Text(redaction.Remote, displayRoot(cwd)), suffix, u.view.width, u.view.unicode, true, remote, u.view.statuslineHidden, webStatusModelColor, webStatusWorkspaceColor, contextLabelFor(runner), usageLabelFor(runner, u.view.unicode), stepsLabelFor(runner), modeLabelFor(runner), thinkingLabelFor(runner))
 	return u.autoreview.StatusPrefix(bar, u.view.unicode, true)
 }
 

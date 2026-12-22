@@ -25,8 +25,73 @@ The tab bar shows the available switch shortcuts when the row has room: Ctrl+Pag
 
 ## Working directories
 
-Every agent starts in the launch workspace (`--cwd`) and has the
-`change_directory` tool enabled by default:
+The launch workspace (`--cwd`) is the first registered directory. Each agent
+keeps its own ordered list and one active directory. You can use these
+commands from the terminal while that agent is idle.
+
+| Command | Effect |
+|---|---|
+| `/dirs` | Show numbered directories and mark the active one. |
+| `/dirs add ~/api` | Register a folder and keep the current directory active. |
+| `/dirs add ~/abc/de*` | Preview matching directories in sorted order. |
+| `/dirs remove 2` | Remove entry 2. Switch away first if it is active. |
+| `/dirs clear` | Keep only the active directory. |
+
+The terminal handles short requests such as `show working dirs`,
+`add this path: ~/api`, `add ~/api into working dir`,
+`add this ../foo folder to my working directory list`,
+`add working dirs: ~/api and ~/docs`, and
+`remove working dirs 2 and 3` locally. To remove several
+entries, use `/dirs remove 2 3`. If any number is invalid or active, the
+list stays unchanged.
+
+You can also ask the agent to include a folder as part of a task. For
+example, “Include the sibling project at ../foo in this session and
+compare its API with ours.” The agent can call `add_working_directory`
+to propose one existing folder at a time. Check the resolved path in
+that agent's terminal tab and type `y` to register it. Press Enter to
+decline. The active folder stays the same. You can disable this tool
+with `/tool`. It is unavailable in Plan mode, Skill Plan mode and
+one-shot runs.
+
+Entering a folder path by itself, adding several folders at once, or using
+a pattern opens a preview. Press Enter to add the matches or Esc
+to cancel. Use Page Up and Page Down for longer lists. Paths can contain
+spaces. Relative paths start at the active directory. qcode expands `~`,
+`*`, `?` and character classes such as `[a-c]` without running a shell.
+Symlinks resolve to their targets and duplicate paths appear once.
+
+### Search selected projects
+
+Start in one project and register only the others you need. For example,
+start in `android/frameworks/base` and use `/dirs add ../../packages/apps/Settings`.
+Registering the Android root would include all its descendants.
+
+With multiple registered directories, omitting the path in `search` or
+`list` covers those directories in registration order. Recursive results
+skip duplicate trees and use one page limit and offset. Results identify
+files relative to the active folder when possible. Use those paths directly
+with `read`, `edit`, or `write`. To narrow a search, specify a path. A dot
+selects just the active folder. A single registration keeps the original
+active-folder default.
+
+### Give a helper additional folders
+
+Start qcode in `~/Foo`, create a helper with `/agent new` and select its tab.
+Run `/dirs add ~/Bar` there. Now a default search in main covers Foo and a
+default search in the helper covers Foo and Bar. Main can draft a skeleton
+in Foo and ask the helper to complete it using material in Bar.
+
+This is soft isolation. Main receives the helper's explicit reply and
+shared file changes. Work done with extra folders stays out of main's
+history search. Both agents keep their usual tools and permissions.
+See [working directory privacy](trust-model.md#working-directory-privacy)
+for the limits.
+
+### Switch the active folder
+
+To change the active directory, ask the agent to switch folders.
+The `change_directory` tool is enabled by default.
 
 ```json
 {"path":"packages/server"}
@@ -38,12 +103,13 @@ to their canonical absolute destination, which the tool returns. Invalid paths,
 denied access, and cancelled switches leave the agent's directory unchanged.
 Use `/tool` to disable the tool; Plan and Skill Plan modes exclude it.
 
-Relative read, write, edit, list, search, image, and shell operations use this
-directory. A shell command's `cd` affects only that command, so use
+Explicit relative paths and shell commands use this directory. A shell command's `cd` affects only that command, so use
 `change_directory` to select a directory for later calls. Other agents and the
 qcode process keep their own directories. The terminal and browser status lines
-update during the task and show the selected tab's directory; `list_agents` and
-the bounded roster also include each agent's `cwd`.
+show the selected tab's active path followed by the number of other folders,
+such as `~/api +2`. Switching preserves registration order. An unregistered
+destination appears at the end of the list until you leave it. Use
+`/dirs add .` to keep it. The roster and `list_agents` omit working paths and task details for helpers with extra folders.
 
 With sandboxing, switching outside an agent's approved directories uses the
 existing directory approval flow. An existing grant needs no new approval, and
@@ -51,7 +117,7 @@ a switch never silently grants access. Without sandboxing, `read`, `list`,
 `search`, and `view_image` can inspect paths outside the current directory using
 absolute or parent-relative paths, subject to operating-system permissions.
 Agents can also switch outside the launch workspace; `write` and `edit` remain
-lexically confined to the selected directory, with one Unix exception
+lexically confined to the active directory and, when several are registered, the registered roots, with one Unix exception
 unsandboxed: an absolute filename directly under `/tmp` (an owned regular
 file with one link; new files are `0600`). See the [trust model](trust-model.md#without-the-sandbox).
 
@@ -82,12 +148,19 @@ existing worktree with `change_directory`. Changed files are recorded relative
 to the launch workspace when contained there, and as absolute paths otherwise,
 so matching filenames in different worktrees stay distinguishable.
 
-`/resume` restores each saved directory after its grants. Legacy snapshots start
-in the launch workspace. Missing, invalid, or unauthorized saved directories
-fall back to launch with a warning; resume never asks for additional access.
-`/new` resets the active agent to launch and clears its additional grants. Session
-storage, skill discovery, and selected workspace skills stay tied to the launch
-workspace through all directory changes.
+A session started in `~/app` with `~/api` registered appears in the terminal
+`/resume` picker from either folder. Both entries open the same session in its
+original launch workspace. The picker includes registrations from all saved
+tabs. Removing a folder from the last tab that lists it removes that link on
+the next save. The original workspace always lists its own sessions.
+`/sessions` shows each session once.
+
+Resume restores grants first, skips unavailable registrations with a warning,
+and falls back to the launch workspace if the active directory is unavailable.
+An older session starts with its saved working directory or, if absent, the
+launch workspace. `/new` resets the active agent to the launch workspace and
+clears its additional grants. Skill discovery, selected workspace skills, and
+session storage stay tied to the launch workspace.
 
 The active agent's latest received prompt stays directly beneath the tabs in both
 the terminal and remote browser. A bold `✦`
@@ -120,7 +193,7 @@ The main agent receives seven orchestrator tools that sub-agents do not have:
 | `create_agent` | Creates a new agent session and optionally queues its first task asynchronously |
 | `delegate_task` | Queues focused work in another agent asynchronously |
 | `close_agent` | Closes one helper, cancelling pending and active work asynchronously |
-| `search_agent_work` | Searches the full session work journal, including closed agents |
+| `search_agent_work` | Searches shared work, including closed agents |
 | `consult_agents` | Asks selected agents questions concurrently and waits for their specific replies within a deadline |
 
 Main calls `list_allow_agent_models` before creating children. The tool returns entries across providers with availability and target thinking capabilities. With a nonempty roster, pass an available `provider` and `model` pair from it: smart for hard reasoning, balanced for routine work, cheap for mechanical work. Main chooses `thinking_level` from that row, or omits it for the target default. An explicit invalid level creates no child. If every curated choice is unavailable, report the problem. An empty roster inherits main’s current provider/model; role filtering never relaxes a nonempty roster.
@@ -130,7 +203,7 @@ an optional `task` to `create_agent`, or can call `create_agent` first and use
 the returned agent ID in a subsequent `delegate_task` call. If `model` is
 omitted, the new agent uses the main agent's current model. If `thinking_level` is
 omitted, the new agent uses the provider default. Agents created this way inherit the main agent's
-current provider/endpoint, tool enablement, selected skills, approved directory grants, working directory, and
+current provider/endpoint, tool enablement, selected skills, approved directory grants, a copy of the registered directories, the active directory, and
 maximum step setting; their conversation and main-only orchestration tools stay
 separate. The interactive `/agent` command remains available when the user wants to
 create or switch agent tabs directly.
@@ -142,11 +215,11 @@ agent without a task allows the current run to continue. If an
 optional `create_agent.task` cannot be queued, the agent remains available and
 idle so the main agent can retry with `delegate_task`.
 
-`close_agent` requires one string `agent_id`. It is available only to main in normal execution mode, and cannot close main. It returns either `closed` or `closure accepted; cancellation pending`, with the target ID, without ending main's turn. Main can close several helpers in successive calls or continue working. The tool does not ask for confirmation; manual `/agent close` retains its confirmation and `--yes` option. Closed helpers' recorded findings remain searchable and exportable.
+`close_agent` requires one string `agent_id`. It is available only to main in normal execution mode, and cannot close main. It returns either `closed` or `closure accepted; cancellation pending`, with the target ID, without ending main's turn. Main can close several helpers in successive calls or continue working. The tool does not ask for confirmation; manual `/agent close` retains its confirmation and `--yes` option. Closed helpers' shared findings remain searchable and exportable.
 
 ### Previous work and consultations
 
-Before each new main-agent task, qcode searches non-main agents' tasks in the session's
+Before each new main-agent task, qcode searches shared helper tasks in the session's
 work journal and adds relevant excerpts to temporary request context. The main
 agent is instructed to choose related available agents and call `consult_agents`
 with a focused question for each before continuing. Selection is made by the
@@ -204,7 +277,11 @@ pending requests are never silently resubmitted.
 
 ### Roster injection
 
-On every model request, qcode supplies the active agent's current directory and builds a bounded summary of every non-main agent—ID, name, model, status, working directory, current task, last outcome (truncated to 100 bytes), changed files, and errors. This roster is capped at **2 KB** and appended to the system message for that single request only. It is never stored in conversation history; it is recomputed fresh each turn.
+Each model request includes the active agent’s working directories. Main
+also gets a roster of helpers, capped at 2 KB and rebuilt each turn.
+For helpers with extra folders, the roster includes only the agent ID,
+name, model and status. For other helpers it can also include the working
+directory, task, outcome, changed files and errors.
 
 ### Handoff knowledge transfer
 

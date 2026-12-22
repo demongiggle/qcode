@@ -58,18 +58,39 @@ func (c *Catalog) workspaceKeys() ([]string, error) {
 }
 
 func (c *Catalog) List() ([]Entry, error) {
+	return c.list("", "")
+}
+
+// ListForWorkspace includes sessions owned by this canonical workspace and
+// sessions that registered it, always using the original store for actions.
+func (c *Catalog) ListForWorkspace(workspace, requestedID string) ([]Entry, error) {
+	if requestedID != "" && !validID(requestedID) {
+		return nil, fmt.Errorf("invalid session ID")
+	}
+	return c.list(workspaceKey(workspace), requestedID)
+}
+
+func (c *Catalog) list(targetKey, requestedID string) ([]Entry, error) {
 	keys, err := c.workspaceKeys()
 	if err != nil {
 		return nil, err
 	}
 	var entries []Entry
 	for _, key := range keys {
-		store, err := c.store(key)
-		if err != nil {
-			return nil, err
+		filter := targetKey
+		if key == targetKey {
+			filter = ""
 		}
-		batch, err := store.List()
+		store, err := c.store(key)
+		var batch []Entry
+		if err == nil {
+			batch, err = store.list(filter, requestedID)
+		}
 		if err != nil {
+			// An unrelated unreadable workspace must not break local resume.
+			if filter != "" && (errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrNotExist)) {
+				continue
+			}
 			return nil, err
 		}
 		entries = append(entries, batch...)

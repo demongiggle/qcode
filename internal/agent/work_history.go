@@ -50,7 +50,7 @@ func (m *AgentManager) AgentKnowledge(agentID string) string {
 	return ""
 }
 
-// SearchWork searches every retained task, including closed agents and records
+// SearchWork searches shared tasks, including closed agents and records
 // evicted from the in-memory result cache. Only excerpts enter model context.
 func (m *AgentManager) SearchWork(query, agentID string, offset int) WorkSearch {
 	m.mu.RLock()
@@ -87,7 +87,7 @@ func (m *workJournal) matchWorkLocked(query, agentID string) []int {
 	type scored struct{ index, score int }
 	var matches []scored
 	for i, work := range m.work {
-		if work.AgentID == "main" || agentID != "" && work.AgentID != agentID {
+		if work.HelperOnly || work.AgentID == "main" || agentID != "" && work.AgentID != agentID {
 			continue
 		}
 		text := strings.ToLower(steeredPrompt(work) + "\n" + work.Response + "\n" + strings.Join(work.ChangedFiles, " ") + "\n" + work.AgentName)
@@ -153,7 +153,7 @@ func (m *AgentManager) workMatchLocked(index int, query string) WorkMatch {
 }
 
 // TaskContext is computed once before each new main request, on the agent's
-// owning goroutine. It searches the full journal and suggests one best match
+// owning goroutine. It searches the shared journal and suggests one best match
 // per agent, with pagination available through search_agent_work.
 func (t *managedToolset) TaskContext(query string) string {
 	if !t.main {

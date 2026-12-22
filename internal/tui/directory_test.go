@@ -106,8 +106,9 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 			t.Fatal("terminal did not update cwd during task", frame)
 		}
 	}
-	if !strings.Contains(u.RemotePresentation().StatusBar, mainDir) {
-		t.Fatal("browser did not update cwd")
+	u.handleSubmittedLine(t.Context(), "/dirs clear")
+	if !strings.Contains(u.RemotePresentation().StatusBar, mainDir+" +1") {
+		t.Fatal("browser lost the launch folder during an active task")
 	}
 	if summary, err := host.Summary("main"); err != nil || summary.Cwd != mainDir {
 		t.Fatalf("host summary cwd = %+v, err = %v", summary, err)
@@ -129,7 +130,7 @@ func TestWorkingDirectoryPresentationDuringTaskAndTabSwitch(t *testing.T) {
 		if view.ID == worker.ID {
 			want = workerDir
 		}
-		if view.Cwd != want || !strings.Contains(view.StatusBar, want) || view.Status != string(session.StatusRunning) {
+		if view.Cwd != want || !strings.Contains(view.StatusBar, want+" +1") || view.Status != string(session.StatusRunning) {
 			t.Fatalf("wrong browser view: %+v", view)
 		}
 		if strings.Contains(strings.Join(view.Lines, "\n"), "Completed in") {

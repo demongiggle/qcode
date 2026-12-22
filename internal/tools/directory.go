@@ -44,17 +44,35 @@ func (r *Registry) ValidateWorkingDirectory(ctx context.Context, path string) (s
 			return "", err
 		}
 	}
-	file, err := r.openFile(canonical, os.O_RDONLY, 0)
-	if err != nil {
-		return "", err
-	}
-	if err := file.Close(); err != nil {
+	if err := r.checkDirectoryAccess(canonical); err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return canonical, nil
+}
+
+func (r *Registry) checkDirectoryAccess(canonical string) error {
+	file, err := r.openFile(canonical, os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+// Recheck a canonical path using only existing grants. Never prompt on
+// restore or while committing a previously approved set of directories.
+func (r *Registry) accessibleDirectory(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil || canonical != path {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir() && r.checkDirectoryAccess(path) == nil
 }
 
 func (r *Registry) ChangeWorkingDirectory(ctx context.Context, path string) (string, error) {

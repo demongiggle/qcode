@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,7 +38,8 @@ type Registry struct {
 	mcp                   *mcpclient.Manager
 	web                   *webTools
 	root                  string
-	cwd                   string // guarded by grantMu; root is the immutable launch workspace
+	cwd                   string   // guarded by grantMu; root is the immutable launch workspace
+	directories           []string // ordered registrations, guarded by grantMu
 	schemas               []llm.Tool
 	handlers              map[string]Handler
 	sandbox               *sandboxState
@@ -54,7 +56,7 @@ type Registry struct {
 
 // DirectoryApprover asks the interactive host to approve an additional
 // writable directory. selected is ignored when approved is false.
-type DirectoryApprover func(ctx context.Context, requested, proposed string) (selected string, approved bool, err error)
+type DirectoryApprover = func(ctx context.Context, requested, proposed string) (selected string, approved bool, err error)
 
 func New(root string) (*Registry, error) {
 	return NewWithOptions(root, Options{})
@@ -174,10 +176,7 @@ func (r *Registry) SetDirectoryApprover(approver DirectoryApprover) { r.approver
 // ResetSession resets the directory to launch, removes session grants, and
 // restores tool defaults. Web tools start enabled unless a sandbox is active.
 func (r *Registry) ResetSession() {
-	r.grantMu.Lock()
-	r.grants = []string{r.root}
-	r.cwd = r.root
-	r.grantMu.Unlock()
+	r.resetDirectories()
 	disabled := map[string]bool{}
 	if r.sandbox != nil {
 		disabled["web_fetch"] = true
@@ -462,21 +461,10 @@ func (r *Registry) resolveFor(ctx context.Context, name string) (string, error) 
 
 func (r *Registry) resolveForWrite(ctx context.Context, name string) (string, error) {
 	path, err := r.resolveFor(ctx, name)
-	if err != nil || r.sandbox != nil {
+	if err != nil || r.sandbox != nil || r.writableDirectory(path) || (name == path && directTempPath(path)) {
 		return path, err
 	}
-	cwd := r.WorkingDirectory()
-	rel, err := filepath.Rel(cwd, path)
-	if err != nil {
-		return "", err
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		if name == path && directTempPath(path) {
-			return path, nil
-		}
-		return "", fmt.Errorf("path %q is outside workspace %q", name, cwd)
-	}
-	return path, nil
+	return "", fmt.Errorf("path %q is outside workspace %q", name, r.WorkingDirectory())
 }
 
 func (r *Registry) authorizePath(ctx context.Context, path string) (string, error) {
@@ -843,7 +831,7 @@ func (r *Registry) list(ctx context.Context, arguments json.RawMessage) (string,
 	return r.listFiles(ctx, path, args, nil)
 }
 
-func (r *Registry) listAt(ctx context.Context, path string, expected os.FileInfo) (string, error) {
+func (r *Registry) listAt(ctx context.Context, path, relativeTo string, expected os.FileInfo) (string, error) {
 	directory, err := r.openReadTarget(path, expected)
 	if err != nil {
 		return "", err
@@ -859,6 +847,9 @@ func (r *Registry) listAt(ctx context.Context, path string, expected os.FileInfo
 			return "", err
 		}
 		name := entry.Name()
+		if relativeTo != "" {
+			name = filepath.ToSlash(resultPath(relativeTo, filepath.Join(path, name)))
+		}
 		if entry.IsDir() {
 			name += "/"
 		}
@@ -905,102 +896,108 @@ func (r *Registry) searchAt(ctx context.Context, cwd, path string, args searchAr
 	var matches []string
 	seen, size, skipped := 0, 0, 0
 	more := false
-	err := filepath.WalkDir(path, func(file string, entry fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if file == path && expected != nil {
-			if walkErr != nil {
-				return walkErr
-			}
-			info, err := entry.Info()
-			if err != nil || !os.SameFile(expected, info) {
-				return errors.New("search target changed after authorization")
-			}
-		}
-		if walkErr != nil {
-			skipped++
-			return nil
-		}
-		if entry.IsDir() {
-			if file != path && args.skipDir(entry.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !args.matches(entry.Name()) {
-			return nil
-		}
-		info, infoErr := entry.Info()
-		if infoErr != nil || !info.Mode().IsRegular() {
-			skipped++
-			return nil
-		}
-		var target os.FileInfo
-		if file == path {
-			target = expected
-		}
-		input, readErr := r.openReadTarget(file, target)
-		if readErr != nil {
-			if target != nil {
-				return readErr
-			}
-			skipped++
-			return nil
-		}
-		defer input.Close()
-		scanner := textScanner(input)
-		number := 0
-		var window searchWindow
-		rel, _ := filepath.Rel(cwd, file)
-		for scanner.Scan() {
-			number++
+	roots := r.inspectionRoots(args.Path, path)
+	for _, path := range roots {
+		err := filepath.WalkDir(path, func(file string, entry fs.DirEntry, walkErr error) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			line := scanner.Text()
-			if strings.IndexByte(line, 0) >= 0 {
+			if file == path && expected != nil {
+				if walkErr != nil {
+					return walkErr
+				}
+				info, err := entry.Info()
+				if err != nil || !os.SameFile(expected, info) {
+					return errors.New("search target changed after authorization")
+				}
+			}
+			if walkErr != nil {
 				skipped++
 				return nil
 			}
-			hit := re.MatchString(line)
-			if args.ContextLines > 0 {
-				if hit {
-					seen++
+			if entry.IsDir() {
+				if file != path && (args.skipDir(entry.Name()) || slices.Contains(roots, file)) {
+					return filepath.SkipDir
 				}
-				if !page.add(&window, args, rel, number, line, hit && seen > args.Offset) {
-					return fs.SkipAll
-				}
-				continue
+				return nil
 			}
-			if hit {
-				seen++
-				if seen <= args.Offset {
+			if !args.matches(entry.Name()) {
+				return nil
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil || !info.Mode().IsRegular() {
+				skipped++
+				return nil
+			}
+			var target os.FileInfo
+			if file == path {
+				target = expected
+			}
+			input, readErr := r.openReadTarget(file, target)
+			if readErr != nil {
+				if target != nil {
+					return readErr
+				}
+				skipped++
+				return nil
+			}
+			defer input.Close()
+			scanner := textScanner(input)
+			number := 0
+			var window searchWindow
+			rel := resultPath(cwd, file)
+			for scanner.Scan() {
+				number++
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				line := scanner.Text()
+				if strings.IndexByte(line, 0) >= 0 {
+					skipped++
+					return nil
+				}
+				hit := re.MatchString(line)
+				if args.ContextLines > 0 {
+					if hit {
+						seen++
+					}
+					if !page.add(&window, args, rel, number, line, hit && seen > args.Offset) {
+						return fs.SkipAll
+					}
 					continue
 				}
+				if hit {
+					seen++
+					if seen <= args.Offset {
+						continue
+					}
 
-				if len(line) > 2048 {
-					line = "[matching line text omitted: exceeds 2048 bytes; use read or shell for a bounded excerpt]"
+					if len(line) > 2048 {
+						line = "[matching line text omitted: exceeds 2048 bytes; use read or shell for a bounded excerpt]"
+					}
+					match := rel + ":" + strconv.Itoa(number) + ":" + line
+					if len(matches) >= args.MaxResults || size+len(match)+1 > maxOutput-512 {
+						more = true
+						return fs.SkipAll
+					}
+					matches = append(matches, match)
+					size += len(match) + 1
 				}
-				match := rel + ":" + strconv.Itoa(number) + ":" + line
-				if len(matches) >= args.MaxResults || size+len(match)+1 > maxOutput-512 {
-					more = true
-					return fs.SkipAll
-				}
-				matches = append(matches, match)
-				size += len(match) + 1
 			}
+			if page.more {
+				return fs.SkipAll
+			}
+			if scanner.Err() != nil {
+				skipped++
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
 		}
-		if page.more {
-			return fs.SkipAll
+		if more || page.more {
+			break
 		}
-		if scanner.Err() != nil {
-			skipped++
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
 	}
 	count := len(matches)
 	if args.ContextLines > 0 {

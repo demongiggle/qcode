@@ -346,7 +346,7 @@ func (a *Agent) enabledSchemas() []llm.Tool {
 
 func (a *Agent) executeDetailed(ctx context.Context, call llm.ToolCall) (result llm.ToolResult, err error) {
 	defer func() {
-		if err == nil && call.Name == "change_directory" {
+		if err == nil && (call.Name == "change_directory" || call.Name == "add_working_directory") {
 			a.directoryChanged()
 		}
 	}()

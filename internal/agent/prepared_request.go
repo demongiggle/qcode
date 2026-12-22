@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -201,11 +202,10 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 			restoredPositions = append(restoredPositions, strconv.Itoa(i))
 		}
 	}
-	cwd := a.WorkingDirectory()
-	var fields chatGPTContextFields
-	if cwd != "" {
-		fields.cwd = "\n\nCurrent agent working directory: " + strconv.Quote(cwd)
-	}
+	cwd, dirs := a.WorkingDirectories()
+	tools := a.enabledSchemas()
+	canAddDirectory := slices.ContainsFunc(tools, func(t llm.Tool) bool { return t.Name == "add_working_directory" })
+	fields := chatGPTContextFields{cwd: directoryContext(cwd, dirs, canAddDirectory)}
 	if dynamic != "" {
 		fields.dynamic = "\n\nAdditional context: " + trust.Wrap("request_context", dynamic)
 	}
@@ -217,7 +217,6 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 		restored = fmt.Sprintf(prompt.RestoredHistoryReference, strings.Join(restoredPositions, ", "))
 	}
 
-	tools := a.enabledSchemas()
 	toolsCopy := append([]llm.Tool(nil), tools...)
 	notice := a.questionBudgetNotice()
 	recovery := ""
@@ -280,7 +279,7 @@ func (a *Agent) prepareNormalRequest(ctx context.Context, recoveryInstruction st
 	if len(messages) > 0 {
 		systemContent = messages[0].Content
 	}
-	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, cwd, dynamic, a.taskContext, notice, recovery, skillSection)
+	prefixHash := hashRequestPrefix(systemContent, toolsHash, backend, a.model, a.thinking, mode, fields.cwd, dynamic, a.taskContext, notice, recovery, skillSection)
 	request := llm.Request{
 		Model: a.model, Thinking: a.thinking, Messages: messages, Tools: toolsCopy,
 		Responses: &llm.ResponsesOptions{

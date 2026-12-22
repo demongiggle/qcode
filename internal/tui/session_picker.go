@@ -96,23 +96,15 @@ func (u *UI) selectSession(entries []session.Entry) (string, bool, error) {
 	return u.pickSession(entries, nil)
 }
 
-// sessionPickerSize reports the embedded command view size under the view lock.
-func (u *UI) sessionPickerSize() func() (int, int) {
-	return func() (int, int) {
-		u.view.mu.Lock()
-		defer u.view.mu.Unlock()
-		return u.view.width, u.termView().CommandViewHeightLocked()
-	}
+// commandViewSize reports the area available for an embedded selector.
+func (u *UI) commandViewSize() (int, int) {
+	u.view.mu.Lock()
+	defer u.view.mu.Unlock()
+	return u.view.width, u.termView().CommandViewHeightLocked()
 }
 
 func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (string, bool, error) {
-	size := u.sessionPickerSize()
-	width, height := size()
-	if width < 1 || height < 2 {
-		return "", false, fmt.Errorf("enlarge the terminal to select a session")
-	}
-	options := sessionPickerOptions{visible: maxSessionListRows, width: width, height: height,
-		color: ColorEnabled(u.view.out), unicode: u.view.unicode, policy: u.view.redaction, size: size, accept: accept}
+	options := sessionPickerOptions{accept: accept}
 	if p := u.persistence; p != nil {
 		options.rename = p.store.Rename
 		options.setPinned = p.store.SetPinned
@@ -120,15 +112,11 @@ func (u *UI) pickSession(entries []session.Entry, accept func(string) error) (st
 		options.deleteAllSessions = u.deleteAllSessions
 		options.refresh = p.List
 	}
-	return runSessionPicker(u.inputController.Reader(), sessionPickerWriter{u}, entries, options)
+	return u.pickCatalogSession(entries, options)
 }
 
-// pickGlobalSession runs the cross-workspace manager picker in the embedded
-// command view. The caller supplies the catalog callbacks; this fills in the
-// view-derived presentation fields shared with pickSession.
-func (u *UI) pickGlobalSession(entries []session.Entry, options sessionPickerOptions) (string, bool, error) {
-	size := u.sessionPickerSize()
-	width, height := size()
+func (u *UI) pickCatalogSession(entries []session.Entry, options sessionPickerOptions) (string, bool, error) {
+	width, height := u.commandViewSize()
 	if width < 1 || height < 2 {
 		return "", false, fmt.Errorf("enlarge the terminal to select a session")
 	}
@@ -137,8 +125,7 @@ func (u *UI) pickGlobalSession(entries []session.Entry, options sessionPickerOpt
 	options.color = ColorEnabled(u.view.out)
 	options.unicode = u.view.unicode
 	options.policy = u.view.redaction
-	options.size = size
-	options.manager = true
+	options.size = u.commandViewSize
 	return runSessionPicker(u.inputController.Reader(), sessionPickerWriter{u}, entries, options)
 }
 
@@ -274,7 +261,7 @@ func runSessionPicker(in io.Reader, out io.Writer, entries []session.Entry, opti
 		case sessionPickerList:
 			switch key {
 			case "\x04": // Ctrl+D opens bulk deletion without changing the filter.
-				if len(p.entries) > 0 && options.deleteAllSessions != nil {
+				if p.bulkDeleteCount() > 0 && options.deleteAllSessions != nil {
 					p.mode, p.confirmation, p.message = sessionPickerDeleteAll, 0, ""
 				}
 			case "\x18": // Ctrl+X marks a session while keeping Space available for search.
@@ -449,6 +436,16 @@ func (p *sessionPicker) editKey(key string) {
 	}
 }
 
+func (p *sessionPicker) bulkDeleteCount() int {
+	count := 0
+	for _, entry := range p.entries {
+		if !entry.Linked {
+			count++
+		}
+	}
+	return count
+}
+
 func (p *sessionPicker) render(options sessionPickerOptions, width, height int) ([]string, int) {
 	lines := make([]string, height)
 	global := options.global()
@@ -483,7 +480,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		if p.mode == sessionPickerActions {
 			lines[0] = "> " + sessionActions(entry)[p.action]
 		} else if p.mode == sessionPickerDeleteAll {
-			lines[0] = "> " + []string{"Cancel", "Delete all"}[p.confirmation] + fmt.Sprintf(" | Delete all %d saved sessions?", len(p.entries))
+			lines[0] = "> " + []string{"Cancel", "Delete all"}[p.confirmation] + fmt.Sprintf(" | Delete all %d saved sessions?", p.bulkDeleteCount())
 		} else if p.mode == sessionPickerDeleteSelected {
 			lines[0] = "> " + []string{"Cancel", "Delete marked"}[p.confirmation] + fmt.Sprintf(" | Delete %d marked sessions?", len(p.marked))
 		} else if p.mode == sessionPickerDelete {
@@ -518,7 +515,7 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 	available := height - headers - footerRows - errorRows
 	visible := min(max(1, options.visible), maxSessionListRows, max(1, len(p.matches)), available)
 	if p.mode == sessionPickerList {
-		showWorkspace := global && len(p.matches) > 0 && available > 1
+		showWorkspace := (global || entry.Linked) && len(p.matches) > 0 && available > 1
 		if showWorkspace {
 			visible = min(visible, available-1)
 		}
@@ -573,13 +570,20 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		if entry.Current {
 			warnings[0] = "All tabs, drafts, and conversation history will be cleared."
 		}
+		if entry.Linked {
+			warnings[0] = "Delete the shared session from all directories?"
+		}
 		if p.mode == sessionPickerDeleteAll {
 			scope := "in this workspace"
 			if global {
 				scope = "across all workspaces"
 			}
-			lines[0] = fmt.Sprintf("Delete all sessions | %d saved sessions %s", len(p.entries), scope)
+			count := p.bulkDeleteCount()
+			lines[0] = fmt.Sprintf("Delete all sessions | %d saved sessions %s", count, scope)
 			warnings = []string{"Every saved snapshot, custom name, and pin will be deleted, including sessions hidden by the filter."}
+			if count != len(p.entries) {
+				warnings = []string{"Sessions saved in other workspaces will be kept. The filter does not limit deletion."}
+			}
 			choices[1] = "Delete all"
 			for _, listed := range p.entries {
 				if listed.Current {

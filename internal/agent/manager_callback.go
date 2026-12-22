@@ -76,7 +76,21 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 		})
 		return
 	}
-	callbackText := formatDelegationCallback(completed.targetID, completed.id, status, completed.prompt, response, errText, files)
+	task := completed.prompt
+	if extra := m.helperOnlyDirsLocked(completed.targetID); len(extra) > 0 {
+		response = sharedReply(response, extra)
+		task, errText = "", ""
+		parent := main.runner.directorySettings().(directorySelection)
+		helper := m.sessions[completed.targetID].runner.directorySettings().(directorySelection)
+		var shared []string
+		for _, file := range files {
+			if parent.IncludesChangedFile(file) && helper.IncludesChangedFile(file) {
+				shared = append(shared, file)
+			}
+		}
+		files = shared
+	}
+	callbackText := formatDelegationCallback(completed.targetID, completed.id, status, task, response, errText, files)
 	// Coalesce into the last pending callback so a burst of completions
 	// produces one main wakeup instead of one queue entry per sub-agent.
 	for i := len(main.queue) - 1; i >= 0; i-- {

@@ -149,6 +149,10 @@ func ManageSavedSessions(in, out *os.File, catalog *session.Catalog, policy *red
 // /resume. Same-workspace sessions restore in place; another workspace's
 // session exits the UI so the process can rebuild it there.
 func (u *UI) manageSessions() commandResult {
+	return u.browseSessions(true)
+}
+
+func (u *UI) browseSessions(global bool) commandResult {
 	if u.persistence == nil || u.sessionCatalog == nil {
 		u.view.PrintSystemMessage("Session management is unavailable.")
 		return commandHandled
@@ -161,7 +165,13 @@ func (u *UI) manageSessions() commandResult {
 	}
 	var byKey map[string]session.Entry
 	refresh := func() ([]session.Entry, error) {
-		entries, err := catalog.List()
+		var entries []session.Entry
+		var err error
+		if global {
+			entries, err = catalog.List()
+		} else {
+			entries, err = catalog.ListForWorkspace(u.persistence.Current().Workspace, "")
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +191,11 @@ func (u *UI) manageSessions() commandResult {
 		return commandHandled
 	}
 	if len(entries) == 0 {
-		u.view.PrintSystemMessage("No saved sessions.")
+		if global {
+			u.view.PrintSystemMessage("No saved sessions.")
+		} else {
+			u.view.PrintSystemMessage("No saved sessions for this workspace.")
+		}
 		return commandHandled
 	}
 	options := sessionPickerOptions{
@@ -248,35 +262,16 @@ func (u *UI) manageSessions() commandResult {
 			})
 			return err
 		},
-		accept: func(key string) error {
-			entry := byKey[key]
-			if entry.Problem != "" {
-				return fmt.Errorf("%s", entry.Problem)
-			}
-			if err := validateSavedSessionWorkspace(entry); err != nil {
-				return err
-			}
-			if isCurrent(entry) {
-				return nil
-			}
-			cur := u.persistence.Current()
-			if entry.Workspace == cur.Workspace {
-				return u.restoreSession(entry.ID)
-			}
-			if busy := u.persistence.BusyAgent(); busy != "" {
-				return fmt.Errorf("finish or cancel busy agent %s before switching sessions", busy)
-			}
-			u.sessionSwitch = &SavedSessionSelection{
-				Workspace: entry.Workspace,
-				id:        entry.ID,
-				input:     u.inputController.Reader(),
-			}
-			return nil
-		},
+		accept: func(key string) error { return u.openSessionEntry(byKey[key]) },
+	}
+	if !global {
+		// Bulk deletion stays scoped to sessions owned by this workspace.
+		options.deleteAllSessions = u.deleteAllSessions
+		options.deleteSelected = nil
 	}
 	var pickerErr error
 	_ = u.inputCtrl().RunRawSelector(func(*interruptReader) error {
-		_, _, pickerErr = u.pickGlobalSession(entries, options)
+		_, _, pickerErr = u.pickCatalogSession(entries, options)
 		return nil
 	})
 	u.termView().RepaintActive()
@@ -293,4 +288,28 @@ func (u *UI) manageSessions() commandResult {
 		}
 	}
 	return commandHandled
+}
+
+// Sessions have one owning workspace, even when found through another
+// registered directory. Use the same handoff for /resume and /sessions.
+func (u *UI) openSessionEntry(entry session.Entry) error {
+	if entry.Problem != "" {
+		return errors.New(entry.Problem)
+	}
+	if err := validateSavedSessionWorkspace(entry); err != nil {
+		return err
+	}
+	cur := u.persistence.Current()
+	if entry.Workspace == cur.Workspace {
+		return u.restoreSession(entry.ID)
+	}
+	if busy := u.persistence.BusyAgent(); busy != "" {
+		return fmt.Errorf("finish or cancel busy agent %s before switching sessions", busy)
+	}
+	u.sessionSwitch = &SavedSessionSelection{
+		Workspace: entry.Workspace,
+		id:        entry.ID,
+		input:     u.inputController.Reader(),
+	}
+	return nil
 }

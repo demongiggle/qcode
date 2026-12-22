@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +25,9 @@ type SavedAgent struct {
 }
 
 type Snapshot struct {
+	// Keep this optional lookup field first so /resume can skip unrelated
+	// workspaces without reading their conversation payloads.
+	DirectoryKeys          []string `json:",omitempty"`
 	Version                int
 	ID, Workspace, Preview string
 	Created, Saved, Left   time.Time
@@ -47,6 +51,7 @@ type Entry struct {
 	Metadata
 	WorkspaceKey    string
 	Current         bool
+	Linked          bool // /resume entry owned by a different workspace
 	Problem         string
 	MetadataProblem string
 }
@@ -367,6 +372,7 @@ func ResumeTime(s Snapshot) time.Time {
 // array element decodes into a zero-size value, so no agent state, terminal
 // history, or journal payload is ever materialized.
 type listHeader struct {
+	DirectoryKeys          []string
 	Version                int
 	ID, Workspace, Preview string
 	Created, Saved, Left   time.Time
@@ -391,14 +397,15 @@ func (s *Store) loadListHeader(id string) (Snapshot, int, error) {
 		return Snapshot{}, 0, fmt.Errorf("incompatible session snapshot %s", id)
 	}
 	snap := Snapshot{
-		Version:   header.Version,
-		ID:        header.ID,
-		Workspace: header.Workspace,
-		Preview:   header.Preview,
-		Created:   header.Created,
-		Saved:     header.Saved,
-		Left:      header.Left,
-		Recency:   header.Recency,
+		DirectoryKeys: header.DirectoryKeys,
+		Version:       header.Version,
+		ID:            header.ID,
+		Workspace:     header.Workspace,
+		Preview:       header.Preview,
+		Created:       header.Created,
+		Saved:         header.Saved,
+		Left:          header.Left,
+		Recency:       header.Recency,
 	}
 	return snap, len(header.Agents), nil
 }
@@ -416,6 +423,10 @@ func (s *Store) loadListHeader(id string) (Snapshot, int, error) {
 // still validates and sanitizes the full snapshot before restoring it. Such
 // a session lists without a problem marker and fails when resumed.
 func (s *Store) List() ([]Entry, error) {
+	return s.list("", "")
+}
+
+func (s *Store) list(directoryKey, requestedID string) ([]Entry, error) {
 	files, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, err
@@ -426,15 +437,22 @@ func (s *Store) List() ([]Entry, error) {
 			continue
 		}
 		id := strings.TrimSuffix(file.Name(), ".json")
-		if !validID(id) {
+		if !validID(id) || requestedID != "" && id != requestedID {
+			continue
+		}
+		if directoryKey != "" && !s.hasDirectoryKey(id, directoryKey) {
 			continue
 		}
 		metadata, metadataErr := s.LoadMetadata(id)
-		entry := Entry{Metadata: metadata, WorkspaceKey: s.workspaceKey}
+		entry := Entry{Metadata: metadata, WorkspaceKey: s.workspaceKey, Linked: directoryKey != ""}
 		if metadataErr != nil {
 			entry.MetadataProblem = metadataErr.Error()
 		}
 		snap, tabs, err := s.loadListHeader(id)
+		// A concurrent save may have removed the registration since the probe.
+		if directoryKey != "" && (err != nil || !slices.Contains(snap.DirectoryKeys, directoryKey)) {
+			continue
+		}
 		if err == nil {
 			snap, err = s.Sanitize(snap)
 		}
@@ -478,4 +496,23 @@ func sortEntries(entries []Entry) {
 		}
 		return ResumeTime(entries[i].Snapshot).After(ResumeTime(entries[j].Snapshot))
 	})
+}
+
+// hasDirectoryKey only probes the first JSON field. Old and single-directory
+// sessions begin with Version and have no cross-workspace registrations.
+func (s *Store) hasDirectoryKey(id, key string) bool {
+	f, err := os.Open(filepath.Join(s.dir, id+".json"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	d := json.NewDecoder(f)
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return false
+	}
+	if field, err := d.Token(); err != nil || field != "DirectoryKeys" {
+		return false
+	}
+	var keys []string
+	return d.Decode(&keys) == nil && slices.Contains(keys, key)
 }

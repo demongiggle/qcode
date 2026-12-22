@@ -116,6 +116,20 @@ func init() {
 			},
 		},
 		{
+			name: "/dirs", usage: "/dirs [add <path or pattern>|remove <number>|clear]", description: "List or manage this agent's working directories",
+			localOnly: true,
+			arguments: []helpArgument{
+				{name: "add <path or pattern>", description: "Register a directory relative to the active folder or by absolute path. Bare paths and wildcard matches open a preview."},
+				{name: "remove <number> [number...]", description: "Remove one or more numbered directories. The active directory stays registered."},
+				{name: "clear", description: "Keep only the active directory. Sandbox grants stay in effect."},
+			},
+			examples: []string{"/dirs", "/dirs add ~/api", "/dirs add ~/abc/de*", "/dirs remove 2", "/dirs remove 2 3", "/dirs clear"},
+			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
+				u.handleDirsCommand(ctx, cmd)
+				return commandHandled
+			},
+		},
+		{
 			name: "/exit", usage: "/exit", description: "Save the session and exit qcode",
 			examples: []string{"/exit"},
 			aliasFor: "/quit",
@@ -231,7 +245,7 @@ func init() {
 			examples: []string{"/paste", "/paste screenshot.png"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
 				ctrl := u.inputCtrl()
-				ctrl.attachImage(ctrl.currentHost(), imagePath(cmd.argument()))
+				ctrl.attachImage(ctrl.currentHost(), inputPath(cmd.argument()))
 				return commandHandled
 			},
 		},
@@ -260,7 +274,7 @@ func init() {
 		},
 		{
 			name: "/resume", usage: "/resume [session-id]", description: "Browse, rename, pin, delete, and continue saved sessions",
-			arguments: []helpArgument{{name: "session-id", description: "Session to restore; omit for the picker with a transcript preview. Tab opens Rename, Pin/Unpin, and Delete; Ctrl+D opens Delete all for this workspace, including entries hidden by the filter. Deletion requires confirmation; deleting the current session starts fresh with the main agent's settings."}},
+			arguments: []helpArgument{{name: "session-id", description: "Omit to browse sessions created here or linked by /dirs. Tab opens Rename, Pin/Unpin, and Delete. Ctrl+D opens Delete all for sessions created here, including entries hidden by the filter. Deletion requires confirmation."}},
 			examples:  []string{"/resume", "/resume fead69f5000000000000000000000000"},
 			match:     commandSpace, presentation: commandQuiet,
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
@@ -271,6 +285,9 @@ func init() {
 					u.resumeSessionID(cmd.fields[1])
 				default:
 					u.view.PrintSystemMessage(yellow + "Usage: " + cmd.spec.usage + reset)
+				}
+				if u.HasPendingSessionSwitch() {
+					return commandExit
 				}
 				return commandHandled
 			},
