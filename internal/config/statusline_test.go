@@ -35,7 +35,7 @@ func TestLoadRejectsUnknownStatuslineSegment(t *testing.T) {
 
 func TestPersistStatuslineHiddenRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := "# keep this comment\nprovider = \"openai\"\nmodel = \"old-model\"\n\n[learning]\ncontext_budget = 1200\n"
+	original := "# keep this comment\nprovider = \"openai\"\nmodel = \"old-model\"\n\n[web_search]\nbackend = \"duckduckgo\"\n"
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestPersistStatuslineHiddenRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"# keep this comment", `provider = "openai"`, "[learning]", "statusline_hidden"} {
+	for _, want := range []string{"# keep this comment", `provider = "openai"`, "[web_search]", "statusline_hidden"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config missing %q: %s", want, text)
 		}
@@ -97,7 +97,7 @@ func TestPersistStatuslineHiddenSequentialUpdates(t *testing.T) {
 			following := ""
 			if test.newline != "" {
 				before = strings.ReplaceAll(before, "\n", test.newline)
-				following = strings.Join([]string{"unrelated = \"keep\"", "", "[learning]", "context_budget = 1200", "statusline_hidden = [\"ws\"]", ""}, test.newline)
+				following = strings.Join([]string{"unrelated = \"keep\"", "", "[web_search]", `backend = "duckduckgo"`, "statusline_hidden = [\"ws\"]", ""}, test.newline)
 			}
 			assignment := test.key + "  =\t"
 			after := test.comment + test.newline + following

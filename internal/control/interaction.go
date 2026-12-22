@@ -28,7 +28,6 @@ const (
 	InteractionQuestions         = session.InteractionQuestions
 	InteractionPlanDecision      = session.InteractionPlanDecision
 	InteractionSkillPlanDecision = session.InteractionSkillPlanDecision
-	InteractionLearningApproval  = session.InteractionLearningApproval
 )
 
 type pendingInteraction struct {

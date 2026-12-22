@@ -42,9 +42,6 @@ func TestNamespacedCacheKeyStableAndBounded(t *testing.T) {
 	if got := NamespacedCacheKey(base, "openai", "gpt-5", CachePurposeCompact); got == first {
 		t.Fatal("compact purpose shares chat key")
 	}
-	if got := NamespacedCacheKey(base, "openai", "gpt-5", CachePurposeLearn); got == first || got == NamespacedCacheKey(base, "openai", "gpt-5", CachePurposeCompact) {
-		t.Fatal("learn purpose shares another purpose key")
-	}
 	// Switching back reuses the namespace.
 	if got := NamespacedCacheKey(base, "openai", "gpt-5", CachePurposeChat); got != first {
 		t.Fatal("switching back did not reuse namespace")

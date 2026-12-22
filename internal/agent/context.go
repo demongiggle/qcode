@@ -24,7 +24,7 @@ type contextBudget struct {
 	autoCompact          bool
 	autoCompactThreshold int
 	// Prepared-request estimate cache (#79). publishContext reads only these
-	// immutable snapshots; it never resolves learning or requestContext.
+	// immutable snapshots; it never resolves requestContext.
 	prepared    preparedSnapshot
 	calibration requestCalibration
 }

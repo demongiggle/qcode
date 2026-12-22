@@ -76,10 +76,8 @@ func (a *Agent) beginPrompt(userText string, images []llm.Image) {
 		}
 		a.skillContext.reset(a.activeSkillPromptSection())
 	}
-	// Per-prompt todo lifecycle: a finished checklist from the previous
-	// request is cleared here so the new request starts fresh and may reuse
-	// item ids. Incomplete lists are kept for continuation.
-	a.clearCompletedTodo()
+	// Steering stays within the current run and bypasses beginPrompt.
+	a.ClearTodo()
 	a.setLastResponse("")
 
 	// Pre-send prepared-estimate compaction (below) covers the pre-request
@@ -246,7 +244,7 @@ func endsInPlanningQuestion(text string) bool {
 
 func (r *promptRun) prepareTurn(ctx context.Context) preparedRequest {
 	a := r.agent
-	// Prepared-request path (#79): resolve learning/requestContext once,
+	// Prepared-request path (#79): resolve requestContext once,
 	// apply every request-only addition in order, capture tools once,
 	// and estimate the exact Messages+Tools Complete will receive.
 	// The recovery notice stays ephemeral: it helps the next model
@@ -254,9 +252,6 @@ func (r *promptRun) prepareTurn(ctx context.Context) preparedRequest {
 	// provider-specific assistant/tool pairing.
 	pendingRecovery := r.recoveryInstruction
 	prep := a.prepareNormalRequest(ctx, pendingRecovery)
-	if trust.Suspicious(a.learningContext) {
-		r.warnInjection("learning context", a.learningContext)
-	}
 	if trust.Suspicious(a.dynamicContext) {
 		r.warnInjection("additional context", a.dynamicContext)
 	}

@@ -60,10 +60,6 @@ parallel = 4
 [web_search]
 backend = "duckduckgo"
 
-# Max approximate tokens of global learning per request (0 disables retrieval).
-[learning]
-context_budget = 1200
-
 # Additional skill directories (<name>/SKILL.md); see docs/configuration.md.
 # [skills]
 # paths = ["~/.config/my-skills", ".team/skills"]

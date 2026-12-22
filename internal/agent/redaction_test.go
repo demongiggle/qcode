@@ -21,7 +21,7 @@ func TestFilterSavedAgentDecodedArgumentsAndReplay(t *testing.T) {
 	p, _ := redaction.New(redaction.Config{}, []string{secret})
 	image := llm.Image{MediaType: "image/png", Data: []byte(secret)}
 	arguments := []byte(`{"command":"echo ` + secret + `","password":"short"}`)
-	state := SavedState{Provider: "test", Model: "model", ProviderSession: "session-id", PendingImages: []llm.Image{image}, LastResponse: secret, System: secret, LearningContext: secret,
+	state := SavedState{Provider: "test", Model: "model", ProviderSession: "session-id", PendingImages: []llm.Image{image}, LastResponse: secret, System: secret,
 		Messages: []SavedMessage{{Message: llm.Message{Role: "assistant", Content: secret, Thinking: secret, ReasoningDetails: json.RawMessage(`[{"type":"message","id":"replay-id","content":[{"type":"output_text","text":"` + secret + `"}]},{"type":"function_call","call_id":"call-id","name":"shell","arguments":"{\"password\":\"short\"}"},{"type":"reasoning","encrypted_content":"` + secret + `","signature":"` + secret + `"}]`)}, Images: []llm.Image{image}, ToolCalls: []SavedToolCall{{ID: "call-id", Name: "shell", Arguments: arguments}}}},
 		Tools:    json.RawMessage(`{"grants":["/operational/` + secret + `"]}`), LatestPlan: &Plan{Summary: secret, Steps: []string{secret}}, LatestSkillDraft: &SkillDraft{Name: "skill", Location: "local", Content: secret}, AlwaysContents: map[string]string{"review": "body " + secret}}
 	data, _ := json.Marshal(state)
@@ -150,10 +150,10 @@ func TestPartialStreamFlushOnProviderFailure(t *testing.T) {
 	if output.String() != redaction.Marker+"\n" || strings.Contains(logs.String(), redactionTestSecret) {
 		t.Fatal("error stream leaked")
 	}
-	// Disabling a local sink must never stop the learning detector.
+	// Disabling a local sink must never stop the secret detector.
 	disabled := false
 	p, _ := redaction.New(redaction.Config{Persistence: &disabled}, nil)
 	if !p.ContainsSecret("password=short") {
-		t.Fatal("learning detection disabled")
+		t.Fatal("secret detection disabled")
 	}
 }

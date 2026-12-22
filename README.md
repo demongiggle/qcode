@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.23+-00ADD8?style=flat&amp;logo=go" alt="Go Version"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat&amp;logo=go" alt="Go Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/build-passing-brightgreen" alt="Build Status">
 </p>
@@ -46,14 +46,14 @@ Opt-in Linux sandbox (bubblewrap): fresh namespace per command, no network by de
 - **Plan mode** — look before it leaps; read-only recon, then explicit `act` in a fresh context.
 - **Todo panel (`Alt+T`)** — quiet checklist that proves progress happened.
 - **It asks before it guesses** — up to 3 sharp questions instead of broad searches.
-- **It remembers** — global learning, skills, and MCP servers travel with you.
+- **It remembers** — skills and MCP servers travel with you.
 - **It redacts** — keys and card numbers never make it to disk or screen.
 - **It counts** — live context/token meter, themes that match your terminal, sessions you can resume, rename, and pin in this workspace (`/resume`) or any workspace (`/sessions`).
 
 ## 🚀 Quick Start
 
 ```sh
-# Build from source (requires Go 1.23+)
+# Build from source (requires Go 1.25+)
 make build
 ./bin/qcode
 

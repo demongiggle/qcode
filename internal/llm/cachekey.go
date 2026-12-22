@@ -10,15 +10,14 @@ import (
 
 // Session-stable cache key purposes for epic #70 issue #81.
 //
-// Normal model turns use CachePurposeChat. Compaction summaries and
-// learning proposals use separate purposes so auxiliary requests can never
-// share the chat accounting group. Purposes are non-secret namespace
+// Normal model turns use CachePurposeChat. Compaction summaries use a
+// separate purpose so auxiliary requests can never share the chat
+// accounting group. Purposes are non-secret namespace
 // components only; they never carry prompt content, credentials, paths, or
 // personal identifiers.
 const (
 	CachePurposeChat    = "chat"
 	CachePurposeCompact = "compact"
-	CachePurposeLearn   = "learn"
 )
 
 // NewCacheSessionID returns a random UUIDv4 cache-session identity. The

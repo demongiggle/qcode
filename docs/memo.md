@@ -2,7 +2,7 @@
 
 `/memo` is a lightweight, global scratchpad for ideas you do not want to lose
 while qcode is busy. It never steers the active agent, never queues model
-work, and is never injected into model context (unlike `/learn`).
+work, and is never injected into model context.
 
 ## Quick capture
 
@@ -55,8 +55,7 @@ Bare `/memo` opens the manage view:
 
 ## Differences from existing features
 
-- `/learn [list|forget|compact]`: reusable instructions fed to the model.
-  `/memo` is user-owned and never enters model context.
+- `/memo` is user-owned and never enters model context.
 - `/todo show`: the agent's execution checklist for the current task.
   `/memo` is global and user-owned.
 - `/history`: completed prompts/responses. `/memo` holds un-sent future ideas.

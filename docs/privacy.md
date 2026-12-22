@@ -40,7 +40,7 @@ With `persistence = true`, session files contain permanently redacted text.
 Filtering decodes tool arguments stored as bytes and reconstructs styled
 history cells before matching. Unfinished response and terminal parser buffers
 are omitted. Work history, reasoning text, inspectable provider replay text,
-plans, skill draft contents, learning context, previews, diffs, and persisted
+plans, skill draft contents, previews, diffs, and persisted
 composer drafts and custom session names are filtered too. Session files keep private permissions.
 
 Older files stay unchanged until resumed. Session lists and browser catalogs
@@ -80,5 +80,4 @@ PEM state between lines. They flush final partial lines at response boundaries.
 
 Disabling a sink opts out of its protection. Already redacted text cannot be
 recovered by disabling another sink: for example, a raw export cannot recover a
-secret removed from terminal history. Learning extraction and validation still
-reject detected credentials, independently of the local display switches.
+secret removed from terminal history.

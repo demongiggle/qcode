@@ -38,10 +38,8 @@ type TodoItem struct {
 
 // Todo is the per-agent execution checklist. It is owned by one agent tab,
 // never shared with sub-agents, and never shares state with /plan. Its
-// lifetime is per-prompt: each user request starts with a fresh list (any
-// fully-done list from the previous request is cleared when the next request
-// starts), the finished list is archived to the transcript, and the next
-// request creates a new list.
+// lifetime spans one request, including any steering during that request.
+// The latest list remains available for /todo show until the next prompt.
 type Todo struct {
 	Items []TodoItem `json:"items"`
 }
@@ -186,46 +184,17 @@ func (a *modeState) TodoVersion() uint64 {
 	return a.todoVersion
 }
 
-// ClearTodo drops the execution checklist, e.g. on /new. Plan state is left
-// untouched.
+// ClearTodo drops the execution checklist without touching plan state.
 func (a *Agent) ClearTodo() {
 	a.artifactMu.Lock()
-	a.todoVersion++
-	a.latestTodo = nil
-	a.artifactMu.Unlock()
-	a.publishCheckpoint()
-}
-
-// clearCompletedTodo drops a fully-done checklist so the next user request
-// starts with a fresh per-prompt list. Incomplete lists are preserved so a
-// follow-up (e.g. "continue") can resume them. It reports whether a list was
-// cleared. The finished list stays available for /todo show and transcript
-// archival until the next request starts.
-func (a *Agent) clearCompletedTodo() bool {
-	a.artifactMu.Lock()
-	if a.latestTodo == nil || len(a.latestTodo.Items) == 0 {
-		empty := a.latestTodo != nil
-		if empty {
-			a.todoVersion++
-			a.latestTodo = nil
-		}
+	if a.latestTodo == nil {
 		a.artifactMu.Unlock()
-		if empty {
-			a.publishCheckpoint()
-		}
-		return empty
-	}
-	for _, item := range a.latestTodo.Items {
-		if item.Status != TodoStatusDone {
-			a.artifactMu.Unlock()
-			return false
-		}
+		return
 	}
 	a.todoVersion++
 	a.latestTodo = nil
 	a.artifactMu.Unlock()
 	a.publishCheckpoint()
-	return true
 }
 
 func (a *Agent) applyTodo(next Todo) string {

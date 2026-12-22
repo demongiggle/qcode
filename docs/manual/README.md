@@ -96,7 +96,7 @@ frames against the recording after each refresh. If `agg` is missing, install it
 ## Scope rule
 
 Keep this manual about **using** qcode: install, prompt, queue, pastes, commands,
-models, providers, agents with working directories and allowed-model roster, plans, todo checklists, skills, memory, tools with
+models, providers, agents with working directories and allowed-model roster, plans, todo checklists, skills, tools with
 approvals and web access, sessions, privacy, browser control,
 settings, and troubleshooting. Do not add package layouts, control-plane,
 event-bus, provider wire formats, or other internals here.

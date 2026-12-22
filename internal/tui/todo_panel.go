@@ -230,6 +230,23 @@ func (v *TerminalView) HandleTodoPanelKey(key rune) bool {
 	return true
 }
 
+// archivePreviousTodo runs before the next prompt is echoed and before
+// beginPrompt clears the runner's list. Steering bypasses this hook.
+func (v *TerminalView) archivePreviousTodo(viewID string, source todoSnapshotController) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	view := v.views()[viewID]
+	if view == nil {
+		return
+	}
+	if !view.todo.completed {
+		if text, ok := source.LatestTodoText(); ok {
+			v.archiveTodoLocked(view, text)
+		}
+	}
+	view.todo = todoPanel{}
+}
+
 func (v *TerminalView) MaybeArchiveTodo(viewID string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -285,6 +302,7 @@ func (v *TerminalView) MaybeArchiveTodoLocked(viewID string) {
 		}
 		return
 	}
+	panel.completed = false
 	if panel.hasLive {
 		panel.hasLive = false
 		panel.expanded = false

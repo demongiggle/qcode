@@ -357,10 +357,6 @@ function interactionForm(item,agent){
     title.textContent=agent+' requests directory access: '+(payload.requested||'');
     choice('Grant '+(payload.proposed||'requested path'),{selected:'',approved:true});
     choice('Deny',{selected:'',approved:false});
-  }else if(item.kind==='learning_approval'){
-    title.textContent=agent+' proposes global learning changes';
-    choice('Apply',true);
-    choice('Reject',false);
   }else if(item.kind==='skill_plan_decision'){
     title.textContent=agent+' has a skill draft ready';
     choice('Create skill','create');

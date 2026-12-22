@@ -323,7 +323,7 @@ func TestTodoClearedPerPromptWhenDone(t *testing.T) {
 	mustTodoAdd(t, a, "setup", "Set up again")
 }
 
-func TestTodoIncompleteSurvivesNextPrompt(t *testing.T) {
+func TestTodoIncompleteClearedOnFollowUp(t *testing.T) {
 	provider := &resumeProvider{}
 	a := New(provider, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 4)
 	mustTodoAdd(t, a, "setup", "Set up workspace")
@@ -337,14 +337,21 @@ func TestTodoIncompleteSurvivesNextPrompt(t *testing.T) {
 	if err := a.Run(context.Background(), "continue"); err != nil {
 		t.Fatal(err)
 	}
-	todo, ok := a.LatestTodo()
-	if !ok || len(todo.Items) != 2 {
-		t.Fatalf("incomplete list was cleared: %+v ok=%v", todo, ok)
+	if _, ok := a.LatestTodo(); ok {
+		t.Fatal("follow-up inherited the previous checklist")
 	}
-	if _, err := a.executeDetailed(context.Background(), llm.ToolCall{
-		Name:      "todo_add",
-		Arguments: json.RawMessage(`{"id":"setup","title":"Duplicate"}`),
-	}); err == nil {
-		t.Fatal("duplicate id was accepted while the incomplete list survives")
+	mustTodoAdd(t, a, "impl", "Implement changes")
+}
+
+func TestTodoSteeringKeepsActiveList(t *testing.T) {
+	a := todoTestAgent()
+	a.beginPrompt("implement changes", nil)
+	mustTodoAdd(t, a, "impl", "Implement changes")
+	version := a.TodoVersion()
+	r := promptRun{agent: a}
+	r.applySteer(&steerMessage{Text: "include tests"})
+	todo, ok := a.LatestTodo()
+	if !ok || len(todo.Items) != 1 || todo.Items[0].ID != "impl" || a.TodoVersion() != version {
+		t.Fatalf("steering changed active checklist: %+v", todo)
 	}
 }

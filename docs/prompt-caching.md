@@ -404,7 +404,7 @@ Common to both:
   defaults). No `prompt_cache_key` is sent (frozen #81, OpenAI-official-only).
 - **Prefix stability (verified gateway, #103):** durable `messages[0]`
   becomes native `system_instruction` byte-stable; per-request cwd /
-  learning / dynamic / work history / notice / recovery moves to a trailing
+  dynamic / work history / notice / recovery moves to a trailing
   `user` part (ChatGPT uses `developer`; Gemini uses `user` because
   developer-role support is undocumented on compat and unnecessary natively).
   Trust wrappers are preserved. `PrefixHash` still changes on dynamic-only
@@ -559,7 +559,7 @@ Explicit zero (presence-gated: decodes to `Usage{0, 0}`, non-nil):
   context/tools config). A fresh agent mints a new provider instance and a
   new session ID.
 - **Reset (`/new`, `ResetSession`):** clears conversation history,
-  `sessionUsage`, `contextUsage`, learning state, and tool grants, but does
+  `sessionUsage`, `contextUsage`, and tool grants, but does
   **not** rotate the provider instance or its session ID. (Separately,
   provider/model switches refresh context accounting and clear the custom
   capacity override — `docs/providers.md`.) Gateway-side cache entries, if
@@ -787,8 +787,7 @@ routes omit it even when `Request` carries a key.
   wire value stays within the documented API limit regardless of model ID
   length. Model/provider switches keep the agent identity but change the
   transmitted namespace; switching back may reuse a namespace. Normal
-  requests use purpose `chat`; compaction uses `compact`; learning
-  proposals use `learn`, so auxiliary requests cannot share the chat key.
+  requests use purpose `chat`; compaction uses `compact`, so auxiliary requests cannot share the chat key.
 - **Routing separation:** the existing `x-opencode-session` header behavior
   is unchanged on all three OpenCode Go routes; the cache identity is a
   different lifecycle.
@@ -819,7 +818,7 @@ conversation's initial baseline and appends an inline
 `{"type":"configuration_update","reasoning":{"effort":"..."}}` input item so
 the prior prefix stays cacheable.
 
-Retrieved learning, question budgets, and recovery notices travel via
+Question budgets and recovery notices travel via
 `RequestOnlyInstructions` (top-level `instructions` on official GPT-6.2+, or a
 trailing developer message on older models and custom endpoints). The context
 updates live in memory. After resume, model/backend switch, or compaction,
@@ -846,7 +845,7 @@ handles cache routing automatically and recommends omitting `prompt_cache_key`
 unless separate per-customer cache accounting is needed; omitting it avoids
 `prompt_cache_key_changed` misses and allows cross-session / cross-agent
 prefix reuse when durable instructions and tool definitions match. Session
-resume, reset, compaction and learning retain their existing identity
+resume, reset, and compaction retain their existing identity
 lifecycle for pre-GPT-5.6 routes.
 
 Durable instructions lead the input as a developer message for all ChatGPT and
@@ -854,7 +853,7 @@ OpenAI Responses models. Environment updates (`cwd`, dynamic context, work
 history) and GPT-6+ mid-conversation `configuration_update` reasoning effort
 changes are inserted in strictly append-only order where they first apply, and
 later requests preserve them in place alongside assistant output and reasoning
-items. Current learning references and request-only notices follow the
+items. Current request-only notices follow the
 replayable history. On official GPT-6.2+ requests they use top-level
 `instructions`, which OpenAI renders after input and bills uncached. Older
 models, unknown model names, and custom endpoints use a trailing developer
@@ -887,7 +886,7 @@ rate or improvement over Codex has been established. Measure matched real sessio
 with `sum(cached_tokens) / sum(input_tokens)`, separately report cold and repeated
 turns, and retain missing-usage coverage and latency. Note that on GPT-6.2+
 (and any model following GPT-6.2+ Responses behavior), top-level `instructions`
-are billed as uncached input even when repeated; request-only learning/recovery
+are billed as uncached input even when repeated; request-only recovery
 guidance routed there therefore lowers the measured `cached_tokens / input_tokens`
 ratio without implying broken prefix matching, while reusable guidance stays in
 the leading developer input message. An aggregate ratio alone cannot diagnose
@@ -986,7 +985,7 @@ qcode baseline at the time of the comparison: `internal/llm/chatgpt.go`
 | Area | qcode | Codex | Cache relevance |
 | --- | --- | --- | --- |
 | `prompt_cache_key` value | 64-char SHA-256 digest of (base, provider, model, purpose) | raw `session_id` (or `source:parent_thread`) | For GPT-5.6+ the key is accounting separation, not routing; form alone should not change hit rate. Model/purpose namespacing rotates the key where Codex keeps it. |
-| Key lifecycle | per-agent, survives resume, rotates on `/new`, changes on model switch | per-thread, survives resume/fork, inherited by children, stable across model switches | Model-switch and compact/learn purpose changes start a new accounting group in qcode. |
+| Key lifecycle | per-agent, survives resume, rotates on `/new`, changes on model switch | per-thread, survives resume/fork, inherited by children, stable across model switches | Model-switch and compact purpose changes start a new accounting group in qcode. |
 | `prompt_cache_options` | never sent (implicit default, like Codex) | omitted unless a TTL override is set (server implicit default) | Parity: both rely on the server implicit default; no explicit-send vs omit mismatch. |
 | Breakpoints | none explicit (implicit only) | none explicit (implicit only) | Parity. Previously qcode marked every user/tool-result ending, consuming up to 4 write slots and risking implicit-write misses when modes mixed; removed to match Codex. |
 | `gpt-6.1-terra` | key only, no options/breakpoints, so no 400 path in practice; key rejection (if ever) falls back to keyless same-shape retry | sends no cache fields, so no 400 path | Parity. Version-compare explicit gating removed with the implicit-only wire. |

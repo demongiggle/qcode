@@ -78,6 +78,4 @@ list per agent tab with its `todo_add`, `todo_update`, and `todo_done` tools,
 and `/todo show` opens the latest checklist in a scrollable view. Todo state
 is separate from plan state: `/plan act` clears any pre-plan todo list along
 with old conversation history (while keeping the saved plan for `/plan show`),
-`/new` clears both, and sub-agents start with their own empty lists. Incomplete
-todo lists persist across requests; finished lists are archived when observed
-and cleared when the next request starts.
+`/new` clears both, and sub-agents start with their own empty lists. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. The terminal archives completed lists on completion and unfinished lists when the next prompt starts.

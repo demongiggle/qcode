@@ -653,7 +653,7 @@ func skillSelectionTokens(selectedSummaries []prompt.SkillSummary) (must, lazy i
 }
 
 // skillContextSourceFromRunner snapshots total-context inputs from the active
-// runner. Other (conversation/tools/learning) is derived as used - (sys +
+// runner. Other (conversation/tools) is derived as used - (sys +
 // current must + current lazy) so toggling in the picker moves free, not
 // other.
 func skillContextSourceFromRunner(runner any, skills []prompt.SkillSummary) skillContextSource {

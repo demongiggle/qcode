@@ -1,7 +1,7 @@
 // Package memo stores a global user scratchpad for un-sent ideas.
 //
 // Memos are never injected into model context. The store is global across
-// directories and survives restarts, mirroring the learning store layout.
+// directories and survives restarts.
 package memo
 
 import (
@@ -55,7 +55,7 @@ func DefaultDirectory() (string, error) {
 	return StateDirectory(runtime.GOOS, home, os.Getenv("XDG_STATE_HOME"), os.Getenv("LocalAppData"))
 }
 
-// StateDirectory mirrors learning.StateDirectory with a memos leaf.
+// StateDirectory returns the global state directory with a memos leaf.
 func StateDirectory(goos, home, xdg, local string) (string, error) {
 	var root string
 	switch goos {

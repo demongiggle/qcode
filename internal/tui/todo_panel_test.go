@@ -287,6 +287,17 @@ func TestTodoPanelCompletionArchivesOnceAndHides(t *testing.T) {
 	if got := strings.Join(u.view.display.Lines(), "\n"); strings.Count(got, "Todo (2/2 done)") != 1 {
 		t.Fatalf("completed list archived more than once: %q", got)
 	}
+
+	// The next prompt can reuse the same IDs and finish between observations.
+	ids := runner.ids
+	runner.ids = nil
+	u.termView().MaybeArchiveTodo("main")
+	runner.ids = ids
+	runner.version++
+	u.termView().MaybeArchiveTodo("main")
+	if got := strings.Join(u.view.display.Lines(), "\n"); strings.Count(got, "Todo (2/2 done)") != 2 {
+		t.Fatalf("second prompt's completed list missing: %q", got)
+	}
 }
 
 func TestTodoPanelClearedArchivesCachedList(t *testing.T) {
@@ -412,5 +423,20 @@ func TestStartNewSessionDiscardsTodoPanel(t *testing.T) {
 	u.termView().RenderInput(inputPrompt, "", 0)
 	if got := frame(); strings.Contains(got, "Todo 1/5") {
 		t.Fatalf("/new left todo panel visible: %q", got)
+	}
+}
+
+func TestBackgroundTodoArchivedBeforeNextPrompt(t *testing.T) {
+	runner := &todoPanelRunner{text: "# Todo (0/1 done)\n\n- [-] Previous work (one)", hasText: true}
+	var start func(string, string, string)
+	manager := &steeringUIController{runner: runner, startObserver: func(fn func(string, string, string)) { start = fn }}
+	u := &UI{activeAgent: "main", manager: manager, views: map[string]*agentView{}}
+	history := newHistoryWriter(io.Discard)
+	u.views["worker"] = &agentView{display: &agentDisplay{ui: u, id: "worker", history: history}}
+	u.installStartObserver(manager)
+	start("worker", "request-2", "next prompt")
+	got := strings.Join(history.Lines(), "\n")
+	if strings.Count(got, "Previous work") != 1 || strings.Index(got, "Previous work") >= strings.Index(got, "> next prompt") {
+		t.Fatalf("expected previous checklist before prompt: %q", got)
 	}
 }

@@ -18,7 +18,10 @@ type steeringUIController struct {
 	submitErr     error
 	events        []session.SteeringEvent
 	startObserver func(func(string, string, string))
+	runner        Runner
 }
+
+func (m *steeringUIController) Runner(string) (any, bool) { return m.runner, m.runner != nil }
 
 func (m *steeringUIController) Summary(string) (session.Summary, error) {
 	return m.summary, nil

@@ -80,8 +80,8 @@ thinking = "high" # keep this thinking note
 max_steps = 16
 unrelated = "keep"
 
-[learning]
-context_budget = 1200
+[web_search]
+backend = "duckduckgo"
 `
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
@@ -106,8 +106,8 @@ context_budget = 1200
 		`unrelated = "keep"`,
 		"# keep this inline comment",
 		"# keep this thinking note",
-		"[learning]",
-		"context_budget = 1200",
+		"[web_search]",
+		`backend = "duckduckgo"`,
 		"[providers.openai]",
 		`model = "new-model"`,
 	} {
@@ -143,8 +143,8 @@ func TestPersistInsertsRootKeysBeforeTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	original := `provider = "ollama"
 
-[learning]
-context_budget = 1200
+[web_search]
+backend = "duckduckgo"
 `
 	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ context_budget = 1200
 		t.Fatal(err)
 	}
 	text := string(data)
-	if want := strings.Replace(original, "[learning]", "max_steps = 64\n[learning]", 1); text != want {
+	if want := strings.Replace(original, "[web_search]", "max_steps = 64\n[web_search]", 1); text != want {
 		t.Fatalf("updated config = %q, want %q", text, want)
 	}
 	var parsed Config
@@ -215,8 +215,8 @@ func TestPersistThemePreservesTOMLAndValidatesIDs(t *testing.T) {
 provider = "openai"
 theme = "default" # keep this note
 
-[learning]
-context_budget = 1200
+[web_search]
+backend = "duckduckgo"
 `
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ context_budget = 1200
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"# retain this comment", `provider = "openai"`, `theme = "dracula" # keep this note`, "[learning]", "context_budget = 1200"} {
+	for _, want := range []string{"# retain this comment", `provider = "openai"`, `theme = "dracula" # keep this note`, "[web_search]", `backend = "duckduckgo"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("updated config missing %q: %s", want, text)
 		}
@@ -363,7 +363,7 @@ func TestPersistSelectedSkillsCreatesSkillsTable(t *testing.T) {
 
 func TestPersistSelectedSkillsPreservesAndUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	original := "# keep this comment\nprovider = \"openai\"\n\n[skills]\npaths = [\"local\"]\nselected = [\"old\"]\nselected_always = []\n\n[learning]\ncontext_budget = 1200\n"
+	original := "# keep this comment\nprovider = \"openai\"\n\n[skills]\npaths = [\"local\"]\nselected = [\"old\"]\nselected_always = []\n\n[web_search]\nbackend = \"duckduckgo\"\n"
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestPersistSelectedSkillsPreservesAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"# keep this comment", `provider = "openai"`, "[skills]", `paths = ["local"]`, "selected = []", "selected_always = []", "[learning]"} {
+	for _, want := range []string{"# keep this comment", `provider = "openai"`, "[skills]", `paths = ["local"]`, "selected = []", "selected_always = []", "[web_search]"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config lost %q: %s", want, text)
 		}

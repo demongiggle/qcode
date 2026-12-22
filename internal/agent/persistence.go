@@ -46,8 +46,6 @@ type SavedState struct {
 	Known, Estimated                                bool
 	AutoCompact                                     bool
 	AutoCompactThreshold, MaxSteps                  int
-	LearningContext, LearningSessionID              string
-	LearningBudget                                  int
 	Skills                                          []prompt.SkillSummary
 	AlwaysContents                                  map[string]string `json:"always_contents,omitempty"`
 	PlanMode                                        bool
@@ -115,8 +113,8 @@ func (a *Agent) publishCheckpoint() {
 	s := SavedState{Provider: a.provider.Name(), Model: a.model, Thinking: a.thinking, Endpoint: a.endpoint, System: a.system,
 		ContextWindow: a.contextWindow, ContextOverride: a.contextOverride, ContextMessages: a.contextMessages,
 		ContextUsage: a.contextUsage, AutoCompact: a.autoCompact, AutoCompactThreshold: a.autoCompactThreshold,
-		MaxSteps: a.MaxSteps(), LearningContext: a.learningContext, LearningSessionID: a.learningSessionID,
-		LearningBudget: a.learningBudget, Skills: skills.summaries, AlwaysContents: skills.bodies, PendingImages: a.pendingImages,
+		MaxSteps: a.MaxSteps(), Skills: skills.summaries,
+		AlwaysContents: skills.bodies, PendingImages: a.pendingImages,
 		PlanMode: a.PlanMode(), SkillPlanMode: a.SkillPlanMode(), InteractiveMode: a.InteractiveMode()}
 	if plan, ok := a.LatestPlan(); ok {
 		s.LatestPlan = &plan
@@ -208,8 +206,8 @@ func (a *Agent) RestoreFreshState(data json.RawMessage) error {
 		Messages:      []SavedMessage{{Message: llm.Message{Role: "system"}}},
 		ContextWindow: saved.ContextWindow, ContextOverride: saved.ContextOverride,
 		AutoCompact: saved.AutoCompact, AutoCompactThreshold: saved.AutoCompactThreshold,
-		MaxSteps: saved.MaxSteps, LearningBudget: saved.LearningBudget,
-		Skills: saved.Skills, AlwaysContents: saved.AlwaysContents, InteractiveMode: saved.InteractiveMode,
+		MaxSteps: saved.MaxSteps,
+		Skills:   saved.Skills, AlwaysContents: saved.AlwaysContents, InteractiveMode: saved.InteractiveMode,
 	}
 	settings, err := json.Marshal(fresh)
 	if err != nil {
@@ -366,7 +364,6 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 		a.latestTodo = &todo
 	}
 	a.maxSteps.Store(int64(s.MaxSteps))
-	a.learningContext, a.learningSessionID, a.learningBudget = s.LearningContext, s.LearningSessionID, s.LearningBudget
 	// Cache identity survives resume. Legacy saves missing the field
 	// initialize once; malformed stored values regenerate safely instead of
 	// failing the resume.

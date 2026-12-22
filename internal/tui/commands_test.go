@@ -248,7 +248,7 @@ func TestMatchingSlashCommands(t *testing.T) {
 		want []string
 	}{
 		{line: "", want: nil},
-		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/coffee", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/learn", "/maxsteps", "/memo", "/model", "/new", "/parallel", "/paste", "/plan", "/provider", "/resume", "/remote", "/sessions", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
+		{line: "/", want: []string{"/autoreview", "/agent", "/bash", "/clear", "/coffee", "/compact", "/diff", "/exit", "/export", "/help", "/history", "/interactive", "/maxsteps", "/memo", "/model", "/new", "/parallel", "/paste", "/plan", "/provider", "/resume", "/remote", "/sessions", "/skill", "/skillplan", "/quit", "/statusline", "/theme", "/todo", "/tool", "/usage", "/verbose"}},
 		{line: "/d", want: []string{"/diff"}},
 		{line: "/h", want: []string{"/help", "/history"}},
 		{line: "/m", want: []string{"/maxsteps", "/memo", "/model"}},

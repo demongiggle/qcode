@@ -93,7 +93,7 @@ func TestRestoredHistoryKeepsPlainRepliesAcrossResumes(t *testing.T) {
 					}
 					data = *a.checkpoint.Load()
 					a.ResetSession()
-					if strings.Contains(a.requestMessages(context.Background())[0].Content, "restored reference data") {
+					if strings.Contains(a.prepareNormalRequest(context.Background(), "").Request.Messages[0].Content, "restored reference data") {
 						t.Fatal("reset retained restored-history guidance")
 					}
 				}
