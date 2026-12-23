@@ -107,6 +107,12 @@ func (r *Registry) PrepareLocalRead(ctx context.Context, cwd string, call llm.To
 		return nil, fmt.Errorf("tool %q is not a local read", call.Name)
 	}
 
+	// Multi-directory walks cannot pin just one target. The agent uses
+	// the serial handlers for these calls.
+	if (call.Name == "search" || call.Name == "list") && len(r.inspectionRoots(name, cwd)) > 1 {
+		return nil, errors.New("multiple working directories require a serial walk")
+	}
+
 	// Resolve and approve serially. Pin both canonical identity and file info
 	// so a change between the last prompt and execution fails closed.
 	original := r.resolve(name)

@@ -198,6 +198,7 @@ func (m *AgentManager) recordRequestLocked(req *promptRequest, response string, 
 	}
 	req.finished = true
 	work := m.recordFinished(req.journalIndex, response, err, files)
+	work.HelperOnly = work.HelperOnly || len(m.helperOnlyDirsLocked(req.targetID)) > 0
 	m.storeResultLocked(req, PromptResult{RequestID: req.id, TargetID: req.targetID, Response: work.Response}, err)
 	if work.Consultation {
 		m.recordConsultationEventLocked(session.ConsultationEvent{
@@ -231,6 +232,16 @@ func (t *managedToolset) consult(ctx context.Context, arguments json.RawMessage)
 	if err != nil {
 		return llm.ToolResult{}, err
 	}
+	t.manager.mu.RLock()
+	for i := range replies {
+		reply := &replies[i]
+		if extra := t.manager.helperOnlyDirsLocked(reply.AgentID); len(extra) > 0 {
+			reply.Steers = nil
+			reply.Error = ""
+			reply.Response = sharedReply(reply.Response, extra)
+		}
+	}
+	t.manager.mu.RUnlock()
 	data, _ := json.Marshal(replies)
 	return llm.ToolResult{Output: string(data)}, nil
 }

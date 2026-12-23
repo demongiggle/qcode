@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"qcode/internal/prompt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -28,11 +29,34 @@ func listProperties() map[string]any {
 	return p
 }
 func (r *Registry) listFiles(ctx context.Context, path string, a listArgs, expected os.FileInfo) (string, error) {
+	roots := r.inspectionRoots(a.Path, path)
+	cwd := r.WorkingDirectory()
 	if !a.Recursive {
 		if a.Include != "" || len(a.ExcludeDirs) > 0 || a.Offset != 0 || a.MaxResults != 0 {
 			return "", errors.New("filters and paging require recursive=true")
 		}
-		return r.listAt(ctx, path, expected)
+		prefix := ""
+		if len(roots) > 1 {
+			prefix = cwd
+		}
+		var out strings.Builder
+		for _, root := range roots {
+			items, err := r.listAt(ctx, root, prefix, expected)
+			if err != nil {
+				return "", err
+			}
+			if len(items) == 0 {
+				continue
+			}
+			if out.Len() > 0 {
+				out.WriteByte('\n')
+			}
+			out.WriteString(items)
+			if out.Len() >= maxOutput {
+				break
+			}
+		}
+		return truncate(out.String()), nil
 	}
 	if err := a.validate(); err != nil {
 		return "", err
@@ -70,7 +94,7 @@ func (r *Registry) listFiles(ctx context.Context, path string, a listArgs, expec
 				continue
 			}
 			if e.IsDir() {
-				if a.skipDir(name) {
+				if a.skipDir(name) || slices.Contains(roots, filepath.Join(path, rel, name)) {
 					continue
 				}
 				child, err := e.Info()
@@ -92,7 +116,11 @@ func (r *Registry) listFiles(ctx context.Context, path string, a listArgs, expec
 			if seen <= a.Offset {
 				continue
 			}
-			line := filepath.ToSlash(filepath.Join(rel, name))
+			line := filepath.Join(rel, name)
+			if len(roots) > 1 {
+				line = resultPath(cwd, filepath.Join(path, line))
+			}
+			line = filepath.ToSlash(line)
 			if len(line) > maxOutput-512 {
 				line = "[path too long]"
 				skipped++
@@ -105,8 +133,14 @@ func (r *Registry) listFiles(ctx context.Context, path string, a listArgs, expec
 		}
 		return nil
 	}
-	if err := visit("", expected); err != nil {
-		return "", err
+	for _, root := range roots {
+		path = root
+		if err := visit("", expected); err != nil {
+			return "", err
+		}
+		if more {
+			break
+		}
 	}
 	if out.Len() == 0 {
 		out.WriteString("no files\n")

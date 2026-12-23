@@ -625,39 +625,47 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 	return selected, approved, nil
 }
 
-// AgentDirectoryApprover suspends background approval requests until their tab
-// is active, keeping all terminal reads on the UI goroutine.
+// Queue the prompt for the UI goroutine, where it runs only while the
+// requesting agent's tab is active.
+func (c *InputController) requestLocalApproval(ctx context.Context, id string, prompt func() (string, bool, error)) (string, bool, error) {
+	host := c.currentHost()
+	request := &approvalRequest{prompt: prompt, result: make(chan approvalResult, 1)}
+	active := host != nil && host.ActiveAgentID() == id
+	var manager AgentController
+	if host != nil {
+		manager = host.Manager()
+	}
+	c.approvalMu.Lock()
+	if c.approvals == nil {
+		c.approvals = make(map[string][]*approvalRequest)
+	}
+	c.approvals[id] = append(c.approvals[id], request)
+	c.approvalMu.Unlock()
+	if manager != nil {
+		manager.SetWaitingForApproval(id, true)
+	}
+	if active {
+		c.InterruptLine()
+	}
+	select {
+	case result := <-request.result:
+		return result.selected, result.approved, result.err
+	case <-ctx.Done():
+		c.removeApprovalRequest(id, request)
+		if manager != nil {
+			manager.SetWaitingForApproval(id, false)
+		}
+		return "", false, ctx.Err()
+	}
+}
+
+// AgentDirectoryApprover permits either the local terminal or the interaction
+// broker to answer sandbox access requests.
 func (c *InputController) AgentDirectoryApprover(id string) func(context.Context, string, string) (string, bool, error) {
 	local := func(ctx context.Context, requested, proposed string) (string, bool, error) {
-		host := c.currentHost()
-		request := &approvalRequest{ctx: ctx, requested: requested, proposed: proposed, result: make(chan approvalResult, 1)}
-		active := host != nil && host.ActiveAgentID() == id
-		var manager AgentController
-		if host != nil {
-			manager = host.Manager()
-		}
-		c.approvalMu.Lock()
-		if c.approvals == nil {
-			c.approvals = make(map[string][]*approvalRequest)
-		}
-		c.approvals[id] = append(c.approvals[id], request)
-		c.approvalMu.Unlock()
-		if manager != nil {
-			manager.SetWaitingForApproval(id, true)
-		}
-		if active {
-			c.InterruptLine()
-		}
-		select {
-		case result := <-request.result:
-			return result.selected, result.approved, result.err
-		case <-ctx.Done():
-			c.removeApprovalRequest(id, request)
-			if manager != nil {
-				manager.SetWaitingForApproval(id, false)
-			}
-			return "", false, ctx.Err()
-		}
+		return c.requestLocalApproval(ctx, id, func() (string, bool, error) {
+			return c.ApproveDirectory(ctx, requested, proposed)
+		})
 	}
 	host := c.currentHost()
 	var manager AgentController
@@ -774,7 +782,7 @@ func (c *InputController) HandlePendingApproval(ctx context.Context) {
 	c.approvals[activeID] = queue[1:]
 	c.approvalMu.Unlock()
 	c.SetCancel(nil)
-	selected, approved, err := c.ApproveDirectory(request.ctx, request.requested, request.proposed)
+	selected, approved, err := request.prompt()
 	if errors.Is(err, errQuestionDeferred) {
 		c.SetInteractionDeferred(activeID, true)
 		c.approvalMu.Lock()

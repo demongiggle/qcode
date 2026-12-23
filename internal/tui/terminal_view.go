@@ -549,7 +549,7 @@ func (v *TerminalView) StatusBar() string {
 	if host := v.currentHost(); host != nil {
 		p = host.StatusLabels()
 	}
-	bar := statusBarWithStatuslineHidden(p.provider, p.model, v.redaction.Text(redaction.Terminal, displayRoot(p.workspace)),
+	bar := statusBarWithDirectories(p.provider, p.model, v.redaction.Text(redaction.Terminal, displayRoot(p.workspace)), p.workspaceSuffix,
 		v.width, v.unicode, v.ColorEnabled(), p.remote, v.statuslineHidden, magenta, blue, p.context, p.tokens, p.steps, p.mode, p.thinking)
 	return autoreviewPrefixFor(bar, p.autoreview, v.unicode, v.ColorEnabled())
 }
@@ -784,7 +784,8 @@ func (h uiTerminalViewHost) DisplaySummaries() []session.Summary {
 
 func (h uiTerminalViewHost) StatusLabels() panelFields {
 	u := h.ui
-	return panelFields{provider: u.provider, model: u.model, workspace: u.workingDirectory(),
+	cwd, suffix := statusWorkspace(u.runner, u.root)
+	return panelFields{provider: u.provider, model: u.model, workspace: cwd, workspaceSuffix: suffix,
 		context: u.contextLabel(), tokens: u.usageLabel(), steps: u.stepsLabel(), mode: u.modeLabel(), thinking: u.thinkingLabel(),
 		remote: u.remote.service != nil && u.remote.service.Status().Running, autoreview: u.autoreview.Enabled()}
 }

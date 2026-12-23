@@ -153,7 +153,7 @@ func workspaceFingerprint(state string) string {
 }
 
 func (t *managedToolset) listAgents() (llm.ToolResult, error) {
-	list := t.manager.List()
+	list := t.manager.modelRoster()
 	for i := range list {
 		list[i].LastOutcome = ""
 		list[i].ChangedFiles = nil

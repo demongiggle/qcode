@@ -40,6 +40,15 @@ func (r *promptRun) localReadBatch(calls []llm.ToolCall) (*readBatch, bool) {
 		(r.injectionSeen && !r.injectionApprovedForRun) {
 		return nil, false
 	}
+	// Multi-root walks share pagination across directories. Run them
+	// serially rather than pinning just the active root in the batch.
+	if _, dirs := r.agent.WorkingDirectories(); len(dirs) > 1 {
+		for _, call := range calls {
+			if (call.Name == "list" || call.Name == "search") && activityArgument(call.Arguments, "path") == "" {
+				return nil, false
+			}
+		}
+	}
 	base := r.agent.tools
 	if managed, ok := base.(*managedToolset); ok {
 		base = managed.base

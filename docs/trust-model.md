@@ -68,9 +68,25 @@ When a response contains two or more `write` or `edit` calls, qcode can run up t
 
 Results and diffs appear in request order. Steering or cancellation stops new launches. A write already in progress can finish, and completed changes remain on disk and in change tracking even if another call fails. External programs can still modify files during execution.
 
+## Working directory privacy
+
+Each agent’s folder list guides its default searches and file operations.
+Adding a directory keeps the same tools available. Shell commands run once
+in the active folder and can use paths to the other folders.
+
+When a helper has folders outside main’s registered roots, qcode leaves
+its task details out of main’s roster and work history searches. Delegated
+replies and changes to shared files still reach main. The full journal
+remains available to the user and in session files and debug exports.
+
+This is soft isolation. Explicit paths, shell commands and other tools
+can still reach files allowed by the operating system or sandbox. A
+helper can disclose data in a reply or shared file. Use separate access
+controls for confidential material.
+
 ## Without the sandbox
 
-Without `--sandbox`, `read`, `list`, `search`, and `view_image` can inspect paths outside the agent's current directory, subject to operating-system permissions. Absolute paths and parent-relative paths such as `../notes.txt` are accepted; relative paths resolve against the agent's current directory (initially `--cwd`). The `write` and `edit` tools reject paths that lexically leave that directory with one exception on Unix. An absolute filename directly under `/tmp`, such as `/tmp/qcode-release-notes.md`, is allowed. New temporary files use mode `0600`. Existing targets must be regular files owned by the current user with one link. Symlinks, nested paths and arbitrary `TMPDIR` locations do not qualify. Normal workspace symlinks and the `shell` tool can still reach anything allowed by the operating-system account. The `change_directory` tool can select an existing directory outside the launch workspace; subsequent write and edit confinement follows that selected directory.
+Without `--sandbox`, `read`, `list`, `search`, and `view_image` can inspect paths outside the agent's current directory, subject to operating-system permissions. Absolute paths and parent-relative paths such as `../notes.txt` are accepted; relative paths resolve against the agent's current directory (initially `--cwd`). The `write` and `edit` tools accept paths inside the active directory or, with multiple registrations, any registered directory. Unix has one exception. An absolute filename directly under `/tmp`, such as `/tmp/qcode-release-notes.md`, is allowed. New temporary files use mode `0600`. Existing targets must be regular files owned by the current user with one link. Symlinks, nested paths and arbitrary `TMPDIR` locations do not qualify. Normal workspace symlinks and the `shell` tool can still reach anything allowed by the operating-system account. The `change_directory` tool can select an existing directory outside the launch workspace; subsequent write and edit confinement follows that selected directory.
 
 ## With the sandbox (`--sandbox`, Linux)
 
@@ -80,14 +96,29 @@ Each shell call receives a fresh namespace with no network by default, a hidden 
 
 ## Requesting more directories
 
+In an interactive session the model can propose one existing folder with
+`add_working_directory`. Registration requires confirmation in the agent's
+terminal tab, even for an already accessible folder. The tool treats the
+path literally, expands a leading `~/` and resolves symlinks before showing
+the folder. Registration leaves the active directory and files unchanged.
+In sandbox mode, any new read/write grant needs separate approval.
+
 The model can call `request_directory_access` when work requires another directory. qcode asks the interactive user to approve an editable directory path, grants it read/write for the current session, and clears added grants on `/new`. The filesystem root cannot be granted. Non-interactive directory requests are denied.
+
+The terminal expands `/dirs` paths and patterns locally. The preview grants no
+access. After confirmation, each new directory must pass the same sandbox
+checks as `change_directory`. Declining a grant cancels the entire addition,
+including any new grants staged for earlier matches. Registered paths are
+included in model requests. Registration does not automatically read files
+or run searches. Removing a directory or using `/dirs clear` leaves files
+and existing grants intact. Use `/new` to clear additional grants.
 
 `change_directory` and `create_agent.cwd` use the same authorization rules.
 Switching to an already approved directory needs no prompt; an unapproved
 destination requires user approval before the switch or creation proceeds.
 `/resume` restores saved grants before validating directories and falls back to
 the launch workspace with a warning when access is unavailable. `/new` also
-resets the active directory to launch.
+resets the directory list to the launch workspace. Opening the same session through a registered folder restores it under its original workspace and grants.
 
 ## Persistent command directories
 
