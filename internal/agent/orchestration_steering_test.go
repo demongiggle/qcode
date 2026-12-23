@@ -309,7 +309,7 @@ func TestDelegationToolsPersistAttributionAndRemainSearchable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Issue #69: completing the delegated task queues a bounded callback for main.
+			// Issue #69: completing the delegated task queues a callback for main.
 			callbackID := ""
 				deadline := time.Now().Add(3 * time.Second)
 				for callbackID == "" && time.Now().Before(deadline) {

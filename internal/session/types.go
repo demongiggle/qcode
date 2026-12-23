@@ -147,6 +147,8 @@ type Event struct {
 	ModelDuration time.Duration
 	// Consultation wakes consumers to read the durable consultation event log.
 	Consultation bool
+	// Delegated marks a worker completion already reported by the delegation log.
+	Delegated bool
 	// Delegation wakes consumers to read the durable delegation event log.
 	// It is emitted when a delegated sub-agent task finishes and a callback
 	// for main has been queued or merged.
@@ -189,14 +191,16 @@ type ConsultationEvent struct {
 }
 
 type DelegationEvent struct {
-	Sequence   uint64        `json:"sequence"`
-	AgentID    string        `json:"agent_id"`
-	RequestID  string        `json:"request_id,omitempty"`
-	CallbackID string        `json:"callback_id,omitempty"`
-	Status     string        `json:"status"`
-	Error      string        `json:"error,omitempty"`
-	Time       time.Time     `json:"time"`
-	Elapsed    time.Duration `json:"elapsed_ns"`
+	Sequence           uint64        `json:"sequence"`
+	AgentID            string        `json:"agent_id"`
+	RequestID          string        `json:"request_id,omitempty"`
+	CallbackID         string        `json:"callback_id,omitempty"`
+	CallbackBytes      int           `json:"callback_bytes,omitempty"`       // Entire queued prompt after merging.
+	TotalCallbackBytes int64         `json:"total_callback_bytes,omitempty"` // Session total through this event.
+	Status             string        `json:"status"`
+	Error              string        `json:"error,omitempty"`
+	Time               time.Time     `json:"time"`
+	Elapsed            time.Duration `json:"elapsed_ns"`
 }
 
 type WorkHistory struct {

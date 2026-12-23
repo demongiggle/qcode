@@ -601,7 +601,12 @@ func (m *AgentManager) startRequestLocked(id string, s *managedSession, req *pro
 	go func() {
 		defer m.wg.Done()
 		if start != nil {
-			start(id, req.id, req.prompt)
+			// The delegation event represents internal callbacks in the transcript.
+			prompt := req.prompt
+			if req.source == delegationCallbackSource {
+				prompt = ""
+			}
+			start(id, req.id, prompt)
 		}
 		var outcome string
 		var err error
@@ -661,7 +666,7 @@ func (m *AgentManager) finish(id string, req *promptRequest, err error, outcome 
 			outputTokens = nil
 			modelDuration = 0
 		}
-		m.emitEventLocked(ManagerEvent{Agent: s.summary, Duration: duration, OutputTokens: outputTokens, ModelDuration: modelDuration})
+		m.emitEventLocked(ManagerEvent{Agent: s.summary, Delegated: req.source == delegationSource, Duration: duration, OutputTokens: outputTokens, ModelDuration: modelDuration})
 	}
 	var callbackResponse, callbackErr string
 	if err == nil {

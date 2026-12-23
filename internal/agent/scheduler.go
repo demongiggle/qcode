@@ -29,7 +29,7 @@ func (s *promptScheduler) begin(parent context.Context, req *promptRequest) (con
 	s.active = req
 	s.cancel = cancel
 	s.started = time.Now()
-	if !req.compact && !strings.HasPrefix(req.prompt, "/") {
+	if req.source != delegationCallbackSource && !req.compact && !strings.HasPrefix(req.prompt, "/") {
 		s.latestPrompt = req.prompt
 	}
 	return runCtx, cancel
@@ -78,7 +78,11 @@ func (s *promptScheduler) pending(id string) bool {
 func (s *promptScheduler) queuedPrompts() []session.QueuedPrompt {
 	items := make([]session.QueuedPrompt, len(s.queue))
 	for i, req := range s.queue {
-		items[i] = session.QueuedPrompt{RequestID: req.id, Prompt: req.prompt, Source: req.source, Actor: req.actor, Intent: session.IntentQueue, State: session.InputPending}
+		prompt := req.prompt
+		if req.source == delegationCallbackSource {
+			prompt = "Sub-agent callback"
+		}
+		items[i] = session.QueuedPrompt{RequestID: req.id, Prompt: prompt, Source: req.source, Actor: req.actor, Intent: session.IntentQueue, State: session.InputPending}
 	}
 	return items
 }

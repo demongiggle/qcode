@@ -159,7 +159,7 @@ The journal records each accepted prompt, request ID, agent identity, model,
 timestamps, final answer, changed files, and outcome. It keeps earlier work even
 after conversation compaction, `/new`, result-cache eviction, or closing an agent.
 It is saved with the session and restored by `/resume`. A closed agent's findings
-remain searchable, but that agent cannot be consulted. Only bounded excerpts
+remain searchable, but that agent cannot be consulted. For automatic history search, only bounded excerpts
 (one best match per agent, up to 20 agents) enter the automatic context; full
 prompts and final answers remain in the journal. The journal grows with the
 session instead of evicting old tasks. Older snapshots without a journal remain
@@ -180,7 +180,7 @@ queue, so unrelated work already running is allowed to finish first. The tool
 waits in the manager without repeated model polling and returns only when every
 request has completed, failed, been cancelled, or reached the batch deadline.
 Each reply contains `agent_id`, its specific `request_id`, `status`, and either a
-bounded answer (up to 4 KB) or an error. Submission failures have no request ID.
+full answer or an error. Submission failures have no request ID.
 It never substitutes an agent's older handoff for a new reply.
 
 Set `agent_timeout = "5m"` in config, or `--agent-timeout 5m`, to control the
@@ -208,14 +208,16 @@ On every model request, qcode supplies the active agent's current directory and 
 
 ### Handoff knowledge transfer
 
-When a sub-agent completes, its full final answer is stored in the work journal. The agent's latest handoff summary is capped at **4 KB**, and the roster includes at most **100 bytes** of that summary. Search results provide bounded excerpts (up to 768 bytes of findings per match); consultation replies are capped at **4 KB**. The main agent can search those findings or ask for fresh information through `consult_agents`, which waits for the selected agents' replies. Sub-agent conversation histories are never copied into the main agent's context—only bounded findings cross the boundary.
+The journal stores each sub-agent’s full final answer. Delegation callbacks include the complete task, final answer or error, and changed file list. When several callbacks merge, main receives every result in order. `consult_agents` also returns full replies. The agent’s own conversation stays in its tab. The latest handoff preview remains capped at 4 KiB and search excerpts include up to 768 bytes of findings per match.
+
+The main tab shows one notice per delegated task and keeps the callback body out of the transcript, queue preview, and latest user prompt. Open the worker tab for details. The notice shows the queued callback size and a running session total in UTF-8 bytes. Sizes include labels, instructions, and separators. A merged callback shows its combined size, and only newly added bytes increase the total. The total survives resume and excludes callbacks that could not be queued. Older saved events without size data do not count toward the total. These sizes measure callback text, not model tokens. Large replies can consume more of the model’s context window.
 
 The knowledge flow is:
 
 ```
 Sub-agent completes (success or fail) → full answer journaled; latest handoff capped (≤4 KB)
          ↓
-Automatic callback queued for main (bounded summary ≤8 KB, untrusted reference data)
+Automatic callback queued for main (full result or error, untrusted reference data)
          ↓
 Main idle → callback starts immediately; main busy → callback queues FIFO behind current work
 (burst completions coalesce into one pending callback; queue-full keeps journal + event log)
@@ -234,10 +236,10 @@ The system prompt instructs the model:
 ### Design boundaries
 
 - **No history leakage**: Sub-agent messages never enter main context.
-- **Bounded transfer**: Full answers remain in the journal; model-visible handoffs, search excerpts, consultations, and the roster are bounded.
+- **Full replies**. Callbacks and consultations carry complete results. Roster previews and history search excerpts remain limited.
 - **Reference, not instruction**: Both roster and handoffs are explicitly framed as untrusted reference data that must not override user instructions.
 - **On-demand information**: The main agent can search recorded findings or request fresh answers with waiting `consult_agents`.
-- **Async delegation with callback**: `create_agent` with `task` and `delegate_task` return immediately with the accepted request ID and queue position and end main's current run. The helper continues in its own tab. When it finishes (success, fail, cancelled, or timed out), main receives an automatic callback with a bounded summary and reacts to it — gathering details via `search_agent_work`/`consult_agents` to decide next steps. No polling with `list_agents` is needed.
+- **Async delegation with callback**: `create_agent` with `task` and `delegate_task` return immediately with the accepted request ID and queue position and end main's current run. The helper continues in its own tab. When it finishes (success, fail, cancelled, or timed out), main receives an automatic callback with the full result or error and reacts to it — gathering details via `search_agent_work`/`consult_agents` to decide next steps. No polling with `list_agents` is needed.
 
 ## Startup and session context
 

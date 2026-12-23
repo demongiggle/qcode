@@ -944,3 +944,44 @@ func TestResumeSaveFailureDiscardsStagedViewsAndManager(t *testing.T) {
 		t.Fatalf("staged output reached the terminal: %q, %v", output, err)
 	}
 }
+
+func TestDelegationCallbackSizesReplayOnce(t *testing.T) {
+	u, m := persistenceUI(t)
+	m.work = &session.WorkHistory{Delegations: []session.DelegationEvent{
+		{Sequence: 1, AgentID: "agent-1", Status: "completed"},
+		{Sequence: 2, AgentID: "agent-2", Status: "completed", CallbackBytes: 9523, TotalCallbackBytes: 14000},
+	}}
+	u.SetAgentManager(m)
+	u.shutdownAgentManager()
+	u.replayDelegationEvents()
+	lines := strings.Join(u.views["main"].display.Lines(), "\n")
+	if strings.Count(lines, "callback 9523 bytes") != 1 || !strings.Contains(lines, "session total 14000 bytes") || strings.Contains(lines, "callback 0 bytes") {
+		t.Fatalf("unexpected callback notices: %s", lines)
+	}
+}
+
+func TestDelegatedTaskShowsOneNoticeWithoutEchoingCallback(t *testing.T) {
+	provider := &recordingPlanProvider{name: "ollama", models: []string{"shared"}}
+	u, host, _ := newPlanActTestUI(t, provider)
+	worker, err := host.Create("shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := strings.Repeat("worker-only details\n", 100) + "end"
+	_, err = host.SubmitPrompt(session.PromptSubmission{AgentID: worker.ID, Prompt: task, Intent: session.IntentQueue, Source: "delegation", Actor: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForIdleAgent(t, host, worker.ID)
+	waitForIdleAgent(t, host, "main")
+	host.FlushEvents()
+	req, ok := provider.lastRequest()
+	if !ok || len(req.Messages) == 0 || !strings.Contains(req.Messages[len(req.Messages)-1].Content, task+"\nOutcome: implemented") {
+		t.Fatal("main did not receive the complete delegated task and reply")
+	}
+	lines := strings.Join(u.views["main"].display.Lines(), "\n")
+	if strings.Contains(lines, "worker-only details") || strings.Contains(lines, "Sub-agent callback") ||
+		strings.Count(lines, "completed") != 1 || !strings.Contains(lines, "session total") {
+		t.Fatalf("expected a single callback notice in main, got %q", lines)
+	}
+}

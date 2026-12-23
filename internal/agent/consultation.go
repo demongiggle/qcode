@@ -124,7 +124,7 @@ func (m *AgentManager) consult(ctx context.Context, requests []ConsultationReque
 			if req.err != nil {
 				replies[i].Error = req.err.Error()
 			} else {
-				replies[i].Response = truncateUTF8(req.result.Response, maxHandoffBytes)
+				replies[i].Response = req.result.Response
 			}
 		}(i, req)
 	}

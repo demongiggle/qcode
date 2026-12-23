@@ -35,7 +35,12 @@ func (m *eventHub) recordConsultationEventLocked(event session.ConsultationEvent
 	m.emitEventLocked(ManagerEvent{Consultation: true})
 }
 
-func (m *eventHub) recordDelegationEventLocked(event session.DelegationEvent) {
+func (m *eventHub) recordDelegationEventLocked(event session.DelegationEvent, addedBytes int) {
+	// A merge adds only the separator and new callback to the session total.
+	if n := len(m.delegationEvents); n > 0 {
+		event.TotalCallbackBytes = m.delegationEvents[n-1].TotalCallbackBytes
+	}
+	event.TotalCallbackBytes += int64(addedBytes)
 	event.Sequence = uint64(len(m.delegationEvents)) + 1
 	event.Time = time.Now().UTC()
 	m.delegationEvents = append(m.delegationEvents, event)

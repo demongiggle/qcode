@@ -187,6 +187,9 @@ func (h *Host) RestoreWorkHistory(saved *session.WorkHistory) error {
 func (h *Host) ConsultationEvents(after uint64) []session.ConsultationEvent {
 	return h.manager.ConsultationEvents(after)
 }
+func (h *Host) DelegationEvents(after uint64) []session.DelegationEvent {
+	return h.manager.DelegationEvents(after)
+}
 func (h *Host) FlushEvents() { h.manager.FlushEvents() }
 
 func (h *Host) Shutdown() {

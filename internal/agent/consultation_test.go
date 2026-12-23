@@ -374,3 +374,15 @@ func TestConsultValidationAndMainOnlyTool(t *testing.T) {
 		t.Fatalf("child failure must be data: %+v %v", result, err)
 	}
 }
+
+func TestConsultPreservesFullReply(t *testing.T) {
+	manager := newTestManager(t, 2)
+	worker, err := manager.Create("worker-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies, err := manager.Consult(context.Background(), []ConsultationRequest{{AgentID: worker.ID, Prompt: "long"}})
+	if err != nil || len(replies) != 1 || replies[0].Response != strings.Repeat("result", 1000) {
+		t.Fatalf("expected the complete consultation reply, err = %v", err)
+	}
+}

@@ -540,16 +540,16 @@ func (u *UI) replayDelegationEvents() {
 	}
 	events := source.DelegationEvents(cursor)
 	for _, event := range events {
-		message := "Sub-agent " + event.AgentID + " (" + event.RequestID + "): " + event.Status
+		message := event.AgentID + " " + event.Status
 		if event.Elapsed > 0 {
-			message += " after " + formatRunDuration(event.Elapsed)
+			message += " in " + formatRunDuration(event.Elapsed)
 		}
-		if event.Error != "" {
-			message += ": " + event.Error
+		if event.CallbackBytes > 0 {
+			message += fmt.Sprintf(" · callback %d bytes · session total %d bytes", event.CallbackBytes, event.TotalCallbackBytes)
 		}
 		var mark *actionMark
-		if event.Error == "" && event.Status == "completed" {
-			mark = &actionMark{Operation: "delegation", Label: view.display.actionLabel("Delegation " + event.AgentID + " completed")}
+		if event.Status == "completed" {
+			mark = &actionMark{Operation: "delegation", Label: view.display.actionLabel(message)}
 		}
 		u.view.mu.Lock()
 		view.display.writeEventLocked(message, mark)
@@ -611,7 +611,7 @@ func (u *UI) handleAgentEvent(event session.Event) {
 		}
 		view.display.WriteNotice(message)
 	}
-	if event.Agent.ID != "main" && event.Agent.Status != session.StatusRunning {
+	if !event.Delegated && event.Agent.ID != "main" && event.Agent.Status != session.StatusRunning {
 		u.notifyMain(event.Agent)
 	}
 	u.autoreviewCtrl().MaybeTrigger(event)

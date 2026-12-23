@@ -18,9 +18,9 @@ func (m *AgentManager) DelegationEvents(after uint64) []session.DelegationEvent 
 	return eventsAfter(m.delegationEvents, after)
 }
 
-// formatDelegationCallback builds the bounded automatic prompt queued for main
+// formatDelegationCallback builds the automatic prompt queued for main
 // when a delegated sub-agent task finishes. The text is framed as untrusted
-// reference data; full findings stay in the work journal for search/consult.
+// reference data. Keep every result intact, including when callbacks merge.
 func formatDelegationCallback(agentID, requestID, status, task, response, errText string, files []string) string {
 	var b strings.Builder
 	b.WriteString(prompt.DelegationCallbackReference)
@@ -32,25 +32,25 @@ func formatDelegationCallback(agentID, requestID, status, task, response, errTex
 	b.WriteString(status)
 	if task != "" {
 		b.WriteString("\nTask: ")
-		b.WriteString(truncateUTF8(task, 512))
+		b.WriteString(task)
 	}
 	if status == "completed" {
 		if response != "" {
 			b.WriteString("\nOutcome: ")
-			b.WriteString(truncateUTF8(strings.TrimSpace(response), maxHandoffBytes))
+			b.WriteString(response)
 		}
 	} else if errText != "" {
 		b.WriteString("\nError: ")
-		b.WriteString(truncateUTF8(errText, 1024))
+		b.WriteString(errText)
 	}
 	if len(files) > 0 {
-		joined := truncateUTF8(strings.Join(files, ","), 256)
+		joined := strings.Join(files, ",")
 		if strings.TrimSpace(joined) != "" {
 			b.WriteString("\nFiles: ")
 			b.WriteString(joined)
 		}
 	}
-	return truncateUTF8(b.String(), 2*maxHandoffBytes)
+	return b.String()
 }
 
 // enqueueDelegationCallbackLocked queues one automatic callback for main when a
@@ -68,12 +68,13 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 	if m.shutdown {
 		return
 	}
+	event := session.DelegationEvent{
+		AgentID: completed.targetID, RequestID: completed.id,
+		Status: status, Error: errText, Elapsed: elapsed,
+	}
 	main, ok := m.sessions["main"]
 	if !ok {
-		m.recordDelegationEventLocked(session.DelegationEvent{
-			AgentID: completed.targetID, RequestID: completed.id,
-			Status: status, Error: truncateUTF8(errText, 1024), Elapsed: elapsed,
-		})
+		m.recordDelegationEventLocked(event, 0)
 		return
 	}
 	callbackText := formatDelegationCallback(completed.targetID, completed.id, status, completed.prompt, response, errText, files)
@@ -88,17 +89,15 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 		if i != len(main.queue)-1 {
 			break
 		}
+		previousBytes := len(pending.prompt)
 		merged := pending.prompt + "\n\n---\n\n" + callbackText
-		merged = truncateUTF8(merged, 2*maxHandoffBytes)
 		pending.prompt = merged
 		pending.files = mergeDelegationFiles(pending.files, files)
 		m.work[pending.journalIndex].Prompt = merged
 		m.work[pending.journalIndex].ChangedFiles = append([]string(nil), pending.files...)
-		m.recordDelegationEventLocked(session.DelegationEvent{
-			AgentID: completed.targetID, RequestID: completed.id,
-			CallbackID: pending.id, Status: status,
-			Error: truncateUTF8(errText, 1024), Elapsed: elapsed,
-		})
+		event.CallbackID = pending.id
+		event.CallbackBytes = len(merged)
+		m.recordDelegationEventLocked(event, len(merged)-previousBytes)
 		main.summary.QueueDepth = len(main.queue)
 		m.emitLocked(main.summary, 0)
 		return
@@ -118,6 +117,7 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 		files: append([]string(nil), files...),
 	}
 	req.journalIndex = m.recordQueued(req, main.summary)
+	event.CallbackID = req.id
 	if main.active == nil {
 		m.startRequestLocked("main", main, req)
 	} else {
@@ -128,21 +128,14 @@ func (m *AgentManager) enqueueDelegationCallbackLocked(completed *promptRequest,
 			m.work[req.journalIndex].Status = "failed"
 			m.work[req.journalIndex].Error = fmt.Sprintf("main queue is full (limit %d)", m.queueLimit)
 			m.work[req.journalIndex].Finished = time.Now().UTC()
-			m.recordDelegationEventLocked(session.DelegationEvent{
-				AgentID: completed.targetID, RequestID: completed.id,
-				CallbackID: req.id, Status: status,
-				Error: truncateUTF8(errText, 1024), Elapsed: elapsed,
-			})
+			m.recordDelegationEventLocked(event, 0)
 			return
 		}
 		main.summary.QueueDepth = main.enqueue(req)
 		m.emitLocked(main.summary, 0)
 	}
-	m.recordDelegationEventLocked(session.DelegationEvent{
-		AgentID: completed.targetID, RequestID: completed.id,
-		CallbackID: req.id, Status: status,
-		Error: truncateUTF8(errText, 1024), Elapsed: elapsed,
-	})
+	event.CallbackBytes = len(callbackText)
+	m.recordDelegationEventLocked(event, len(callbackText))
 }
 
 // mergeDelegationFiles unions delegated ChangedFiles for coalesced main
