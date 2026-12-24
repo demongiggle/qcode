@@ -310,11 +310,20 @@ func (v *TerminalView) clearToastLocked() {
 // PrintSystemMessage separates status and command feedback from surrounding
 // conversation so it remains easy to scan in both the terminal and history.
 func (v *TerminalView) PrintSystemMessage(message string) {
-	v.PrintMessage(transcript.NewGroup(v.display), message)
+	v.mu.Lock()
+	display := v.display
+	v.mu.Unlock()
+	if display == nil {
+		return
+	}
+	v.PrintMessage(transcript.NewGroup(display), message)
 }
 
 func (v *TerminalView) PrintMessage(out io.Writer, message string) {
-	if !transcript.Grouped(v.display) {
+	v.mu.Lock()
+	display := v.display
+	v.mu.Unlock()
+	if !transcript.Grouped(display) {
 		fmt.Fprintf(out, "\n%s\n\n", message)
 		return
 	}

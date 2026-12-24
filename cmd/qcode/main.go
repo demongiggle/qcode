@@ -227,13 +227,19 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	if interactive && !opts.updateModelMeta && (!term.IsTerminal(int(stdin.Fd())) || !term.IsTerminal(int(stdout.Fd()))) {
 		return nil, errors.New("interactive mode requires a terminal. Use `qcode prompt` for one-shot mode")
 	}
+	// Interactive sessions clear and redraw the screen immediately on launch,
+	// so pre-UI warnings written to stderr would be covered. Buffer them for
+	// the TUI to show below the header logo (or flush to stderr on early exit).
+	warningSink := newStartupWarningSink(interactive && !opts.updateModelMeta, diagnosticsOut, func() *redaction.Policy { return diagnosticsOut.Policy })
+	defer warningSink.FlushToFallback()
 	if !opts.demo {
 		cfg, inspectedPaths, diagnostics, err := config.Load()
 		policy.RegisterSecrets(cfg.Secrets()...)
-		writeConfigDiagnostics(diagnosticsOut, diagnostics, err)
 		if err != nil {
+			writeConfigDiagnostics(diagnosticsOut, diagnostics, err)
 			return nil, err
 		}
+		writeConfigDiagnostics(warningSink, diagnostics, nil)
 		loadedConfig = cfg
 		configPaths = inspectedPaths
 		configuredSkillPaths = append([]string(nil), cfg.Skills.Paths...)
@@ -249,7 +255,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			opts.sandboxCommandPaths = append([]string(nil), sandboxCommandPathFlags...)
 		}
 		applyConfig(&opts, cfg, setFlags)
-		if err := enforceStartupConfigCheck(diagnosticsOut, startupInput, stdin, stdout, stderr, opts.jsonEvents, opts.provider, opts.apiKey); err != nil {
+		if err := enforceStartupConfigCheck(diagnosticsOut, warningSink, startupInput, stdin, stdout, stderr, opts.jsonEvents, opts.provider, opts.apiKey); err != nil {
 			return nil, err
 		}
 	} else if len(sandboxCommandPathFlags) > 0 {
@@ -326,7 +332,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	if opts.sandbox && !opts.demo {
 		resolved, warnings := tools.ResolveSandboxCommandPaths(opts.sandboxCommandPaths, protectedPaths)
 		for _, warning := range warnings {
-			fmt.Fprintln(diagnosticsOut, "WARNING:", warning)
+			warningSink.Report("WARNING: " + warning)
 		}
 		sandboxCommandPaths = resolved
 	}
@@ -350,28 +356,18 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			fmt.Fprintln(diagnosticsOut, "WARNING:", sandboxNotice, "Continuing without sandbox.")
 		}
 	}
-	// Interactive sessions redraw the screen immediately, so pre-UI warnings
-	// would be covered. Keep them for the TUI to show below the header logo.
-	var startupWarnings []string
-	reportStartupWarning := func(message string) {
-		if interactive {
-			startupWarnings = append(startupWarnings, message)
-			return
-		}
-		fmt.Fprintln(diagnosticsOut, message)
-	}
 	allSkillPaths := append(append([]string(nil), configuredSkillPaths...), configuredAutoloadPaths...)
 	var autoloadSkills []prompt.SkillSummary
 	var autoloadAlwaysBodies map[string]string
 	if len(configuredAutoloadPaths) > 0 || len(configuredSelectedSkills) > 0 {
 		loaded, alwaysBodies, skillWarnings, discoverErr := startupSkillDataWithWarnings(root, configuredSkillPaths, configuredAutoloadPaths, configuredAlwaysAutoloadPaths, configuredSelectedSkills, configuredSelectedAlwaysSkills)
 		if discoverErr != nil {
-			fmt.Fprintln(diagnosticsOut, "WARNING: cannot autoload skills:", discoverErr)
+			warningSink.Report(fmt.Sprintf("WARNING: cannot autoload skills: %v", discoverErr))
 		} else {
 			autoloadSkills = loaded
 			autoloadAlwaysBodies = alwaysBodies
 			for _, warning := range skillWarnings {
-				reportStartupWarning(warning)
+				warningSink.Report(warning)
 			}
 			for _, name := range configuredSelectedSkills {
 				found := false
@@ -382,7 +378,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 					}
 				}
 				if !found {
-					fmt.Fprintln(diagnosticsOut, "WARNING: configured skill selection not found, skipping:", name)
+					warningSink.Report("WARNING: configured skill selection not found, skipping: " + name)
 				}
 			}
 		}
@@ -391,9 +387,9 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	skillSelection.SetSelection(skillNames(autoloadSkills), skillAlwaysNames(autoloadSkills))
 	var mcpManager *mcpclient.Manager
 	if sandboxActive && len(loadedConfig.MCPServers) > 0 {
-		fmt.Fprintln(diagnosticsOut, "WARNING: MCP servers are disabled in sandbox mode")
+		warningSink.Report("WARNING: MCP servers are disabled in sandbox mode")
 	} else if !opts.demo && len(loadedConfig.MCPServers) > 0 {
-		mcpManager = mcpclient.New(loadedConfig.MCPServers, root, diagnosticsOut)
+		mcpManager = mcpclient.New(loadedConfig.MCPServers, root, warningSink)
 		defer mcpManager.Close()
 	}
 	registry, err := tools.NewWithOptions(root, tools.Options{MCP: mcpManager, Sandbox: sandboxActive, BubblewrapPath: sandboxPath, ProtectedPaths: protectedPaths, SandboxCommandPaths: sandboxCommandPaths, Skills: skillSelection, SearchBackend: opts.searchBackend, InsecureSkipTLSVerify: opts.dangerSkipTLSVerify})
@@ -402,7 +398,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	}
 	providers := &providerBuilder{config: loadedConfig, launchProvider: opts.provider,
 		launch: llm.Config{BaseURL: opts.baseURL, APIKey: opts.apiKey, InsecureSkipVerify: opts.dangerSkipTLSVerify},
-		policy: policy, warnings: diagnosticsOut}
+		policy: policy, warnings: warningSink}
 	var provider llm.Provider
 	var toolset agent.Toolset = registry
 	if opts.demo {
@@ -423,17 +419,17 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 				if opts.explicitThinking {
 					return nil, fmt.Errorf("Ollama Cloud model %q does not advertise thinking level %q; omit --thinking (or QCODE_THINKING) to use the model default", opts.model, opts.thinking)
 				}
-				reportStartupWarning("WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
+				warningSink.Report("WARNING: saved Ollama Cloud thinking level is unavailable; using the model default")
 				opts.thinking = ""
 			}
 		} else if llm.Kind(provider) == "ollama" && !opts.explicitThinking && opts.thinking != "" {
 			if tp, ok := provider.(llm.ThinkingProvider); ok && !thinkingAllowed(tp.ThinkingCapability(opts.model), opts.thinking) {
-				reportStartupWarning("WARNING: saved Ollama thinking level is unavailable; using the model default")
+				warningSink.Report("WARNING: saved Ollama thinking level is unavailable; using the model default")
 				opts.thinking = ""
 			}
 		}
 		if prepared.MissingThinkingMeta && opts.thinking != "" {
-			reportStartupWarning("WARNING: ignoring configured thinking level because no choices are available")
+			warningSink.Report("WARNING: ignoring configured thinking level because no choices are available")
 			opts.thinking = ""
 		}
 	}
@@ -441,9 +437,9 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	if !opts.demo {
 		memoDir, err := memo.DefaultDirectory()
 		if err != nil {
-			fmt.Fprintln(diagnosticsOut, "Memos unavailable:", err)
+			warningSink.Report(fmt.Sprintf("Memos unavailable: %v", err))
 		} else {
-			memoStore = memo.New(memoDir, func(message string) { fmt.Fprintln(diagnosticsOut, "Memo warning:", message) })
+			memoStore = memo.New(memoDir, func(message string) { warningSink.Report("Memo warning: " + message) })
 		}
 	}
 	system := prompt.System
@@ -459,7 +455,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	}
 
 	if opts.verbose {
-		fmt.Fprintln(diagnosticsOut, "note: --verbose only affects one-shot mode; the interactive UI ignores it")
+		warningSink.Report("note: --verbose only affects one-shot mode; the interactive UI ignores it")
 	}
 
 	// Terminal output must go through term.Terminal so asynchronous-looking stream
@@ -486,7 +482,7 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	if !opts.demo {
 		writer, err := config.NewRuntimePreferenceWriter()
 		if err != nil {
-			fmt.Fprintln(diagnosticsOut, "WARNING: runtime preferences unavailable:", err)
+			warningSink.Report(fmt.Sprintf("WARNING: runtime preferences unavailable: %v", err))
 		} else {
 			writer.SetLegacyConfig(loadedConfig)
 			services.preferences = writer
@@ -495,9 +491,6 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	services.attach(ui)
 	if opts.demo {
 		ui.SetDemoPromptScript(demo.InteractivePrompts(), demo.InteractivePromptDelay, demo.InteractiveQueueDelay)
-	}
-	if len(startupWarnings) > 0 {
-		ui.SetStartupWarnings(startupWarnings)
 	}
 	if sandboxNotice != "" {
 		ui.SetStartupNotice(sandboxNotice, sandboxChoice)
@@ -689,6 +682,8 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 			return nil, err
 		}
 	}
+	warningSink.AttachUI(ui)
+	defer warningSink.DetachUI()
 	err = ui.Run(context.Background())
 	switchRequested := ui.HasPendingSessionSwitch()
 	if selection := ui.TakeSessionSwitch(); selection != nil {

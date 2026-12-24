@@ -331,3 +331,39 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 		t.Fatalf("workspace A session was not saved across the switch: %+v", entriesA)
 	}
 }
+
+func TestInteractiveStartupWarningsRenderAfterRedraw(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	dir := filepath.Join(home, ".local", "etc", "qcode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "provider = \"ollama\"\n[providers.ollama]\nmodel = \"first\"\n[skills]\nselected = [\"missing-skill\"]\n[mcp_servers.broken]\ncommand = \"/nonexistent-qcode-mcp-server\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	term := startTerminal(t, home, root, "note: --verbose only affects one-shot mode; the interactive UI ignores it", "--verbose")
+	clearIdx := strings.Index(term.seen, "\x1b[2J\x1b[H")
+	if clearIdx < 0 {
+		t.Fatalf("expected initial TUI screen clear in output: %q", term.seen)
+	}
+	beforeClear := term.seen[:clearIdx]
+	afterClear := term.seen[clearIdx:]
+	for _, want := range []string{
+		"WARNING: configured skill selection not found, skipping: missing-skill",
+		`WARNING: MCP server "broken":`,
+		"note: --verbose only affects one-shot mode; the interactive UI ignores it",
+	} {
+		if strings.Contains(beforeClear, want) {
+			t.Fatalf("warning %q was printed before TUI screen clear where redraw would erase it", want)
+		}
+		if !strings.Contains(afterClear, want) {
+			t.Fatalf("warning %q missing inside TUI after screen clear; afterClear=%q", want, afterClear)
+		}
+	}
+	term.send("/quit\r")
+	term.expect("No new conversation to save.")
+	if err := term.cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}

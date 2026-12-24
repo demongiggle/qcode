@@ -19,10 +19,10 @@ import (
 //   - warnings only: print the same report + tip, then wait for Enter when
 //     running in an interactive terminal so the user notices. Non-terminal,
 //     piped, or --json-events runs only print and continue.
-func enforceStartupConfigCheck(out io.Writer, input io.Reader, stdin, stdout, stderr *os.File, jsonEvents bool, launchProvider, launchAPIKey string) error {
+func enforceStartupConfigCheck(out, warningOut io.Writer, input io.Reader, stdin, stdout, stderr *os.File, jsonEvents bool, launchProvider, launchAPIKey string) error {
 	issues, inspected, err := config.CheckDefault()
 	if err != nil {
-		fmt.Fprintln(out, "WARNING: cannot validate config:", err)
+		fmt.Fprintln(warningOut, "WARNING: cannot validate config:", err)
 		return nil
 	}
 	filtered := filterConfigIssuesForStartup(issues, launchProvider, launchAPIKey)

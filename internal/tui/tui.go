@@ -205,8 +205,10 @@ type skillCatalog struct {
 }
 
 type startupConfig struct {
+	mu        sync.Mutex
 	notice    string
 	warnings  []string
+	shown     bool
 	choice    bool
 	sessionID string
 }
@@ -559,7 +561,70 @@ func (u *UI) SetStartupNotice(message string, requireChoice bool) {
 
 // SetStartupWarnings displays non-fatal startup warnings below the header logo.
 func (u *UI) SetStartupWarnings(warnings []string) {
+	u.startup.mu.Lock()
+	defer u.startup.mu.Unlock()
 	u.startup.warnings = append([]string(nil), warnings...)
+}
+
+// PrintWarning displays a non-fatal warning inside the terminal UI. Warnings
+// arriving before startup rendering completes are queued with the startup
+// warnings so they appear below the header logo without being overwritten.
+func (u *UI) PrintWarning(warning string) {
+	if strings.TrimSpace(warning) == "" {
+		return
+	}
+	u.startup.mu.Lock()
+	if !u.startup.shown {
+		u.startup.warnings = append(u.startup.warnings, warning)
+		u.startup.mu.Unlock()
+		return
+	}
+	u.startup.mu.Unlock()
+	if formatted := u.formatWarning(warning); formatted != "" {
+		u.view.PrintSystemMessage(formatted)
+	}
+}
+
+// DrainUnshownStartupWarnings returns and clears any startup warnings that
+// were never rendered to the terminal UI (for example, if terminal setup
+// failed before startup output began).
+func (u *UI) DrainUnshownStartupWarnings() []string {
+	u.startup.mu.Lock()
+	defer u.startup.mu.Unlock()
+	if u.startup.shown || len(u.startup.warnings) == 0 {
+		return nil
+	}
+	out := append([]string(nil), u.startup.warnings...)
+	u.startup.warnings = nil
+	return out
+}
+
+func (u *UI) formatWarning(warning string) string {
+	warning = strings.TrimSpace(warning)
+	if warning == "" {
+		return ""
+	}
+	if u.view.redaction != nil {
+		warning = u.view.redaction.Text(redaction.Terminal, warning)
+	}
+	lines := strings.Split(strings.ReplaceAll(warning, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = sanitizeDiffLine(line, "<ESC>")
+	}
+	return yellow + strings.Join(lines, "\n") + reset
+}
+
+func (u *UI) printStartupWarnings() {
+	u.startup.mu.Lock()
+	warnings := u.startup.warnings
+	u.startup.warnings = nil
+	u.startup.shown = true
+	u.startup.mu.Unlock()
+	for _, warning := range warnings {
+		if formatted := u.formatWarning(warning); formatted != "" {
+			u.view.PrintSystemMessage(formatted)
+		}
+	}
 }
 
 // SetTheme selects a terminal palette without persisting it. Startup uses the
@@ -684,12 +749,38 @@ func (u *UI) beginTerminalSession(ctx context.Context) (func(), error) {
 }
 
 func (u *UI) runStartupSequence() (bool, error) {
-	u.termView().PrintHeader()
-	for _, warning := range u.startup.warnings {
-		if warning = strings.TrimSpace(warning); warning != "" {
-			u.view.PrintSystemMessage(yellow + warning + reset)
+	if id := u.startup.sessionID; id != "" {
+		if u.startup.choice {
+			u.termView().PrintHeader()
+			if u.startup.notice != "" {
+				u.view.PrintSystemMessage(yellow + u.startup.notice + reset)
+			}
+			continued, err := u.inputCtrl().ReadChoice("[c] Continue without sandbox  [l] Leave > ")
+			if err != nil {
+				if err == io.EOF {
+					return false, nil
+				}
+				return false, err
+			}
+			if !continued {
+				return false, nil
+			}
 		}
+		if err := u.restoreSession(id); err != nil {
+			return false, fmt.Errorf("cannot resume saved session: %w", err)
+		}
+		u.activateRestoredTab()
+		u.printStartupWarnings()
+		if !u.startup.choice && u.startup.notice != "" {
+			u.view.PrintSystemMessage(yellow + u.startup.notice + reset)
+		}
+		if _, err := u.persistence.store.LoadMetadata(id); err != nil {
+			u.view.PrintSystemMessage("Session metadata: " + err.Error())
+		}
+		return true, nil
 	}
+	u.termView().PrintHeader()
+	u.printStartupWarnings()
 	if u.startup.notice != "" {
 		u.view.PrintSystemMessage(yellow + u.startup.notice + reset)
 	}
@@ -703,15 +794,6 @@ func (u *UI) runStartupSequence() (bool, error) {
 		}
 		if !continued {
 			return false, nil
-		}
-	}
-	if id := u.startup.sessionID; id != "" {
-		if err := u.restoreSession(id); err != nil {
-			return false, fmt.Errorf("cannot resume saved session: %w", err)
-		}
-		u.activateRestoredTab()
-		if _, err := u.persistence.store.LoadMetadata(id); err != nil {
-			u.view.PrintSystemMessage("Session metadata: " + err.Error())
 		}
 	}
 	return true, nil

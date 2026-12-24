@@ -5,6 +5,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"qcode/internal/redaction"
 )
 
 type statusRunner struct{}
@@ -46,6 +48,40 @@ func TestStartupWarningsRenderInHeader(t *testing.T) {
 	}
 	if strings.Contains(got, "tip: ") {
 		t.Fatalf("startup output should omit the busy tip: %q", got)
+	}
+}
+
+func TestPrintWarningQueuesBeforeStartupSanitizesAndPrintsLiveAfter(t *testing.T) {
+	var out bytes.Buffer
+	policy, err := redaction.New(redaction.Config{}, []string{"top-secret-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &UI{runner: statusRunner{}, view: TerminalView{display: newHistoryWriter(&out), width: 80, statusActive: true, redaction: policy}}
+	u.PrintWarning("WARNING: pre-start top-secret-token \x1b[31mboom\x1b[0m")
+	if out.Len() != 0 {
+		t.Fatalf("warning printed before startup header: %q", out.String())
+	}
+	if _, err := u.runStartupSequence(); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if strings.Contains(got, "top-secret-token") {
+		t.Fatalf("startup warning leaked secret: %q", got)
+	}
+	wantQueued := yellow + "WARNING: pre-start " + redaction.Marker + " <ESC>[31mboom<ESC>[0m" + reset
+	if !strings.Contains(got, wantQueued) {
+		t.Fatalf("startup output missing sanitized warning %q: %q", wantQueued, got)
+	}
+	if unshown := u.DrainUnshownStartupWarnings(); len(unshown) != 0 {
+		t.Fatalf("expected no unshown warnings after startup, got %v", unshown)
+	}
+	beforeLive := out.Len()
+	u.PrintWarning("WARNING: live refresh top-secret-token")
+	live := out.String()[beforeLive:]
+	wantLive := yellow + "WARNING: live refresh " + redaction.Marker + reset
+	if !strings.Contains(live, wantLive) {
+		t.Fatalf("live warning missing %q: %q", wantLive, live)
 	}
 }
 
