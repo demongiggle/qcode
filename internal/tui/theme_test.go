@@ -21,6 +21,47 @@ func TestSelectThemeUpdatesLivePreviewAndAccepts(t *testing.T) {
 	}
 }
 
+// The prompt bar and text use semantic codes only: magenta maps to the
+// palette Accent role and bright white to its Text role, so every palette
+// recolors stored prompts (including wrapped rows) with no hardcoded values.
+func TestUserPromptBarUsesThemeAccentAndText(t *testing.T) {
+	line := formatUserPromptLines("review the parser thoroughly", true, true)
+	for _, id := range []string{"dracula", "catppuccin-latte"} {
+		palette, ok := qtheme.Lookup(id)
+		if !ok {
+			t.Fatalf("%s palette not found", id)
+		}
+		themed := qtheme.TransformANSI(line, palette)
+		if !strings.Contains(themed, rgbSGR(38, palette.Accent)) {
+			t.Fatalf("%s bar = %q, want Accent %s", id, themed, palette.Accent)
+		}
+		if !strings.Contains(themed, rgbSGR(38, palette.Text)) {
+			t.Fatalf("%s text = %q, want Text %s", id, themed, palette.Text)
+		}
+	}
+	if got := qtheme.TransformANSI(line, qtheme.Default()); got != line {
+		t.Fatalf("default theme changed semantic prompt line: %q", got)
+	}
+
+	dracula, _ := qtheme.Lookup("dracula")
+	history := newHistoryWriter(io.Discard)
+	history.AddLine(line)
+	snapshot := history.Snapshot()
+	snapshot.lines = snapshot.lines[:len(snapshot.lines)-1] // Drop the unfinished tail.
+	rows := historyRowsForTheme(snapshot, 12, dracula)
+	if len(rows) < 2 {
+		t.Fatalf("themed wrapped rows = %+v, want a continuation row", rows)
+	}
+	for _, row := range rows {
+		if plain := plainHistoryText(row.text); !strings.HasPrefix(plain, "│ ") {
+			t.Fatalf("themed row %q lost the prompt bar", plain)
+		}
+		if !strings.Contains(row.text, rgbSGR(38, dracula.Accent)) {
+			t.Fatalf("themed row %q lost the accent bar color", row.text)
+		}
+	}
+}
+
 func TestSelectThemeCancelsWithEscapeOrCtrlC(t *testing.T) {
 	for _, key := range []string{"\x1b", string([]byte{ctrlC})} {
 		var output bytes.Buffer

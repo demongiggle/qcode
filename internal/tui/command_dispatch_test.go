@@ -102,7 +102,7 @@ func TestSubmittedSlashCommandsPreserveDraftAndEchoRules(t *testing.T) {
 				t.Errorf("draft = %q, want preserved = %t", draft, test.keepDraft)
 			}
 			output := strings.Join(display.Lines(), "\n")
-			if !strings.Contains(output, test.output) || strings.Contains(output, "> ") != test.shouldEcho {
+			if !strings.Contains(output, test.output) || strings.Contains(output, "| /") != test.shouldEcho {
 				t.Errorf("transcript = %q, want output %q and echo = %t", output, test.output, test.shouldEcho)
 			}
 			if u.view.viewport.browsing == test.shouldEcho {

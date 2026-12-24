@@ -436,7 +436,7 @@ func TestBackgroundTodoArchivedBeforeNextPrompt(t *testing.T) {
 	u.installStartObserver(manager)
 	start("worker", "request-2", "next prompt")
 	got := strings.Join(history.Lines(), "\n")
-	if strings.Count(got, "Previous work") != 1 || strings.Index(got, "Previous work") >= strings.Index(got, "> next prompt") {
+	if strings.Count(got, "Previous work") != 1 || strings.Index(got, "Previous work") >= strings.Index(got, "| next prompt") {
 		t.Fatalf("expected previous checklist before prompt: %q", got)
 	}
 }

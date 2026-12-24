@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestSteeringTranscriptEchoesOnlyDeliveredPrompts(t *testing.T) {
 			u := &UI{manager: manager, verbose: verbose, views: map[string]*agentView{}}
 			u.views["main"] = &agentView{display: &agentDisplay{ui: u, id: "main", history: history}}
 			u.replaySteeringEvents()
-			if got := strings.Join(history.Lines(), "\n"); strings.Contains(got, ">") || (!verbose && got != "") {
+			if got := strings.Join(history.Lines(), "\n"); strings.Contains(got, "skip generated files") || (!verbose && got != "") {
 				t.Fatalf("undelivered steer changed history: %q", got)
 			}
 			manager.events = append(manager.events, session.SteeringEvent{
@@ -76,7 +77,7 @@ func TestSteeringTranscriptEchoesOnlyDeliveredPrompts(t *testing.T) {
 			})
 			u.replaySteeringEvents()
 			got := strings.Join(history.Lines(), "\n")
-			if !strings.Contains(got, "> skip generated files") {
+			if !strings.Contains(got, "| skip generated files") {
 				t.Fatalf("delivered steer missing from history: %q", got)
 			}
 			if verbose {
@@ -89,7 +90,7 @@ func TestSteeringTranscriptEchoesOnlyDeliveredPrompts(t *testing.T) {
 						t.Fatalf("verbose history missing %q: %q", want, got)
 					}
 				}
-				if strings.Index(got, "replanning") > strings.Index(got, "> skip") || strings.Index(got, "> skip") > strings.Index(got, "delivered") {
+				if strings.Index(got, "replanning") > strings.Index(got, "| skip") || strings.Index(got, "| skip") > strings.Index(got, "delivered") {
 					t.Fatalf("prompt echo is not between replanning and delivery: %q", got)
 				}
 			} else if strings.Contains(got, "Steer request-2") {
@@ -127,15 +128,65 @@ func TestPromptEchoTargetsAgentViewAndSkipsCommands(t *testing.T) {
 	observer("main", "request-2", "/compact")
 	observer("main", "request-3", "")
 	observer("agent-2", "request-4", "closed tab")
-	if got := strings.Join(other.Lines(), "\n"); got != "> review the parser" {
+	if got := strings.Join(other.Lines(), "\n"); got != "| review the parser" {
 		t.Fatalf("agent-1 history = %q", got)
 	}
 	if got := strings.Join(history.Lines(), "\n"); got != "" {
 		t.Fatalf("commands, empty prompts, and unknown agents changed main history: %q", got)
 	}
 	observer("main", "request-5", "ordinary task")
-	if got := strings.Join(history.Lines(), "\n"); got != "> ordinary task" {
+	if got := strings.Join(history.Lines(), "\n"); got != "| ordinary task" {
 		t.Fatalf("main history = %q", got)
+	}
+}
+
+func TestFormatUserPromptLines(t *testing.T) {
+	colored := func(bar, line string) string {
+		return reset + magenta + bold + bar + " " + reset + userPromptTextStyle + line + reset
+	}
+	for _, test := range []struct {
+		name           string
+		text           string
+		color, unicode bool
+		want           string
+	}{
+		{name: "plain unicode multiline with blank line", text: "first\n\nthird\n", unicode: true, want: "│ first\n│ \n│ third"},
+		{name: "plain ascii", text: "first\nsecond", want: "| first\n| second"},
+		{name: "crlf and cr normalize", text: "a\r\nb\rc", unicode: true, want: "│ a\n│ b\n│ c"},
+		{name: "colored unicode", text: "first\nsecond", color: true, unicode: true,
+			want: colored("│", "first") + "\n" + colored("│", "second")},
+		{name: "colored ascii", text: "first", color: true, want: colored("|", "first")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := formatUserPromptLines(test.text, test.color, test.unicode); got != test.want {
+				t.Fatalf("formatted = %q, want %q", got, test.want)
+			}
+			if strings.Contains(formatUserPromptLines(test.text, test.color, test.unicode), "> ") {
+				t.Fatalf("formatted prompt kept the old > prefix: %q", formatUserPromptLines(test.text, test.color, test.unicode))
+			}
+		})
+	}
+}
+
+// Every physical line of a multiline prompt carries the bar, and the prompt
+// group keeps one blank line before and after it.
+func TestPromptEchoBarLinesKeepBlankSeparators(t *testing.T) {
+	history := newHistoryWriter(io.Discard)
+	u := &UI{views: map[string]*agentView{}}
+	d := &agentDisplay{ui: u, id: "main", history: history}
+	u.views["main"] = &agentView{display: d}
+	u.view.display = d
+	u.view.unicode = true
+	u.view.PrintSystemMessage("before")
+	u.echoPrompt("main", "first line\n\nthird line")
+	u.view.PrintSystemMessage("after")
+	lines := history.Lines()
+	for i := range lines {
+		lines[i] = plainHistoryText(lines[i])
+	}
+	want := []string{"before", "", "│ first line", "│ ", "│ third line", "", "after"}
+	if !reflect.DeepEqual(lines, want) {
+		t.Fatalf("transcript lines = %#v, want %#v", lines, want)
 	}
 }
 

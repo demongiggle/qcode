@@ -1022,25 +1022,50 @@ func (u *UI) echoLine(agentID, text string) {
 	u.addEchoLine(agentID, text)
 }
 
-// addEchoLine prefixes text with "> " and records it in an agent's
-// transcript. The prefix is applied to the first line only, so embedded
-// newlines keep their original line breaks.
+// userPromptTextStyle makes submitted prompts read as more prominent than
+// assistant text without introducing a new hue. Bright white is the semantic
+// code the theme transform maps to the palette's Text role, so contrast
+// follows the active palette on light and dark themes alike; bold carries the
+// extra prominence where the Text role matches ordinary body text.
+const userPromptTextStyle = bold + brightWhite
+
+// formatUserPromptLines marks every line of a submitted prompt with a thin
+// vertical bar and one space of padding. The bar uses the semantic magenta
+// code, which the theme transform maps to the palette's Accent role, so no
+// color values are hardcoded here and theme switches recolor stored lines.
+// With color disabled the same bar is emitted as plain text.
+func formatUserPromptLines(text string, color, unicodeEnabled bool) string {
+	bar := interfaceGlyph(unicodeEnabled, "│", "|")
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	// A trailing newline terminates the last line; it is not an extra line
+	// of the message.
+	normalized = strings.TrimSuffix(normalized, "\n")
+	lines := strings.Split(normalized, "\n")
+	for i, line := range lines {
+		if color {
+			lines[i] = reset + magenta + bold + bar + " " + reset + userPromptTextStyle + line + reset
+		} else {
+			lines[i] = bar + " " + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// addEchoLine records a submitted prompt in an agent's transcript as its own
+// output group, which keeps one blank line before the prompt. The following
+// group supplies the blank line after it.
 func (u *UI) addEchoLine(agentID, text string) {
 	u.view.mu.Lock()
 	display := u.view.display
 	if view := u.views[agentID]; view != nil {
 		display = view.display
 	}
-	fixed := u.view.fixedInput
 	u.view.mu.Unlock()
 	if display == nil {
 		return
 	}
-	if fixed {
-		display.AddLine(reset + "> " + text)
-	} else {
-		display.AddLine("> " + text)
-	}
+	display.AddLine(formatUserPromptLines(text, u.view.ColorEnabled(), u.view.unicode))
 }
 
 // echoPrompt records a prompt when the agent engages with it. Slash commands
@@ -1058,7 +1083,7 @@ func (u *UI) echoPrompt(agentID, prompt string) {
 	// Redact the raw prompt before inserting ANSI, so a secret spanning
 	// markup delimiters cannot leak or break matching.
 	redacted := u.view.redaction.Text(redaction.Terminal, prompt)
-	rendered := renderPromptInline(redacted, true, u.view.unicode)
+	rendered := renderPromptInline(redacted, true, u.view.unicode, userPromptTextStyle)
 	u.addEchoLine(agentID, rendered)
 }
 

@@ -32,6 +32,57 @@ func TestFixedComposerSeparatorPreservesTranscriptBlanks(t *testing.T) {
 	}
 }
 
+// Wrapped prompt rows repeat the bar at any width, and their anchor columns
+// still point into the one logical source line.
+func TestWrappedUserPromptRowsRepeatBar(t *testing.T) {
+	h := newHistoryWriter(io.Discard)
+	h.AddLine(formatUserPromptLines("alpha beta gamma delta", true, true))
+	snapshot := h.Snapshot()
+	snapshot.lines = snapshot.lines[:len(snapshot.lines)-1] // Drop the unfinished tail.
+	rows := historyRows(snapshot, 12)
+	plains := make([]string, len(rows))
+	for i, row := range rows {
+		plains[i] = plainHistoryText(row.text)
+	}
+	want := []string{"│ alpha beta", "│ gamma", "│ delta"}
+	if !reflect.DeepEqual(plains, want) {
+		t.Fatalf("wrapped rows at width 12 = %#v, want %#v", plains, want)
+	}
+	source := "│ alpha beta gamma delta"
+	if got := rows[1].position.column; got != strings.Index(source, "gamma") {
+		t.Fatalf("continuation anchor = %d, want column of gamma in %q", got, source)
+	}
+	for _, width := range []int{8, 80} {
+		for _, row := range historyRows(snapshot, width) {
+			plain := plainHistoryText(row.text)
+			if !strings.HasPrefix(plain, "│ ") {
+				t.Fatalf("width %d row %q lost the prompt bar", width, plain)
+			}
+			if visibleWidth(row.text) > width {
+				t.Fatalf("width %d row %q is %d cells wide", width, plain, visibleWidth(row.text))
+			}
+		}
+	}
+}
+
+// Fenced-code rows also start with a bar, but without the prompt bar's bold
+// they keep the ordinary continuation layout.
+func TestFencedCodeBarIsNotTreatedAsUserPrompt(t *testing.T) {
+	h := newHistoryWriter(io.Discard)
+	h.AddLine(magenta + "│ " + reset + yellow + "alpha beta gamma delta" + reset)
+	snapshot := h.Snapshot()
+	snapshot.lines = snapshot.lines[:len(snapshot.lines)-1] // Drop the unfinished tail.
+	rows := historyRows(snapshot, 12)
+	plains := make([]string, len(rows))
+	for i, row := range rows {
+		plains[i] = plainHistoryText(row.text)
+	}
+	want := []string{"│ alpha beta", "gamma delta"}
+	if !reflect.DeepEqual(plains, want) {
+		t.Fatalf("wrapped fence rows = %#v, want %#v", plains, want)
+	}
+}
+
 func TestViewportPagesOverlapTwoRenderedRows(t *testing.T) {
 	for _, wrapped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("wrapped=%v", wrapped), func(t *testing.T) {

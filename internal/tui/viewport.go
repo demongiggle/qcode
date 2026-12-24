@@ -111,9 +111,63 @@ func plainHistoryText(text string) string {
 	return result.String()
 }
 
+// userPromptPrefix extracts the styled bar prefix of a submitted prompt line
+// together with its plain form. Colored prompt bars carry bold before the bar
+// (see formatUserPromptLines); requiring it keeps fenced-code, blockquote, and
+// table rows that also start with a bar from being treated as prompts. Plain
+// lines have no styling to tell them apart, so the bar alone decides.
+func userPromptPrefix(text, plain string) (prefix, plainPrefix string, ok bool) {
+	switch {
+	case strings.HasPrefix(plain, "│ "):
+		plainPrefix = "│ "
+	case strings.HasPrefix(plain, "| "):
+		plainPrefix = "| "
+	default:
+		return "", "", false
+	}
+	offset, consumed := 0, 0
+	hasANSI, boldBar := false, false
+	for _, unit := range displayUnits(text) {
+		isANSI := strings.HasPrefix(unit.raw, "\x1b")
+		if !isANSI && consumed >= len(plainPrefix) {
+			break
+		}
+		offset += len(unit.raw)
+		if isANSI {
+			if consumed < len(plainPrefix) {
+				hasANSI = true
+				if consumed == 0 && unit.raw == bold {
+					boldBar = true
+				}
+			}
+		} else {
+			consumed += len(unit.raw)
+		}
+	}
+	if hasANSI && !boldBar {
+		return "", "", false
+	}
+	return text[:offset], plainPrefix, true
+}
+
 // Question options are retained as logical numbered lines. Reserve the marker
 // before wrapping so resizing keeps the same layout as the question panel.
 func wrapHistoryLine(text, plain string, width int) (wrapped, continuation string) {
+	if prefix, plainPrefix, ok := userPromptPrefix(text, plain); ok {
+		indent := visibleWidth(prefix)
+		if width > 0 && width <= indent {
+			return wrapANSI(text, width, ""), ""
+		}
+		contentWidth := width
+		if width > 0 {
+			contentWidth = max(1, width-indent)
+		}
+		// Repeat the whole styled prefix on continuation rows so the bar
+		// survives rewrapping at any width and the text style is restored
+		// after the bar on every row.
+		wrapped := wrapANSI(text[len(prefix):], contentWidth, "")
+		return prefix + strings.ReplaceAll(wrapped, "\n", "\n"+prefix), plainPrefix
+	}
 	if strings.HasPrefix(plain, "   ") {
 		end := 3
 		for end < len(plain) && plain[end] >= '0' && plain[end] <= '9' {

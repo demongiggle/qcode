@@ -551,4 +551,14 @@ func TestRenderPromptInline(t *testing.T) {
 			t.Fatalf("themed code span = %q, want Dracula Prompt RGB 139;233;253", got)
 		}
 	})
+
+	// With a base style, plain text after an inline span restores the prompt
+	// style instead of falling back to the terminal default.
+	t.Run("base style restores after spans", func(t *testing.T) {
+		got := renderPromptInline("a `x` b", true, true, userPromptTextStyle)
+		want := "a " + cyan + "x" + reset + userPromptTextStyle + " b"
+		if got != want {
+			t.Fatalf("rendered = %q, want %q", got, want)
+		}
+	})
 }
