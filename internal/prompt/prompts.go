@@ -165,6 +165,9 @@ type SkillSummary struct {
 	// Autoload marks skills that were enabled automatically from
 	// skills.autoload_paths / [[skills.autoload]] at startup.
 	Autoload bool `json:"autoload,omitempty"`
+	// Local marks skills discovered only from workspace-local roots
+	// (.agents/skills, .qcode/skills, or relative custom paths).
+	Local bool `json:"local,omitempty"`
 	// SizeBytes estimates the full SKILL.md size for context display.
 	SizeBytes int `json:"size_bytes,omitempty"`
 }

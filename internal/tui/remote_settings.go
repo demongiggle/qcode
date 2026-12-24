@@ -152,7 +152,7 @@ func (u *UI) ConfigureRemoteAgent(ctx context.Context, id string, settings Remot
 			return nil
 		}, func() error {
 			if id == "main" && preferences.Skills != nil {
-				return preferences.Skills.PersistSelectedSkills(names, always)
+				return persistSkillsForWorkspace(preferences.Skills, u.root, summaries)
 			}
 			return nil
 		})

@@ -267,6 +267,42 @@ func (w *RuntimePreferenceWriter) PersistSelectedSkills(selected, always []strin
 	return w.persistSkills(normalizedSelected, normalizedAlways)
 }
 
+// PersistWorkspaceSelectedSkills atomically records global /skill selections
+// under [skills] and workspace-local /skill selections under
+// [skills.workspaces."<canonical-dir>"]. Empty local lists update an existing
+// workspace entry (or override a lower-layer entry) without creating new empty
+// workspace tables for unrelated directories.
+func (w *RuntimePreferenceWriter) PersistWorkspaceSelectedSkills(workspace string, selected, always, localSelected, localAlways []string) error {
+	if w == nil {
+		return errors.New("runtime preference writer is nil")
+	}
+	if !utf8.ValidString(workspace) {
+		return errors.New("workspace path contains invalid UTF-8")
+	}
+	normalizedSelected, normalizedAlways, err := normalizeSelectedSkillsPreference(selected, always)
+	if err != nil {
+		return err
+	}
+	normalizedLocalSelected, normalizedLocalAlways, err := normalizeSelectedSkillsPreference(localSelected, localAlways)
+	if err != nil {
+		return err
+	}
+	canonical := canonicalWorkspacePath(workspace)
+	if canonical == "" {
+		if len(normalizedLocalSelected) > 0 || len(normalizedLocalAlways) > 0 {
+			return errors.New("workspace path must not be empty for local skill selection")
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.persistSkills(normalizedSelected, normalizedAlways)
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	createIfMissing := len(normalizedLocalSelected) > 0 || len(normalizedLocalAlways) > 0 || w.providerConfig.Skills.HasWorkspaceSelection(canonical)
+	return w.persistWorkspaceSkills(canonical, normalizedSelected, normalizedAlways, normalizedLocalSelected, normalizedLocalAlways, createIfMissing)
+}
+
 // PersistAllowedAgentModels records the human-curated [[agents.allow_models]]
 // roster in the user config. Entries are normalized (trimmed, validated,
 // deduped, sorted); an empty list clears the roster to the default

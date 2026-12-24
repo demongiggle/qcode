@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,12 +315,73 @@ func TestSelectedValidation(t *testing.T) {
 		{"[skills]\nselected = [\"Bad Name\"]\n", "invalid skill name"},
 		{"[skills]\nselected_always = [\"good\"]\nselected = [\"other\"]\n", "without matching"},
 		{"[skills]\nselected = [\"good\"]\nselected_always = [\"BAD\"]\n", "invalid skill name"},
+		{"[skills.workspaces.\"relative/dir\"]\nselected = [\"good\"]\n", "invalid workspace path"},
+		{"[skills.workspaces.\"/abs/proj\"]\nselected = [\"Bad Name\"]\n", "invalid skill name"},
+		{"[skills.workspaces.\"/abs/proj\"]\nselected = [\"other\"]\nselected_always = [\"good\"]\n", "without matching"},
 	} {
 		path := writeConfig(t, t.TempDir(), "config.toml", tc.content)
 		_, _, diagnostics := load([]string{path})
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Error(), tc.message) {
 			t.Fatalf("content %q diagnostics = %v, want %q", tc.content, diagnostics, tc.message)
 		}
+	}
+}
+
+func TestWorkspaceSkillSelectionMergeAndLookup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projA := filepath.Join(home, "proj-a")
+	projB := filepath.Join(home, "proj-b")
+	projC := filepath.Join(home, "proj-c")
+	for _, dir := range []string{projA, projB, projC} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	low := writeConfig(t, dir, "low.toml", fmt.Sprintf(`
+[skills]
+selected = ["global-a"]
+selected_always = []
+
+[skills.workspaces."~/proj-a"]
+selected = ["old-a"]
+selected_always = ["old-a"]
+
+[skills.workspaces.%q]
+selected = ["only-b"]
+selected_always = []
+`, projB))
+	high := writeConfig(t, dir, "high.toml", fmt.Sprintf(`
+[skills.workspaces.%q]
+selected = ["sync-qcode-docs"]
+selected_always = []
+`, projA))
+
+	cfg, _, diagnostics := load([]string{high, low})
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %v", diagnostics)
+	}
+	selA, alwaysA := cfg.Skills.NormalizedSelectionForWorkspace(projA)
+	if got, want := strings.Join(selA, ","), "global-a,sync-qcode-docs"; got != want {
+		t.Fatalf("projA selected = %q, want %q", got, want)
+	}
+	if len(alwaysA) != 0 {
+		t.Fatalf("projA always = %v, want empty", alwaysA)
+	}
+	selB, alwaysB := cfg.Skills.NormalizedSelectionForWorkspace(projB)
+	if got, want := strings.Join(selB, ","), "global-a,only-b"; got != want {
+		t.Fatalf("projB selected = %q, want %q", got, want)
+	}
+	if len(alwaysB) != 0 {
+		t.Fatalf("projB always = %v, want empty", alwaysB)
+	}
+	selC, alwaysC := cfg.Skills.NormalizedSelectionForWorkspace(projC)
+	if got, want := strings.Join(selC, ","), "global-a"; got != want {
+		t.Fatalf("projC selected = %q, want %q", got, want)
+	}
+	if len(alwaysC) != 0 {
+		t.Fatalf("projC always = %v, want empty", alwaysC)
 	}
 }
 

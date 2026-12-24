@@ -247,7 +247,6 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 		// Legacy autoload_paths entries are lazy; merge both forms.
 		configuredAutoloadPaths = append(append([]string(nil), lazyAutoload...), alwaysAutoload...)
 		configuredAlwaysAutoloadPaths = append([]string(nil), alwaysAutoload...)
-		configuredSelectedSkills, configuredSelectedAlwaysSkills = cfg.Skills.NormalizedSelection()
 		redactionConfig = cfg.Redaction
 		setFlags := make(map[string]bool)
 		flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
@@ -325,6 +324,9 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 	root, err := filepath.Abs(opts.root)
 	if err != nil {
 		return nil, err
+	}
+	if !opts.demo {
+		configuredSelectedSkills, configuredSelectedAlwaysSkills = loadedConfig.Skills.NormalizedSelectionForWorkspace(root)
 	}
 	questionsAvailable := interactive && !opts.jsonEvents
 	protectedPaths := append([]string(nil), configPaths...)
@@ -782,7 +784,7 @@ func skillSummaries(catalog *skills.Catalog) []prompt.SkillSummary {
 func summariesForSkills(available []skills.Skill) []prompt.SkillSummary {
 	summaries := make([]prompt.SkillSummary, len(available))
 	for i, skill := range available {
-		summaries[i] = prompt.SkillSummary{Name: skill.Name, Description: skill.Description, SizeBytes: skill.SizeBytes}
+		summaries[i] = prompt.SkillSummary{Name: skill.Name, Description: skill.Description, Local: skill.Local, SizeBytes: skill.SizeBytes}
 	}
 	return summaries
 }
@@ -924,7 +926,7 @@ func startupSkillDataWithWarnings(root string, configuredPaths, autoloadPaths, a
 		if !autoloadSet[skill.Name] && !selectedSet[skill.Name] {
 			continue
 		}
-		summary := prompt.SkillSummary{Name: skill.Name, Description: skill.Description, SizeBytes: skill.SizeBytes}
+		summary := prompt.SkillSummary{Name: skill.Name, Description: skill.Description, Local: skill.Local, SizeBytes: skill.SizeBytes}
 		if autoloadSet[skill.Name] || alwaysAutoloadSet[skill.Name] {
 			summary.Autoload = true
 		}

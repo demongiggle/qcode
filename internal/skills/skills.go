@@ -25,11 +25,14 @@ const (
 
 // Skill is a discovered instruction bundle. Name and Description are safe to
 // show in the system prompt; the document itself is only returned on demand.
-// SizeBytes is the on-disk SKILL.md size for context estimates.
+// SizeBytes is the on-disk SKILL.md size for context estimates. Local is true
+// when the skill exists only in workspace-local roots (.agents/skills,
+// .qcode/skills, or relative custom paths) and not in any global root.
 type Skill struct {
 	Name        string
 	Description string
 	SizeBytes   int
+	Local       bool
 	path        string
 	root        string
 }
@@ -190,6 +193,15 @@ func (s *Selection) Load(name string) (string, error) {
 type skillSource struct {
 	base  string
 	label string
+	local bool
+}
+
+func isWorkspaceLocalPath(configured string) bool {
+	base := strings.TrimSpace(configured)
+	if base == "~" || strings.HasPrefix(base, "~/") || strings.HasPrefix(base, "~"+string(filepath.Separator)) {
+		return false
+	}
+	return !filepath.IsAbs(base)
 }
 
 func sourceRoots(root string, customPaths ...string) (string, []skillSource, error) {
@@ -204,18 +216,18 @@ func sourceRoots(root string, customPaths ...string) (string, []skillSource, err
 	// can override a skill installed for the current user.
 	var sources []skillSource
 	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
-		sources = append(sources, skillSource{filepath.Join(home, ".qcode", "skills"), "~/.qcode/skills"})
+		sources = append(sources, skillSource{base: filepath.Join(home, ".qcode", "skills"), label: "~/.qcode/skills", local: false})
 	}
 	sources = append(sources,
-		skillSource{filepath.Join(abs, ".agents", "skills"), ".agents/skills"},
-		skillSource{filepath.Join(abs, ".qcode", "skills"), ".qcode/skills"},
+		skillSource{base: filepath.Join(abs, ".agents", "skills"), label: ".agents/skills", local: true},
+		skillSource{base: filepath.Join(abs, ".qcode", "skills"), label: ".qcode/skills", local: true},
 	)
 	for _, configured := range customPaths {
 		configured = strings.TrimSpace(configured)
 		if configured == "" {
 			continue
 		}
-		sources = append(sources, skillSource{resolvePath(abs, configured), configured})
+		sources = append(sources, skillSource{base: resolvePath(abs, configured), label: configured, local: isWorkspaceLocalPath(configured)})
 	}
 	return abs, sources, nil
 }
@@ -381,6 +393,7 @@ func Discover(root string, customPaths ...string) (*Catalog, error) {
 		return nil, err
 	}
 	byName := make(map[string]Skill)
+	hasGlobal := make(map[string]bool)
 	locations := Locations(abs, customPaths...)
 	for _, source := range sources {
 		base := source.base
@@ -419,11 +432,15 @@ func Discover(root string, customPaths ...string) (*Catalog, error) {
 			if err != nil {
 				return nil, fmt.Errorf("read skill %q: %w", entry.Name(), err)
 			}
+			if !source.local {
+				hasGlobal[entry.Name()] = true
+			}
 			byName[entry.Name()] = Skill{Name: entry.Name(), Description: description, SizeBytes: int(min(int64(maxFileSize+1), info.Size())), path: resolved, root: base}
 		}
 	}
 	items := make([]Skill, 0, len(byName))
 	for _, skill := range byName {
+		skill.Local = !hasGlobal[skill.Name]
 		items = append(items, skill)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })

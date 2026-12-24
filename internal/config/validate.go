@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -106,27 +107,52 @@ func validStatuslineSegment(segment string) bool {
 }
 
 func validateSkillSelection(path string, skills Skills) error {
+	if err := validateSkillSelectionLists(path, "skills", skills.Selected, skills.SelectedAlways); err != nil {
+		return err
+	}
+	if len(skills.Workspaces) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(skills.Workspaces))
+	for workspace := range skills.Workspaces {
+		keys = append(keys, workspace)
+	}
+	sort.Strings(keys)
+	for _, workspace := range keys {
+		if !validWorkspacePathKey(workspace) {
+			return fmt.Errorf("parse config %s: skills.workspaces contains invalid workspace path %q (want an absolute or ~/... directory path)", path, workspace)
+		}
+		entry := skills.Workspaces[workspace]
+		prefix := fmt.Sprintf("skills.workspaces[%q]", workspace)
+		if err := validateSkillSelectionLists(path, prefix, entry.Selected, entry.SelectedAlways); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSkillSelectionLists(path, prefix string, selectedList, alwaysList []string) error {
 	selected := map[string]bool{}
-	for _, raw := range skills.Selected {
+	for _, raw := range selectedList {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
 		if !validSkillSelectionName(name) {
-			return fmt.Errorf("parse config %s: skills.selected contains invalid skill name %q (want 1-64 lowercase letters, digits, hyphens, or underscores)", path, raw)
+			return fmt.Errorf("parse config %s: %s.selected contains invalid skill name %q (want 1-64 lowercase letters, digits, hyphens, or underscores)", path, prefix, raw)
 		}
 		selected[name] = true
 	}
-	for _, raw := range skills.SelectedAlways {
+	for _, raw := range alwaysList {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
 		if !validSkillSelectionName(name) {
-			return fmt.Errorf("parse config %s: skills.selected_always contains invalid skill name %q (want 1-64 lowercase letters, digits, hyphens, or underscores)", path, raw)
+			return fmt.Errorf("parse config %s: %s.selected_always contains invalid skill name %q (want 1-64 lowercase letters, digits, hyphens, or underscores)", path, prefix, raw)
 		}
 		if !selected[name] {
-			return fmt.Errorf("parse config %s: skills.selected_always contains %q without matching skills.selected entry", path, name)
+			return fmt.Errorf("parse config %s: %s.selected_always contains %q without matching %s.selected entry", path, prefix, name, prefix)
 		}
 	}
 	return nil

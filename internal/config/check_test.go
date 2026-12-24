@@ -114,3 +114,25 @@ func TestCheckCleanNewStyle(t *testing.T) {
 		t.Fatalf("issues = %v, want clean", issues)
 	}
 }
+
+func TestCheckWorkspaceSkillsValidation(t *testing.T) {
+	dir := t.TempDir()
+	cleanPath := filepath.Join(dir, "clean.toml")
+	clean := "[skills]\nselected = [\"global-one\"]\nselected_always = []\n\n[skills.workspaces.\"/tmp/project-a\"]\nselected = [\"sync-qcode-docs\"]\nselected_always = []\n"
+	if err := os.WriteFile(cleanPath, []byte(clean), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if issues := CheckPaths([]string{cleanPath}); len(issues) != 0 {
+		t.Fatalf("clean workspace skills issues = %v, want none", issues)
+	}
+
+	badPath := filepath.Join(dir, "bad.toml")
+	bad := "[skills.workspaces.\"relative\"]\nselected = [\"sync-qcode-docs\"]\n"
+	if err := os.WriteFile(badPath, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	issues := CheckPaths([]string{badPath})
+	if len(issues) != 1 || issues[0].Severity != SeverityError || issues[0].Key != "skills.workspaces" {
+		t.Fatalf("bad workspace path issues = %v, want skills.workspaces error", issues)
+	}
+}

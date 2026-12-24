@@ -490,6 +490,10 @@ func keyAndFixForValidateError(msg string) (string, string) {
 		return "statusline_hidden", "Use only remote, mode, model, think, ws, ctx, step, tok (for example statusline_hidden = [\"tok\"])."
 	case strings.Contains(msg, "theme must be one of"):
 		return "theme", "Pick a theme from docs/configuration.md (for example theme = \"catppuccin-mocha\") or remove it."
+	case strings.Contains(msg, "skills.workspaces") && strings.Contains(msg, "selected_always"):
+		return "skills.workspaces", "Every workspace selected_always name must also appear in that workspace's selected list with 1-64 lowercase letters/digits/hyphens/underscores."
+	case strings.Contains(msg, "skills.workspaces"):
+		return "skills.workspaces", "Use an absolute or ~/... workspace path and skill names with 1-64 lowercase letters/digits/hyphens/underscores."
 	case strings.Contains(msg, "skills.selected_always"):
 		return "skills.selected_always", "Every selected_always name must also appear in skills.selected with 1-64 lowercase letters/digits/hyphens/underscores."
 	case strings.Contains(msg, "skills.selected"):

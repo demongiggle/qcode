@@ -397,6 +397,156 @@ func TestPersistSelectedSkillsRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestPersistWorkspaceSelectedSkills(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projA := filepath.Join(home, "my project a")
+	projB := filepath.Join(home, "project-b")
+	projC := filepath.Join(home, "project-c")
+	for _, dir := range []string{projA, projB, projC} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "# keep comment\r\nprovider = \"openai\"\r\n\r\n[web_search]\r\nbackend = \"duckduckgo\"\r\n"
+	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	writer := newRuntimePreferenceWriter(path)
+
+	// Save global + local skills for projA.
+	if err := writer.PersistWorkspaceSelectedSkills(projA, []string{"global-one"}, nil, []string{"sync-qcode-docs"}, []string{"sync-qcode-docs"}); err != nil {
+		t.Fatal(err)
+	}
+	firstBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Idempotent repeat save keeps bytes and CRLF identical.
+	if err := writer.PersistWorkspaceSelectedSkills(projA, []string{"global-one"}, nil, []string{"sync-qcode-docs"}, []string{"sync-qcode-docs"}); err != nil {
+		t.Fatal(err)
+	}
+	secondBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(firstBytes) != string(secondBytes) {
+		t.Fatalf("repeat save changed file:\nfirst:  %q\nsecond: %q", firstBytes, secondBytes)
+	}
+	if strings.Contains(strings.ReplaceAll(string(secondBytes), "\r\n", ""), "\n") {
+		t.Fatalf("CRLF was not preserved: %q", secondBytes)
+	}
+
+	// Save global + local skills for projB without clobbering projA.
+	if err := writer.PersistWorkspaceSelectedSkills(projB, []string{"global-one", "global-two"}, []string{"global-two"}, []string{"local-b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Save only global skills in projC: must NOT create an empty projC table.
+	if err := writer.PersistWorkspaceSelectedSkills(projC, []string{"global-one", "global-two"}, []string{"global-two"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "project-c") {
+		t.Fatalf("unexpected empty workspace table created for projC:\n%s", data)
+	}
+	cfg, _, diagnostics := load([]string{path})
+	if len(diagnostics) != 0 {
+		t.Fatalf("reload diagnostics = %v\ncontent:\n%s", diagnostics, data)
+	}
+	selA, alwaysA := cfg.Skills.NormalizedSelectionForWorkspace(projA)
+	if got, want := strings.Join(selA, ","), "global-one,global-two,sync-qcode-docs"; got != want {
+		t.Fatalf("projA selected = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(alwaysA, ","), "global-two,sync-qcode-docs"; got != want {
+		t.Fatalf("projA always = %q, want %q", got, want)
+	}
+	selB, alwaysB := cfg.Skills.NormalizedSelectionForWorkspace(projB)
+	if got, want := strings.Join(selB, ","), "global-one,global-two,local-b"; got != want {
+		t.Fatalf("projB selected = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(alwaysB, ","), "global-two"; got != want {
+		t.Fatalf("projB always = %q, want %q", got, want)
+	}
+	selC, alwaysC := cfg.Skills.NormalizedSelectionForWorkspace(projC)
+	if got, want := strings.Join(selC, ","), "global-one,global-two"; got != want {
+		t.Fatalf("projC selected = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(alwaysC, ","), "global-two"; got != want {
+		t.Fatalf("projC always = %q, want %q", got, want)
+	}
+
+	// Clearing projA's local skills updates existing table to empty lists.
+	if err := writer.PersistWorkspaceSelectedSkills(projA, []string{"global-one"}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, diagnostics = load([]string{path})
+	if len(diagnostics) != 0 {
+		t.Fatalf("reload diagnostics after clear = %v", diagnostics)
+	}
+	selA, alwaysA = cfg.Skills.NormalizedSelectionForWorkspace(projA)
+	if got, want := strings.Join(selA, ","), "global-one"; got != want {
+		t.Fatalf("projA selected after clear = %q, want %q", got, want)
+	}
+	if len(alwaysA) != 0 {
+		t.Fatalf("projA always after clear = %v, want empty", alwaysA)
+	}
+}
+
+func TestPersistWorkspaceSelectedSkillsUpdatesHomeAliasAndOverridesLowerLayer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	projA := filepath.Join(home, "proj-a")
+	projLower := filepath.Join(home, "proj-lower")
+	for _, dir := range []string{projA, projLower} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	initial := "[skills.workspaces.\"~/proj-a\"]\nselected = [\"old\"]\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writer := newRuntimePreferenceWriter(path)
+	writer.SetLegacyConfig(Config{
+		Skills: Skills{
+			Workspaces: map[string]WorkspaceSkills{
+				canonicalWorkspacePath(projLower): {Selected: []string{"system-local"}},
+			},
+		},
+	})
+	// Updating via canonical absolute path reuses the existing ~/proj-a table.
+	if err := writer.PersistWorkspaceSelectedSkills(projA, nil, nil, []string{"fresh"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "[skills.workspaces.") != 1 {
+		t.Fatalf("expected ~/proj-a table to be updated in place, got:\n%s", data)
+	}
+	// Clearing projLower writes an explicit empty override because a lower layer configured it.
+	if err := writer.PersistWorkspaceSelectedSkills(projLower, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, diagnostics := load([]string{path})
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %v\ncontent:\n%s", diagnostics, data)
+	}
+	if !cfg.Skills.HasWorkspaceSelection(projLower) {
+		t.Fatalf("expected explicit empty override table for lower-layer workspace, got:\n%s", data)
+	}
+}
+
 func loadAndDecodeForTest(data []byte, cfg *Config) error {
 	return toml.Unmarshal(data, cfg)
 }

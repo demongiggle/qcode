@@ -292,16 +292,44 @@ func (u *UI) applySkillSelection(target settingsTarget, runner Runner, names, al
 			standalone.SetSkills(summaries)
 		}
 		return nil
-	}, func() { u.persistSkillsPreference(names, always) })
+	}, func() { u.persistSkillsPreference(summaries) })
 }
 
-func (u *UI) persistSkillsPreference(selected, always []string) {
+func splitSkillSelectionByScope(summaries []prompt.SkillSummary) (globalSelected, globalAlways, localSelected, localAlways []string) {
+	for _, summary := range summaries {
+		if summary.Local {
+			localSelected = append(localSelected, summary.Name)
+			if summary.AlwaysLoad {
+				localAlways = append(localAlways, summary.Name)
+			}
+			continue
+		}
+		globalSelected = append(globalSelected, summary.Name)
+		if summary.AlwaysLoad {
+			globalAlways = append(globalAlways, summary.Name)
+		}
+	}
+	return globalSelected, globalAlways, localSelected, localAlways
+}
+
+func persistSkillsForWorkspace(writer interface {
+	PersistSelectedSkills(selected, always []string) error
+	PersistWorkspaceSelectedSkills(workspace string, selected, always, localSelected, localAlways []string) error
+}, workspace string, summaries []prompt.SkillSummary) error {
+	globalSelected, globalAlways, localSelected, localAlways := splitSkillSelectionByScope(summaries)
+	if strings.TrimSpace(workspace) != "" {
+		return writer.PersistWorkspaceSelectedSkills(workspace, globalSelected, globalAlways, localSelected, localAlways)
+	}
+	return writer.PersistSelectedSkills(globalSelected, globalAlways)
+}
+
+func (u *UI) persistSkillsPreference(summaries []prompt.SkillSummary) {
 	preferences, main := u.runtimePreferenceTarget()
 	writer := preferences.Skills
 	if writer == nil || !main {
 		return
 	}
-	if err := writer.PersistSelectedSkills(selected, always); err != nil {
+	if err := persistSkillsForWorkspace(writer, u.root, summaries); err != nil {
 		u.view.PrintSystemMessage(yellow + "Warning: unable to persist skill selection: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 	}
 }

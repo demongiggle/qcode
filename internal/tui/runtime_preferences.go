@@ -29,6 +29,7 @@ type RuntimePreferenceWriters struct {
 	}
 	Skills interface {
 		PersistSelectedSkills(selected, always []string) error
+		PersistWorkspaceSelectedSkills(workspace string, selected, always, localSelected, localAlways []string) error
 	}
 	AllowedModels interface {
 		PersistAllowedAgentModels(entries []settings.AllowedAgentModel) error

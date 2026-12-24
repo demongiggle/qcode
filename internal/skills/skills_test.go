@@ -441,3 +441,52 @@ func TestLazyLoadSkipsSymlinkedSkillDirectoryLikeDiscovery(t *testing.T) {
 		t.Fatalf("lazy load = %q, %v; discovered skill = %q", got, err, want)
 	}
 }
+
+func TestDiscoverClassifiesGlobalAndWorkspaceLocalSkills(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	absCustom := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeSkill(t, home, ".qcode/skills/user-only/SKILL.md", "user skill")
+	writeSkill(t, home, ".qcode/skills/shared/SKILL.md", "global version")
+	writeSkill(t, home, "personal/home-custom/SKILL.md", "home custom skill")
+	writeSkill(t, absCustom, "abs-custom/SKILL.md", "abs custom skill")
+	writeSkill(t, root, ".agents/skills/agents-only/SKILL.md", "agents local skill")
+	writeSkill(t, root, ".qcode/skills/local-only/SKILL.md", "workspace local skill")
+	writeSkill(t, root, ".qcode/skills/shared/SKILL.md", "workspace override")
+	writeSkill(t, root, "team/skills/rel-custom/SKILL.md", "relative custom skill")
+
+	catalog, err := Discover(root, "team/skills", absCustom, "~/personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]Skill)
+	for _, skill := range catalog.Skills() {
+		byName[skill.Name] = skill
+	}
+	wantLocal := map[string]bool{
+		"user-only":   false,
+		"shared":      false, // exists globally too even though workspace overrides it
+		"home-custom": false,
+		"abs-custom":  false,
+		"agents-only": true,
+		"local-only":  true,
+		"rel-custom":  true,
+	}
+	for name, want := range wantLocal {
+		skill, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing discovered skill %q in %+v", name, byName)
+		}
+		if skill.Local != want {
+			t.Fatalf("skill %q Local = %v, want %v", name, skill.Local, want)
+		}
+	}
+	// Confirm workspace override still wins for loading content.
+	loaded, err := catalog.Load("shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLoadedSkill(t, loaded, "shared", filepath.Join(root, ".qcode/skills/shared/SKILL.md"), "workspace override")
+}

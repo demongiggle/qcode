@@ -91,6 +91,9 @@ type runtimePreferenceRecorder struct {
 	runsErr          error
 	selected         []string
 	selectedAlways   []string
+	skillWorkspace   string
+	localSelected    []string
+	localAlways      []string
 	skillsCalls      int
 	skillsErr        error
 	allowed          []config.AllowedAgentModel
@@ -161,8 +164,21 @@ func (r *runtimePreferenceRecorder) PersistAutoreviewRuns(runs int) error {
 
 func (r *runtimePreferenceRecorder) PersistSelectedSkills(selected, always []string) error {
 	r.skillsCalls++
+	r.skillWorkspace = ""
 	r.selected = append([]string(nil), selected...)
 	r.selectedAlways = append([]string(nil), always...)
+	r.localSelected = nil
+	r.localAlways = nil
+	return r.skillsErr
+}
+
+func (r *runtimePreferenceRecorder) PersistWorkspaceSelectedSkills(workspace string, selected, always, localSelected, localAlways []string) error {
+	r.skillsCalls++
+	r.skillWorkspace = workspace
+	r.selected = append([]string(nil), selected...)
+	r.selectedAlways = append([]string(nil), always...)
+	r.localSelected = append([]string(nil), localSelected...)
+	r.localAlways = append([]string(nil), localAlways...)
 	return r.skillsErr
 }
 

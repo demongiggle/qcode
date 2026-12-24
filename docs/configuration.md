@@ -149,24 +149,36 @@ layers; an `always_load = true` mark is sticky. In `/skill`, autoloaded
 skills show an `(auto)` / `(auto-always)` badge, and the stacked context bar
 splits system vs must-load vs lazy vs other vs remaining with no duplication.
 
-`skills.selected` and `skills.selected_always` persist an explicit `/skill`
-selection for new runs:
+`skills.selected`, `skills.selected_always`, and
+`[skills.workspaces."<dir>"]` persist an explicit `/skill` selection for new
+runs:
 
 ```toml
 [skills]
 selected = ["review-go"]
 selected_always = []
+
+[skills.workspaces."/absolute/path/to/project"]
+selected = ["project-local-skill"]
+selected_always = []
 ```
 
 `/skill`, `/skill name`, `/skill name!`, and `/skill none` on the `main` tab
 save the active selection here, preserving comments and unrelated tables.
-`selected_always` entries must also appear in `selected`. The lists use
-override semantics: a higher-priority layer with a non-nil list (including an
-explicit `[]`) replaces lower layers, unlike additive `paths`/`autoload`.
-At startup the persisted selection is unioned with autoload (always wins);
-unknown or missing skills warn and are skipped. Resumed sessions keep their
-saved skill selection, including always-load flags and cached bodies, and
-`/new` keeps the active tab selection.
+Global skills (from `~/.qcode/skills` or absolute/`~` `skills.paths`) are saved
+under `[skills]`; workspace-local skills (discovered only from
+`<workspace>/.qcode/skills`, `<workspace>/.agents/skills`, or relative
+`skills.paths`) are saved under `[skills.workspaces."<canonical-dir>"]` so
+switching to another project does not warn about or overwrite another project's
+local skills. `selected_always` entries must also appear in `selected`, and
+workspace keys must be absolute or `~/...` directory paths. Both global and
+per-workspace lists use override semantics: a higher-priority layer with a
+non-nil list (including an explicit `[]`) replaces lower layers, unlike
+additive `paths`/`autoload`. At startup the global selection and any matching
+workspace selection for the current working directory are unioned with autoload
+(always wins); unknown or missing skills for the active workspace warn and are
+skipped. Resumed sessions keep their saved skill selection, including
+always-load flags and cached bodies, and `/new` keeps the active tab selection.
 
 `interactive` defaults to `false`. When enabled in a terminal session, normal
 mode may ask up to three distinct, focused questions per submitted prompt.

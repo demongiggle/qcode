@@ -218,10 +218,12 @@ always_load = true
 ```
 
 New interactive runs also start with these skills selected: the persisted
-`selected`/`selected_always` unioned with autoload (always wins). Resumed
-sessions retain their saved selection, and `/skill` can change the active
-tab's selection. `/skill` on the main tab updates `selected` and
-`selected_always` in the user config.
+global `selected`/`selected_always` plus any matching
+`[skills.workspaces."<dir>"]` entry for the current working directory, unioned
+with autoload (always wins). Resumed sessions retain their saved selection,
+and `/skill` can change the active tab's selection. `/skill` on the main tab
+updates global selections under `[skills]` and workspace-local selections
+under `[skills.workspaces."<dir>"]` in the user config.
 
 ## Precedence and overrides
 

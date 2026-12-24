@@ -69,6 +69,9 @@ backend = "duckduckgo"
 # always_load = true
 # selected = ["review-go"]
 # selected_always = []
+# [skills.workspaces."/absolute/path/to/project"]
+# selected = ["project-local-skill"]
+# selected_always = []
 
 # Sub-agent model roster (/agent allow-models; roles: smart|balanced|cheap).
 # Empty roster lets helpers use main's current provider/model.

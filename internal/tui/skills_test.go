@@ -362,18 +362,53 @@ func TestSelectSkillsEscapeLeavesSelector(t *testing.T) {
 func TestSkillsPreferenceMainTabOnly(t *testing.T) {
 	recorder := &runtimePreferenceRecorder{}
 	u := &UI{manager: &preferenceAgentController{}, activeAgent: "agent-1", runtimePreferences: recorder.writers(), view: TerminalView{display: newHistoryWriter(&bytes.Buffer{})}}
-	u.persistSkillsPreference([]string{"review"}, nil)
+	u.persistSkillsPreference([]prompt.SkillSummary{{Name: "review"}})
 	if recorder.skillsCalls != 0 {
 		t.Fatalf("child tab persisted skills: %+v", recorder)
 	}
 	u.activeAgent = "main"
-	u.persistSkillsPreference([]string{"review"}, []string{"review"})
+	u.persistSkillsPreference([]prompt.SkillSummary{{Name: "review", AlwaysLoad: true}})
 	if recorder.skillsCalls != 1 || len(recorder.selected) != 1 || recorder.selected[0] != "review" || len(recorder.selectedAlways) != 1 {
 		t.Fatalf("main tab persistence = %+v", recorder)
 	}
-	u.persistSkillsPreference(nil, nil)
+	u.persistSkillsPreference(nil)
 	if recorder.skillsCalls != 2 || len(recorder.selected) != 0 || len(recorder.selectedAlways) != 0 {
 		t.Fatalf("cleared selection persistence = %+v", recorder)
+	}
+}
+
+func TestSkillsPreferenceSplitsGlobalAndWorkspaceLocal(t *testing.T) {
+	recorder := &runtimePreferenceRecorder{}
+	u := &UI{
+		root:               "/tmp/project-a",
+		manager:            &preferenceAgentController{},
+		activeAgent:        "main",
+		runtimePreferences: recorder.writers(),
+		view:               TerminalView{display: newHistoryWriter(&bytes.Buffer{})},
+	}
+	u.persistSkillsPreference([]prompt.SkillSummary{
+		{Name: "global-lazy"},
+		{Name: "global-always", AlwaysLoad: true},
+		{Name: "sync-qcode-docs", Local: true},
+		{Name: "local-always", Local: true, AlwaysLoad: true},
+	})
+	if recorder.skillsCalls != 1 {
+		t.Fatalf("skillsCalls = %d, want 1", recorder.skillsCalls)
+	}
+	if recorder.skillWorkspace != "/tmp/project-a" {
+		t.Fatalf("skillWorkspace = %q, want /tmp/project-a", recorder.skillWorkspace)
+	}
+	if got, want := strings.Join(recorder.selected, ","), "global-lazy,global-always"; got != want {
+		t.Fatalf("global selected = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(recorder.selectedAlways, ","), "global-always"; got != want {
+		t.Fatalf("global always = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(recorder.localSelected, ","), "sync-qcode-docs,local-always"; got != want {
+		t.Fatalf("local selected = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(recorder.localAlways, ","), "local-always"; got != want {
+		t.Fatalf("local always = %q, want %q", got, want)
 	}
 }
 

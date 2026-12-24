@@ -1,6 +1,7 @@
 package config
 
 import (
+	"sort"
 	"strings"
 
 	"qcode/internal/mcpclient"
@@ -184,15 +185,41 @@ func appendUniqueAutoload(existing, incoming []AutoloadEntry) []AutoloadEntry {
 // mergeSkillSelection overlays an incoming explicit skill selection with
 // override semantics. A non-nil incoming list replaces the merged value,
 // preserving an explicit empty list as "none". Missing keys inherit. Every
-// always name stays selected.
+// always name stays selected. Workspace selections merge per canonical path
+// with the same override rules.
 func mergeSkillSelection(dst *Skills, incoming Skills) {
-	if incoming.Selected != nil {
-		normalized, _, ok := normalizeSkillSelection(incoming.Selected)
+	mergeSelectionLists(&dst.Selected, &dst.SelectedAlways, incoming.Selected, incoming.SelectedAlways)
+	if len(incoming.Workspaces) == 0 {
+		return
+	}
+	if dst.Workspaces == nil {
+		dst.Workspaces = make(map[string]WorkspaceSkills, len(incoming.Workspaces))
+	}
+	keys := make([]string, 0, len(incoming.Workspaces))
+	for key := range incoming.Workspaces {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		canonical := canonicalWorkspacePath(key)
+		if canonical == "" {
+			continue
+		}
+		current := dst.Workspaces[canonical]
+		entry := incoming.Workspaces[key]
+		mergeSelectionLists(&current.Selected, &current.SelectedAlways, entry.Selected, entry.SelectedAlways)
+		dst.Workspaces[canonical] = current
+	}
+}
+
+func mergeSelectionLists(dstSelected, dstAlways *[]string, incomingSelected, incomingAlways []string) {
+	if incomingSelected != nil {
+		normalized, _, ok := normalizeSkillSelection(incomingSelected)
 		if ok {
 			if len(normalized) == 0 {
-				dst.Selected = []string{}
+				*dstSelected = []string{}
 			} else {
-				dst.Selected = append([]string(nil), normalized...)
+				*dstSelected = append([]string(nil), normalized...)
 			}
 		} else {
 			// Validation rejects the layer before merge; keep the prior
@@ -200,41 +227,36 @@ func mergeSkillSelection(dst *Skills, incoming Skills) {
 			return
 		}
 	}
-	if incoming.SelectedAlways != nil {
-		normalized, _, ok := normalizeSkillSelection(incoming.SelectedAlways)
+	if incomingAlways != nil {
+		normalized, _, ok := normalizeSkillSelection(incomingAlways)
 		if ok {
 			if len(normalized) == 0 {
-				dst.SelectedAlways = []string{}
+				*dstAlways = []string{}
 			} else {
-				dst.SelectedAlways = append([]string(nil), normalized...)
+				*dstAlways = append([]string(nil), normalized...)
 			}
 		} else {
 			return
 		}
 	}
-	if dst.SelectedAlways == nil {
+	if *dstAlways == nil {
 		return
 	}
-	if dst.Selected == nil {
-		dst.Selected = append([]string(nil), dst.SelectedAlways...)
+	if *dstSelected == nil {
+		*dstSelected = append([]string(nil), (*dstAlways)...)
 		return
 	}
 	selectedSet := map[string]bool{}
-	for _, name := range dst.Selected {
+	for _, name := range *dstSelected {
 		selectedSet[strings.TrimSpace(name)] = true
 	}
-	for _, name := range dst.SelectedAlways {
+	for _, name := range *dstAlways {
 		if !selectedSet[name] {
-			dst.Selected = append(dst.Selected, name)
+			*dstSelected = append(*dstSelected, name)
 			selectedSet[name] = true
 		}
 	}
-	// Keep the selected list deterministic after sticky inclusion.
-	for i := 1; i < len(dst.Selected); i++ {
-		for j := i; j > 0 && dst.Selected[j] < dst.Selected[j-1]; j-- {
-			dst.Selected[j], dst.Selected[j-1] = dst.Selected[j-1], dst.Selected[j]
-		}
-	}
+	sort.Strings(*dstSelected)
 }
 
 func mergeRedaction(dst *redaction.Config, src redaction.Config) {
