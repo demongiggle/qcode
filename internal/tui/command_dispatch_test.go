@@ -77,20 +77,21 @@ func TestSlashCommandMatchingPreservesLiteralPrompts(t *testing.T) {
 	}
 }
 
-func TestSubmittedSlashCommandsPreserveDraftAndEchoRules(t *testing.T) {
+func TestSubmittedSlashCommandsPreserveDraftAndSkipTranscriptEcho(t *testing.T) {
 	store := memo.New(t.TempDir(), nil)
 	for _, test := range []struct {
 		line, output string
 		keepDraft    bool
-		shouldEcho   bool
+		resetsPage   bool
 		exit         bool
 	}{
 		{line: "  /memo\ttwo  spaces  ", output: "Memo saved (1 total).", keepDraft: true},
 		{line: "/history\textra", output: "Usage: /history"},
 		{line: "/resume one two", output: "Usage: /resume [session-id]"},
 		{line: "/sessions", output: "Session management is unavailable."},
-		{line: "/quit", shouldEcho: true, exit: true},
-		{line: "/exit", shouldEcho: true, exit: true},
+		{line: "/help", output: "/help", resetsPage: true},
+		{line: "/quit", resetsPage: true, exit: true},
+		{line: "/exit", resetsPage: true, exit: true},
 	} {
 		t.Run(test.line, func(t *testing.T) {
 			u, display := newMemoTestUI(store, map[string]string{"main": "existing draft"})
@@ -102,11 +103,11 @@ func TestSubmittedSlashCommandsPreserveDraftAndEchoRules(t *testing.T) {
 				t.Errorf("draft = %q, want preserved = %t", draft, test.keepDraft)
 			}
 			output := strings.Join(display.Lines(), "\n")
-			if !strings.Contains(output, test.output) || strings.Contains(output, "| /") != test.shouldEcho {
-				t.Errorf("transcript = %q, want output %q and echo = %t", output, test.output, test.shouldEcho)
+			if !strings.Contains(output, test.output) || strings.Contains(output, "| /") || strings.Contains(output, "│ /") {
+				t.Errorf("transcript = %q, want output %q and no slash-command echo", output, test.output)
 			}
-			if u.view.viewport.browsing == test.shouldEcho {
-				t.Errorf("browsing = %t after command", u.view.viewport.browsing)
+			if u.view.viewport.browsing == test.resetsPage {
+				t.Errorf("browsing = %t after command, want page reset = %t", u.view.viewport.browsing, test.resetsPage)
 			}
 		})
 	}
@@ -145,6 +146,14 @@ func TestSubmittedSlashPromptKeepsOriginalText(t *testing.T) {
 	for _, line := range []string{"  /quit extra  ", "  /resume\tsession  ", " /unknown  two words  "} {
 		if u.handleSubmittedLine(context.Background(), line) || runner.prompt != line {
 			t.Fatalf("submitted %q, runner received %q", line, runner.prompt)
+		}
+	}
+	// Lines that are not registered commands are literal agent prompts, so
+	// they still appear in the transcript exactly as submitted.
+	transcriptText := strings.Join(u.view.display.Lines(), "\n")
+	for _, want := range []string{"/quit extra", "/unknown  two words"} {
+		if !strings.Contains(transcriptText, want) {
+			t.Fatalf("literal slash prompt %q missing from transcript %q", want, transcriptText)
 		}
 	}
 }

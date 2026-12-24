@@ -581,7 +581,8 @@ func (u *UI) SubmitRemote(actor, line string) error {
 		_, err := u.SubmitRemotePrompt(actor, session.PromptSubmission{AgentID: id, Prompt: line, Intent: session.IntentQueue})
 		return err
 	}
-	u.view.PrintSystemMessage(dim + "Remote " + sanitizeDiffLine(actor, "<ESC>") + ": " + sanitizeDiffLine(line, "<ESC>") + reset)
+	// Browser slash commands run through the terminal loop without leaving
+	// the command itself in the transcript, matching local submission.
 	u.dismissRemoteMenuForInput()
 	// Clear any partially typed local draft before injecting one complete remote
 	// command. interruptReader serializes injected batches from concurrent clients.

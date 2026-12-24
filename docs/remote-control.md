@@ -187,7 +187,8 @@ Serve strips the path prefix. URLs with a trailing slash also work.
   or confirming `/agent close <id>` sends the corresponding command to
   `POST /api/v1/actions`. Browser close confirmation sends `/agent close <id> --yes`.
 - Other slash commands go to `POST /api/v1/actions` and run through the terminal
-  command loop. The endpoint rejects bare `/exit` and `/quit`, `/provider` with
+  command loop. Like a locally typed command, the browser-submitted command
+  itself is not left in the transcript; only its output appears. The endpoint rejects bare `/exit` and `/quit`, `/provider` with
   or without arguments, `/dirs`, bare `/sessions`, and lines starting with `/remote`.
   Bare `/sessions` is terminal-only because switching workspaces rebuilds the
   terminal UI; in the browser, use the `/resume` selector above instead.

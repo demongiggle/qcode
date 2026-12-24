@@ -838,13 +838,18 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 		return false
 	}
 	if presentation == commandEcho {
-		// Slash commands and the synchronous runner echo here. Manager prompts
-		// echo when the agent starts engaging, so pending input stays out of
-		// the transcript.
-		if strings.HasPrefix(line, "/") {
-			u.echoLine(u.activeAgent, fullLine)
-		} else if u.manager == nil {
-			u.echoPrompt(u.activeAgent, fullLine)
+		// Recognized slash commands are not echoed: their output stands
+		// alone in the transcript. A slash-prefixed line that is not a
+		// registered command is a literal prompt for the agent, so it
+		// echoes verbatim here. The synchronous runner also echoes here,
+		// while manager prompts echo when the agent starts engaging, so
+		// pending input stays out of the transcript.
+		if command.spec == nil {
+			if strings.HasPrefix(line, "/") {
+				u.echoLine(u.activeAgent, fullLine)
+			} else if u.manager == nil {
+				u.echoPrompt(u.activeAgent, fullLine)
+			}
 		}
 		u.termView().ResetPage()
 	}

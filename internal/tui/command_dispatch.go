@@ -12,9 +12,9 @@ const (
 type commandPresentation uint8
 
 const (
-	commandEcho          commandPresentation = iota
-	commandQuiet                             // Keep the viewport and skip the transcript echo.
-	commandPreserveDraft                     // Also keep the draft and remote login panel.
+	commandEcho          commandPresentation = iota // Reset to the live tail; literal/sync prompts echo here, recognized commands never do.
+	commandQuiet                                    // Keep the viewport position.
+	commandPreserveDraft                            // Also keep the draft and remote login panel.
 )
 
 type commandMatch uint8

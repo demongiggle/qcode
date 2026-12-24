@@ -1068,8 +1068,9 @@ func (u *UI) addEchoLine(agentID, text string) {
 	display.AddLine(formatUserPromptLines(text, u.view.ColorEnabled(), u.view.unicode))
 }
 
-// echoPrompt records a prompt when the agent engages with it. Slash commands
-// are echoed by the composer when submitted, so they are not repeated here.
+// echoPrompt records a prompt when the agent engages with it. Recognized
+// slash commands are never echoed, and slash-prefixed literal prompts are
+// echoed by the composer when submitted, so neither is repeated here.
 // When color is enabled the prompt renders inline Markdown like a response;
 // otherwise it stays verbatim.
 func (u *UI) echoPrompt(agentID, prompt string) {

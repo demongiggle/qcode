@@ -372,14 +372,14 @@ func TestBashOutputIsOneGroup(t *testing.T) {
 	}
 }
 
-func TestCommandHelpAndPromptsUseSeparateGroups(t *testing.T) {
+func TestLiteralPromptAndCommandHelpUseSeparateGroups(t *testing.T) {
 	u, d, _ := groupedTestUI()
 	u.view.PrintSystemMessage("before")
-	u.echoLine("main", "/help")
+	u.echoLine("main", "help please")
 	u.printCommandHelp(nil)
 	u.view.PrintSystemMessage("after")
 	lines := plainGroupLines(d)
-	if !reflect.DeepEqual(lines[:4], []string{"before", "", "│ /help", ""}) {
+	if !reflect.DeepEqual(lines[:4], []string{"before", "", "│ help please", ""}) {
 		t.Fatalf("prompt boundaries = %#v", lines[:4])
 	}
 	for _, line := range lines[4 : len(lines)-2] {
