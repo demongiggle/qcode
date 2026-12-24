@@ -1,31 +1,32 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 type savedTools struct {
-	Cwd      string `json:"cwd,omitempty"`
-	Disabled map[string]bool
-	Grants   []string
-	Skills   []string
-	Always   []string `json:"always,omitempty"`
+	Cwd         string   `json:"cwd,omitempty"`
+	Directories []string `json:"directories"`
+	Disabled    map[string]bool
+	Grants      []string
+	Skills      []string
+	Always      []string `json:"always,omitempty"`
 }
 
 func (r *Registry) SaveTools() json.RawMessage {
 	r.grantMu.RLock()
 	grants := append([]string(nil), r.grants...)
-	cwd := r.cwd
+	cwd, dirs := r.cwd, slices.Clone(r.directories)
 	r.grantMu.RUnlock()
 	r.toolMu.RLock()
 	disabled := maps.Clone(r.disabled)
 	r.toolMu.RUnlock()
-	s := savedTools{Disabled: disabled, Grants: grants, Cwd: cwd}
+	s := savedTools{Disabled: disabled, Grants: grants, Cwd: cwd, Directories: dirs}
 	if selection, ok := r.skills.(interface{ Selected() []string }); ok {
 		s.Skills = selection.Selected()
 	}
@@ -53,6 +54,7 @@ func (r *Registry) RestoreToolSelections(data json.RawMessage) error {
 	}
 	s.Grants = nil
 	s.Cwd = ""
+	s.Directories = nil
 	return r.restoreTools(s)
 }
 
@@ -64,10 +66,7 @@ func (r *Registry) restoreTools(s savedTools) error {
 		}
 	}
 	r.replaceDisabledTools(disabled)
-	r.grantMu.Lock()
-	r.grants = []string{r.root}
-	r.cwd = r.root
-	r.grantMu.Unlock()
+	r.resetDirectories()
 	r.restoreWarnings = nil
 	for _, path := range s.Grants {
 		canonical, err := filepath.EvalSymlinks(path)
@@ -86,20 +85,37 @@ func (r *Registry) restoreTools(s savedTools) error {
 	}
 	// Grants must be restored first. Resuming never prompts for or silently
 	// grants access to a saved working directory.
+	cwd := r.root
 	if s.Cwd != "" {
-		canonical, canonicalErr := filepath.EvalSymlinks(s.Cwd)
-		valid := filepath.IsAbs(s.Cwd) && canonicalErr == nil && canonical == s.Cwd
-		if r.sandbox != nil {
-			valid = valid && r.isGranted(s.Cwd)
-		}
-		var err error
-		if valid {
-			_, err = r.ChangeWorkingDirectory(context.Background(), s.Cwd)
-		}
-		if !valid || err != nil {
+		if r.accessibleDirectory(s.Cwd) {
+			cwd = s.Cwd
+		} else {
 			r.restoreWarnings = append(r.restoreWarnings, fmt.Sprintf("Saved working directory is missing, invalid, or unauthorized; using launch workspace %s: %s", r.root, s.Cwd))
 		}
 	}
+	// Older sessions have only cwd. An explicit empty list, in contrast,
+	// means the active directory was temporary and all others were removed.
+	dirs := make([]string, 0, len(s.Directories))
+	if s.Directories == nil {
+		dirs = append(dirs, cwd)
+	}
+	seen := make(map[string]bool)
+	for _, path := range s.Directories {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		if !r.accessibleDirectory(path) {
+			if path != s.Cwd {
+				r.restoreWarnings = append(r.restoreWarnings, fmt.Sprintf("Saved working directory is missing, invalid, or unauthorized; skipped: %s", path))
+			}
+			continue
+		}
+		dirs = append(dirs, path)
+	}
+	r.grantMu.Lock()
+	r.cwd, r.directories = cwd, dirs
+	r.grantMu.Unlock()
 	if selection, ok := r.skills.(interface{ Set([]string) }); ok {
 		selection.Set(s.Skills)
 	}

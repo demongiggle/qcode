@@ -72,7 +72,7 @@ func statuslineOptions() []statuslineOption {
 		{id: statusSegmentMode, label: "mode", description: "Operating mode in the prompt border"},
 		{id: statusSegmentModel, label: "model", description: "Provider in the status bar and model in the execution row"},
 		{id: statusSegmentThink, label: "think", description: "Thinking level in the execution row"},
-		{id: statusSegmentWS, label: "ws", description: "Workspace path, shortened before segments drop"},
+		{id: statusSegmentWS, label: "ws", description: "Active path and additional working directory count"},
 		{id: statusSegmentCtx, label: "ctx", description: "Remaining context, e.g. CTX 73% left"},
 		{id: statusSegmentStep, label: "step", description: "Model-turn progress, e.g. STEP 2/32"},
 		{id: statusSegmentTok, label: "tok", description: "Session input, output and total tokens"},
@@ -290,7 +290,7 @@ func renderFilteredStatusBar(provider, model, ws string, unicodeEnabled, color, 
 // on one line they wrap to a second left-aligned line; only when two lines
 // still overflow are low-priority segments dropped, with ellipsis truncation
 // as the final fallback.
-func renderStatusBarWithPriority(provider, model, root string, width int, unicodeEnabled, color, remote bool, hidden map[string]bool, modelColor, workspaceColor string, labels []string) string {
+func renderStatusBarWithPriority(provider, model, root, suffix string, width int, unicodeEnabled, color, remote bool, hidden map[string]bool, modelColor, workspaceColor string, labels []string) string {
 	if hidden == nil {
 		hidden = map[string]bool{}
 	}
@@ -383,7 +383,8 @@ func renderStatusBarWithPriority(provider, model, root string, width int, unicod
 		}
 		// renderFilteredStatusBar treats combined as hidden; dropped is empty
 		// here because it is already folded in.
-		return renderFilteredStatusBar(provider, model, wsPath, unicodeEnabled, color, remote, modelColor, workspaceColor, labels, combined, map[string]bool{}, shortMode)
+		// Include the count even when measuring with an empty path.
+		return renderFilteredStatusBar(provider, model, wsPath+suffix, unicodeEnabled, color, remote, modelColor, workspaceColor, labels, combined, map[string]bool{}, shortMode)
 	}
 
 	// Reserve the final two folders and root/home prefix whenever WS can show
@@ -529,11 +530,15 @@ func renderStatusBarWithPriority(provider, model, root string, width int, unicod
 }
 
 func statusBarWithStatuslineHidden(provider, model, root string, width int, unicodeEnabled, color, remote bool, hidden []string, modelColor, workspaceColor string, contextLabel ...string) string {
+	return statusBarWithDirectories(provider, model, root, "", width, unicodeEnabled, color, remote, hidden, modelColor, workspaceColor, contextLabel...)
+}
+
+func statusBarWithDirectories(provider, model, root, suffix string, width int, unicodeEnabled, color, remote bool, hidden []string, modelColor, workspaceColor string, contextLabel ...string) string {
 	provider = providerDisplayName(provider)
 	provider = sanitizeDiffLine(provider, "<ESC>")
 	model = sanitizeDiffLine(model, "<ESC>")
 	root = sanitizeDiffLine(root, "<ESC>")
-	return renderStatusBarWithPriority(provider, model, root, width, unicodeEnabled, color, remote, statusHiddenSet(hidden), modelColor, workspaceColor, contextLabel)
+	return renderStatusBarWithPriority(provider, model, root, suffix, width, unicodeEnabled, color, remote, statusHiddenSet(hidden), modelColor, workspaceColor, contextLabel)
 }
 
 // statuslineSelectionText summarizes hidden segments for confirmations.

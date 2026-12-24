@@ -188,11 +188,19 @@ Serve strips the path prefix. URLs with a trailing slash also work.
   `POST /api/v1/actions`. Browser close confirmation sends `/agent close <id> --yes`.
 - Other slash commands go to `POST /api/v1/actions` and run through the terminal
   command loop. The endpoint rejects bare `/exit` and `/quit`, `/provider` with
-  or without arguments, bare `/sessions`, and lines starting with `/remote`.
+  or without arguments, `/dirs`, bare `/sessions`, and lines starting with `/remote`.
   Bare `/sessions` is terminal-only because switching workspaces rebuilds the
   terminal UI; in the browser, use the `/resume` selector above instead.
   (`/sessions extra` is not an exact `/sessions` command, so the endpoint
   accepts it as ordinary input rather than rejecting it.)
+
+Manage working directories in the terminal with [`/dirs`](agents.md#working-directories).
+If a browser prompt leads the model to call `add_working_directory`, confirm
+or decline the proposed folder in the corresponding terminal tab.
+The browser status bar follows the selected agent's active path and shows the
+number of additional directories. The browser session picker lists sessions
+owned by the launch workspace. Use terminal `/resume` to follow a link to a
+session saved in another workspace.
 
 Selectors can be filtered, and model selection opens a second selector when the
 chosen model supports adjustable thinking levels. Skill/tool selectors preserve

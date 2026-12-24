@@ -578,6 +578,9 @@ func runInteractive(arguments []string, stdin, stdout, stderr *os.File, diagnost
 					currentToolset = createdRegistry
 				}
 			}
+			if questionsAvailable && !opts.demo {
+				currentRegistry.RegisterDirectoryAdditionTool(ui.AgentDirectoryAdditionApprover(id))
+			}
 			display, response := views.AddAgentView(id, currentProvider.Name(), model)
 			wrappedTools := host.WrapToolset(id, currentToolset, isMain)
 			logger := trace.NewAnimated(display, opts.jsonEvents)

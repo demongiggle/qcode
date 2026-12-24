@@ -820,7 +820,7 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 	if command.spec == nil && droppedImagePath(line, u.workingDirectory()) {
 		ctrl := u.inputCtrl()
 		ctrl.ClearDraft(u.activeAgent)
-		ctrl.attachImage(ctrl.currentHost(), imagePath(line))
+		ctrl.attachImage(ctrl.currentHost(), inputPath(line))
 		return false
 	}
 	presentation := command.presentation()
@@ -832,6 +832,9 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 			return false
 		}
 		u.clearRemoteLogin()
+	}
+	if command.spec == nil && len(u.inputController.draftImages(u.activeAgent)) == 0 && u.handleDirectoryInput(ctx, line) {
+		return false
 	}
 	if presentation == commandEcho {
 		// Slash commands and the synchronous runner echo here. Manager prompts
@@ -1818,6 +1821,23 @@ func (u *UI) workingDirectory() string {
 		}
 	}
 	return u.root
+}
+
+func statusWorkspace(runner Runner, fallback string) (string, string) {
+	if source, ok := runner.(interface{ WorkingDirectories() (string, []string) }); ok {
+		cwd, dirs := source.WorkingDirectories()
+		if len(dirs) > 1 {
+			return cwd, fmt.Sprintf(" +%d", len(dirs)-1)
+		}
+		if cwd != "" {
+			return cwd, ""
+		}
+	} else if source, ok := runner.(interface{ WorkingDirectory() string }); ok {
+		if cwd := source.WorkingDirectory(); cwd != "" {
+			return cwd, ""
+		}
+	}
+	return fallback, ""
 }
 
 func statusBar(provider, model, root string, width int, unicodeEnabled, color bool, contextLabel ...string) string {

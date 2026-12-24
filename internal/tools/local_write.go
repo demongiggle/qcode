@@ -16,11 +16,11 @@ type writeTarget struct {
 	info os.FileInfo
 }
 
-// Restrict workers to regular files or new files under the current directory.
+// Restrict workers to regular files or new files under writable directories.
 // Leave symlinks (including dangling links) and grant requests to serial execution.
 func (r *Registry) localWriteTarget(cwd, name string) (writeTarget, bool) {
 	path := r.resolve(name)
-	if cwd == "" || r.WorkingDirectory() != cwd || path == cwd || !pathContains(cwd, path) {
+	if cwd == "" || r.WorkingDirectory() != cwd || path == cwd || !r.writableDirectory(path) {
 		return writeTarget{}, false
 	}
 	if r.sandbox != nil && (!r.isGranted(path) || slices.Contains(r.protected, path)) {

@@ -350,10 +350,8 @@ type approvalResult struct {
 }
 
 type approvalRequest struct {
-	ctx       context.Context
-	requested string
-	proposed  string
-	result    chan approvalResult
+	prompt func() (string, bool, error)
+	result chan approvalResult
 }
 
 type agentDisplay struct {
