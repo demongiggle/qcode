@@ -2,8 +2,12 @@ package tui
 
 import "strings"
 
-// coffeeURL is where /coffee sends users who want to tip the author.
-const coffeeURL = "https://ko-fi.com/gigoliao"
+// Donation links shown by /coffee: Ko-fi is for supporters outside Taiwan,
+// Portaly is for supporters in Taiwan only.
+const (
+	koFiURL    = "https://ko-fi.com/gigoliao"
+	portalyURL = "https://portaly.cc/wowgigo/support"
+)
 
 // handleCoffeeCommand prints the thank-you card for bare /coffee and a
 // usage line for anything else, mirroring /theme.
@@ -25,17 +29,24 @@ func coffeeMessage(unicodeEnabled, color bool) string {
 		cup = "☕  "
 	}
 	heading := cup + "Enjoying qcode? Buy me a coffee."
-	link := "    " + cup + coffeeURL
 	if color {
 		heading = bold + yellow + heading + reset
-		link = "    " + cup + cyan + bold + underline + coffeeURL + reset
+	}
+	link := func(url string) string {
+		if color {
+			return "    " + cup + cyan + bold + underline + url + reset
+		}
+		return "    " + cup + url
 	}
 	return strings.Join([]string{
 		heading,
 		"    qcode is free and open source, made with love and caffeine.",
-		"    If it saves you time, a small Ko-fi tip helps fund development",
+		"    If it saves you time, a small tip helps fund development",
 		"    and keeps the coffee coming. Thank you kindly!",
 		"",
-		link,
+		"    Ko-fi is for supporters outside Taiwan:",
+		link(koFiURL),
+		"    Portaly is for supporters in Taiwan only:",
+		link(portalyURL),
 	}, "\n")
 }

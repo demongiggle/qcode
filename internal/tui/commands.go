@@ -83,7 +83,7 @@ func init() {
 			},
 		},
 		{
-			name: "/coffee", usage: "/coffee", description: "Buy the author a coffee on Ko-fi",
+			name: "/coffee", usage: "/coffee", description: "Buy the author a coffee on Ko-fi (outside Taiwan) or Portaly (Taiwan only)",
 			examples: []string{"/coffee"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
 				u.handleCoffeeCommand(cmd.fields)

@@ -90,6 +90,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - Inspired by [Pi](https://github.com/earendil-works/pi)
 - Built with Go and standard library networking
-- Enjoying qcode? Type `/coffee` in the terminal for a thank-you note with the author's Ko-fi link.
+- Enjoying qcode? Type `/coffee` in the terminal for a thank-you note with the author's donation links: [Ko-fi](https://ko-fi.com/gigoliao) is for supporters outside Taiwan, and [Portaly](https://portaly.cc/wowgigo/support) is for supporters in Taiwan only.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/gigoliao)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/gigoliao) [Support on Portaly (Taiwan only)](https://portaly.cc/wowgigo/support)
