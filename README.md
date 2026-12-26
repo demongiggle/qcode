@@ -12,6 +12,11 @@
   <img src="https://img.shields.io/badge/build-passing-brightgreen" alt="Build Status">
 </p>
 
+<p align="center">
+  <a href="https://ko-fi.com/gigoliao"><img src="https://img.shields.io/badge/Sponsor-Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Support me on Ko-fi"></a> (Outside Taiwan)
+  <a href="https://portaly.cc/wowgigo/support"><img src="https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=for-the-badge" alt="Sponsor via Portaly"></a> (Taiwan Only)
+</p>
+
 > Your terminal's second brain — fast, private, and everywhere you are.
 
 qcode is a keyboard-first AI coding assistant that lives in your terminal. One static binary, zero runtime to install, streaming answers, and your choice of model — from a local Ollama to hosted APIs to your ChatGPT subscription.
@@ -91,5 +96,3 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - Inspired by [Pi](https://github.com/earendil-works/pi)
 - Built with Go and standard library networking
 - Enjoying qcode? Type `/coffee` in the terminal for a thank-you note with the author's donation links: [Ko-fi](https://ko-fi.com/gigoliao) is for supporters outside Taiwan, and [Portaly](https://portaly.cc/wowgigo/support) is for supporters in Taiwan only.
-
-[![Support me on Ko-fi](https://img.shields.io/badge/Sponsor-Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/gigoliao) [![Sponsor via Portaly](https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=for-the-badge)](https://portaly.cc/wowgigo/support)
