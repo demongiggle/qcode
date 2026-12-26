@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/gigoliao"><img src="https://img.shields.io/badge/Sponsor-Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Support me on Ko-fi"></a> (Outside Taiwan)
-  <a href="https://portaly.cc/wowgigo/support"><img src="https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=for-the-badge" alt="Sponsor via Portaly"></a> (Taiwan Only)
+  <a href="https://ko-fi.com/gigoliao"><img src="https://img.shields.io/badge/Sponsor-Ko--fi-FF5E5B?style=flat&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi"></a> (Outside Taiwan)<br>
+  <a href="https://portaly.cc/wowgigo/support"><img src="https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=flat" alt="Portaly"></a> (Taiwan Only)
 </p>
 
 > Your terminal's second brain — fast, private, and everywhere you are.
