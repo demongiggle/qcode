@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/gigoliao"><img src="https://img.shields.io/badge/Ko--fi-International-FF5E5B?style=flat&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi"></a>
+  <a href="https://ko-fi.com/gigoliao"><img src="https://img.shields.io/badge/Ko--fi-Non--Taiwan-3977B8?style=flat&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi"></a>
   <a href="https://portaly.cc/wowgigo/support"><img src="https://img.shields.io/badge/%E2%99%A5%20Portaly-Taiwan-14B8A6?style=flat" alt="Portaly"></a>
 </p>
 
