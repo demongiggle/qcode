@@ -92,4 +92,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - Built with Go and standard library networking
 - Enjoying qcode? Type `/coffee` in the terminal for a thank-you note with the author's donation links: [Ko-fi](https://ko-fi.com/gigoliao) is for supporters outside Taiwan, and [Portaly](https://portaly.cc/wowgigo/support) is for supporters in Taiwan only.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/gigoliao) [![Sponsor via Portaly](https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=for-the-badge)](https://portaly.cc/wowgigo/support)
+[![Sponsor via Ko-fi](https://img.shields.io/badge/%E2%99%A5%20Sponsor-Ko-fi-29ABE0?style=for-the-badge)](https://ko-fi.com/gigoliao) [![Sponsor via Portaly](https://img.shields.io/badge/%E2%99%A5%20Sponsor-Portaly-14B8A6?style=for-the-badge)](https://portaly.cc/wowgigo/support)
