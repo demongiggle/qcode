@@ -11,6 +11,7 @@ import (
 )
 
 // Context limits from https://models.dev/api.json, retrieved 2026-11-04.
+// Neon and Helium use Google's unified context limits (docs/providers.md).
 // Exact IDs only: unknown models must not inherit a possibly incorrect limit.
 //
 //go:embed context_windows.json

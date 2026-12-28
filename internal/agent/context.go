@@ -179,11 +179,8 @@ func sanitizeForCompact(messages []llm.Message) []llm.Message {
 		if len(msg.ToolCalls) > 0 {
 			next.ToolCalls = make([]llm.ToolCall, 0, len(msg.ToolCalls))
 			for _, call := range msg.ToolCalls {
-				next.ToolCalls = append(next.ToolCalls, llm.ToolCall{
-					ID:        call.ID,
-					Name:      call.Name,
-					Arguments: append([]byte(nil), call.Arguments...),
-				})
+				call.Arguments = append([]byte(nil), call.Arguments...)
+				next.ToolCalls = append(next.ToolCalls, call)
 			}
 		}
 		if len(msg.Images) > 0 {

@@ -250,9 +250,15 @@ documented efforts (for example `minimal`, `low`, `medium`, `high` for
 `gemini-3-flash-preview` with default `high`; `low`, `medium`, `high` for
 `gemini-3.1-pro-preview`, `gemini-3.7-flash`, `gemini-3.8-flash`, and the
 `-latest` aliases). Gemini 4 Carbon and Argon expose `low`, `medium`, and
-`high` (default `medium`); Gemini 4 Hydrogen exposes `low`, `medium`, `high`
-(default), and `xhigh`. `minimal` is not supported on any Gemini 4 model and
-is rejected by the API with 400 INVALID_ARGUMENT. Model IDs prefixed with
+`high` (default `medium`). The current models have these built-in choices.
+
+| Exact ID | Supported levels | Google default |
+| --- | --- | --- |
+| `gemini-4-neon` | `low`, `medium`, `high`, `xhigh` | `high` |
+| `gemini-4-hydrogen` | `low`, `medium`, `high`, `xhigh` | `high` |
+| `gemini-helium` | `minimal`, `low`, `medium`, `high`, `xhigh` | `high` |
+
+Model IDs prefixed with
 `models/` (as returned by the live `/models` endpoint) are normalized before
 lookup. Metadata narrows these built-in choices. For new IDs qcode uses the
 effort levels advertised for that exact model. With no explicit choice, qcode omits
@@ -262,6 +268,69 @@ effort levels advertised for that exact model. With no explicit choice, qcode om
 explicit levels fail before the model request. Exact model IDs and
 availability can change; see [thinking](https://ai.google.dev/gemini-api/docs/thinking)
 and [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai#thinking).
+
+### Neon and Helium in the agent loop
+
+[Neon](https://aistudio.google.com/docs/whats-new-gemini-4-neon) and
+[Helium](https://aistudio.google.com/docs/models/gemini-helium) share a
+1,048,576-token window across input, thinking and output. qcode leaves
+`maxOutputTokens` unset. A single request, including streaming, can generate
+at most 65,536 tokens within the remaining window. qcode does not implement
+[long decode](https://aistudio.google.com/docs/long-decode) continuation.
+Custom gateways may advertise different limits.
+
+Google applies [implicit caching](https://aistudio.google.com/docs/caching)
+automatically to eligible prompts of at least 4,096 tokens. Reuse a stable
+prefix for a chance of a hit. Neither model supports explicit `cachedContent`.
+In native streams qcode uses the last reported value of each counter, including
+zero. Cached reads are part of the prompt count. Output includes candidate
+and thinking tokens once, with thinking also shown separately when reported.
+Missing cache counters remain unknown.
+
+qcode keeps GenerateContent for client-managed history, streaming and local
+tool execution. It returns native function IDs on calls and matching results,
+groups parallel results in one user turn and preserves
+[thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true)
+on their original parts, including empty final text. Older saved sessions
+cannot recover signatures already discarded. Start a new conversation if
+Google rejects such a history. Tool approval and result wrapping still run
+locally. OpenAI-compatible gateways retain their existing wire format.
+
+The [Interactions API](https://aistudio.google.com/docs/interactions-overview)
+could simplify server-managed history via `previous_interaction_id` and
+enable background jobs. It defaults to `store=true` with server-side retention.
+A future adapter would need to resend request-scoped instructions, tools and
+generation settings on each call, map streamed steps and function results,
+and offer `store=false` with local step replay for stateless use. That choice
+precludes background execution. Neon supports both APIs, so no migration
+or change in storage policy is needed for this loop.
+
+### Live Neon smoke test
+
+The Go regression tests use mocked HTTP responses. They do not establish live
+model access. For a billable live check, use a paid Gemini project, export
+`GEMINI_API_KEY` securely, and run the updated qcode on the official endpoint
+without saved thinking overrides. Use a fresh directory with no private files.
+
+```sh
+mkdir neon-smoke && cd neon-smoke
+printf 'next.txt\n' > start.txt
+printf 'orange-427\n' > next.txt
+qcode --provider gemini --model gemini-4-neon prompt "Reply only OK"
+qcode --provider gemini --model gemini-4-neon --thinking low
+```
+
+1. Expect `OK` on the first call. Both commands use the native streaming route.
+2. In the interactive session, ask for a 20-line numbered story. Check that
+   text appears progressively, then use `/usage` to inspect reported counters.
+3. Ask “Use the file reader to read start.txt. In a separate tool call,
+   read the file it names and quote its contents. Do not use the shell.”
+   Verify two sequential reads under normal permissions and `orange-427`.
+   Ask “Which file contained it?” and expect `next.txt` without a signature
+   or function-response error.
+4. Exit and repeat with `--thinking xhigh`. With `--thinking minimal` expect
+   a local unsupported-level error before generation. A short smoke test
+   need not produce a cache hit.
 
 ## OpenCode Go
 

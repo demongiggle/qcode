@@ -380,7 +380,7 @@ Common to both:
   service_tier}`; qcode now uses that native shape directly (#104).
 - **Usage fields (verified gateway):** every SSE `data:` chunk may carry
   `usageMetadata{promptTokenCount, candidatesTokenCount, thoughtsTokenCount,
-  cachedContentTokenCount, totalTokenCount}` (cumulative, last wins).
+  cachedContentTokenCount, totalTokenCount}` (cumulative, last reported value per field wins).
   Decoded via `geminiNativeUsageWire.mergeInto` into `llm.Usage`:
   input = `promptTokenCount` (inclusive, includes cached per
   `https://googleapis.github.io/js-genai/release_docs/interfaces/types.UsageMetadata.html`);
@@ -395,12 +395,12 @@ Common to both:
   omits cache details, `/usage` correctly shows `unavailable`, never `0`.
   No write field exists on this route; writes are never inferred.
 - **Available controls (verified gateway):** `generationConfig.thinkingConfig`
-  with `thinkingLevel` (3/4-series, e.g. `HIGH`, `XHIGH` for Hydrogen) or
+  with `thinkingLevel` (3/4-series, e.g. `HIGH`, `XHIGH` for Neon, Hydrogen or Helium) or
   `thinkingBudget` (2.5-series, `none` → 0, best-effort budgets otherwise);
   tool definitions as `tools[{functionDeclarations}]` with
   `additionalProperties` stripped (Gemini rejects it with 400); tool-call
   `thoughtSignature` replayed verbatim in the next `contents` (required for
-  Gemini 3 reasoning chains). `temperature` is never sent (fixed sampling
+  Gemini 3 and 4 tool turns). `temperature` is never sent (fixed sampling
   defaults). No `prompt_cache_key` is sent (frozen #81, OpenAI-official-only).
 - **Prefix stability (verified gateway, #103):** durable `messages[0]`
   becomes native `system_instruction` byte-stable; per-request cwd /
@@ -411,7 +411,8 @@ Common to both:
   edits so calibration invalidates, while the wire prefix
   (`system_instruction` + append-only `contents`) stays stable for
   implicit-cache match.
-- **Billing limitations:** implicit caching only. Gemini 3/3.1/3.5 need
+- **Billing limitations:** implicit caching only. Neon and Helium require at least
+  4,096 tokens for eligibility. Gemini 3/3.1/3.5 need
   4096 minimum prefix, 2.5 needs 2048 (see Gemini Cache Billing); short
   prompts never hit. Counts are informational, never bills.
 

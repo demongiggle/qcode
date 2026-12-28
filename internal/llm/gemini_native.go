@@ -67,7 +67,7 @@ func geminiNativeThinkingConfig(model, level string) map[string]any {
 		}
 	}
 	upper := strings.ToUpper(level)
-	// Native enum is uppercase; XHIGH covers Hydrogen's extra tier.
+	// Native enum is uppercase; the caller already validated the model's levels.
 	return map[string]any{"thinkingLevel": upper}
 }
 
@@ -90,6 +90,91 @@ func geminiNativeTools(tools []Tool) []any {
 	return []any{map[string]any{"functionDeclarations": decls}}
 }
 
+// Preserve signed part boundaries and order without storing a second copy of
+// the prompt history or bypassing edits to tool arguments and visible text.
+type geminiReplayPart struct {
+	Bytes     int    `json:"bytes,omitempty"`
+	Thought   bool   `json:"thought,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Call      bool   `json:"call,omitempty"`
+	NativeID  bool   `json:"native_id,omitempty"`
+}
+
+func geminiModelParts(msg Message) ([]any, map[string]bool) {
+	var layout []geminiReplayPart
+	if msg.ReplayProtocol == geminiNativeRoute && json.Unmarshal(msg.ReasoningDetails, &layout) == nil {
+		if parts, ids := geminiReplay(msg, layout); parts != nil {
+			return parts, ids
+		}
+	}
+	// Older checkpoints and messages from other providers have no native IDs.
+	var parts []any
+	if msg.Content != "" {
+		parts = append(parts, map[string]any{"text": msg.Content})
+	}
+	for _, call := range msg.ToolCalls {
+		if call.Name != "" {
+			parts = append(parts, geminiCallPart(call, false))
+		}
+	}
+	return parts, nil
+}
+
+func geminiCallPart(call ToolCall, nativeID bool) map[string]any {
+	args := call.Arguments
+	if !json.Valid(args) || string(args) == "null" {
+		args = json.RawMessage("{}")
+	}
+	fc := map[string]any{"name": call.Name, "args": args}
+	if nativeID {
+		fc["id"] = call.ID
+	}
+	part := map[string]any{"functionCall": fc}
+	if call.ThoughtSignature != "" {
+		part["thoughtSignature"] = call.ThoughtSignature
+	}
+	return part
+}
+
+func geminiReplay(msg Message, layout []geminiReplayPart) ([]any, map[string]bool) {
+	var parts []any
+	ids := make(map[string]bool)
+	text, thinking, calls := msg.Content, msg.Thinking, msg.ToolCalls
+	for _, item := range layout {
+		if item.Call {
+			if len(calls) == 0 || calls[0].Name == "" {
+				return nil, nil
+			}
+			if item.NativeID {
+				ids[calls[0].ID] = true
+			}
+			parts = append(parts, geminiCallPart(calls[0], item.NativeID))
+			calls = calls[1:]
+			continue
+		}
+		src := &text
+		if item.Thought {
+			src = &thinking
+		}
+		if item.Bytes < 0 || item.Bytes > len(*src) {
+			return nil, nil
+		}
+		part := map[string]any{"text": (*src)[:item.Bytes]}
+		*src = (*src)[item.Bytes:]
+		if item.Thought {
+			part["thought"] = true
+		}
+		if item.Signature != "" {
+			part["thoughtSignature"] = item.Signature
+		}
+		parts = append(parts, part)
+	}
+	if text != "" || len(calls) > 0 {
+		return nil, nil
+	}
+	return parts, ids
+}
+
 // geminiNativeContents converts provider-neutral messages to native
 // system_instruction + contents. Consecutive tool messages are merged into
 // a single user Content with multiple functionResponse parts, matching the
@@ -107,6 +192,7 @@ func geminiNativeContents(messages []Message) (map[string]any, []any) {
 	}
 	contents := []any{}
 	var pendingToolParts []any
+	var nativeIDs map[string]bool
 	flushTools := func() {
 		if len(pendingToolParts) > 0 {
 			contents = append(contents, map[string]any{"role": "user", "parts": pendingToolParts})
@@ -151,41 +237,8 @@ func geminiNativeContents(messages []Message) (map[string]any, []any) {
 			contents = append(contents, map[string]any{"role": "user", "parts": parts})
 		case "assistant":
 			flushTools()
-			parts := []any{}
-			if msg.Content != "" {
-				parts = append(parts, map[string]any{"text": msg.Content})
-			}
-			for i, call := range msg.ToolCalls {
-				if call.Name == "" {
-					continue
-				}
-				var args any
-				if len(call.Arguments) == 0 {
-					args = map[string]any{}
-				} else {
-					var decoded any
-					if err := json.Unmarshal(call.Arguments, &decoded); err != nil {
-						args = map[string]any{}
-					} else {
-						if decoded == nil {
-							args = map[string]any{}
-						} else {
-							args = decoded
-						}
-					}
-				}
-				part := map[string]any{"functionCall": map[string]any{
-					"name": call.Name,
-					"args": args,
-				}}
-				if call.ThoughtSignature != "" {
-					part["thoughtSignature"] = call.ThoughtSignature
-				} else if msg.Thinking != "" && i == 0 {
-					// No per-call signature; nothing to attach. Text
-					// thoughtSignatures are not tracked separately.
-				}
-				parts = append(parts, part)
-			}
+			parts, ids := geminiModelParts(msg)
+			nativeIDs = ids
 			if len(parts) == 0 {
 				continue
 			}
@@ -198,13 +251,11 @@ func geminiNativeContents(messages []Message) (map[string]any, []any) {
 			if name == "" {
 				name = "tool"
 			}
-			resp := map[string]any{"output": msg.Content}
-			pendingToolParts = append(pendingToolParts, map[string]any{
-				"functionResponse": map[string]any{
-					"name":     name,
-					"response": resp,
-				},
-			})
+			result := map[string]any{"name": name, "response": map[string]any{"output": msg.Content}}
+			if nativeIDs[msg.ToolCallID] {
+				result["id"] = msg.ToolCallID
+			}
+			pendingToolParts = append(pendingToolParts, map[string]any{"functionResponse": result})
 		default:
 			flushTools()
 			if msg.Content == "" && len(msg.Images) == 0 {
@@ -329,6 +380,7 @@ type geminiNativePart struct {
 	Thought          bool   `json:"thought"`
 	ThoughtSignature string `json:"thoughtSignature"`
 	FunctionCall     *struct {
+		ID   string          `json:"id"`
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
 	} `json:"functionCall"`
@@ -343,13 +395,10 @@ type geminiNativePart struct {
 
 func parseGeminiNativeStream(reader io.Reader, onText StreamCallback) (Response, error) {
 	result := Message{Role: "assistant"}
-	accumulated := &Usage{}
-	type pendingCall struct {
-		name, args, thoughtSignature string
-	}
-	var calls []pendingCall
-	var callOrder []int
-	byNameArgs := map[string]int{}
+	var usage geminiNativeUsageWire
+	var layout []geminiReplayPart
+	hasSignature := false
+	ids := make(map[string]int)
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
@@ -372,62 +421,66 @@ func parseGeminiNativeStream(reader io.Reader, onText StreamCallback) (Response,
 				} `json:"content"`
 				FinishReason string `json:"finishReason"`
 			} `json:"candidates"`
-			UsageMetadata *geminiNativeUsageWire `json:"usageMetadata"`
+			UsageMetadata geminiNativeUsageWire `json:"usageMetadata"`
 		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			// Malformed chunks must not break text generation; usage
 			// handling below is lenient per-chunk.
 			continue
 		}
-		if event.UsageMetadata != nil {
-			event.UsageMetadata.mergeInto(accumulated)
+		// Cumulative counters can arrive in separate SSE events.
+		w := event.UsageMetadata
+		if w.PromptTokenCount != nil {
+			usage.PromptTokenCount = w.PromptTokenCount
+		}
+		if w.CachedContentTokenCount != nil {
+			usage.CachedContentTokenCount = w.CachedContentTokenCount
+		}
+		if w.CandidatesTokenCount != nil {
+			usage.CandidatesTokenCount = w.CandidatesTokenCount
+		}
+		if w.ThoughtsTokenCount != nil {
+			usage.ThoughtsTokenCount = w.ThoughtsTokenCount
 		}
 		for _, cand := range event.Candidates {
 			if cand.Content == nil {
 				continue
 			}
 			for _, part := range cand.Content.Parts {
-				// Thought signatures without text still matter for
-				// function calls; text-only signature parts carry no
-				// displayable content.
-				if part.FunctionCall != nil && part.FunctionCall.Name != "" {
-					argsStr := "{}"
-					if len(part.FunctionCall.Args) > 0 {
-						var v any
-						if err := json.Unmarshal(part.FunctionCall.Args, &v); err == nil {
-							// Re-encode canonically so ToolCall.Arguments
-							// is always valid JSON.
-							if encoded, err := json.Marshal(v); err == nil {
-								argsStr = string(encoded)
+				if fc := part.FunctionCall; fc != nil && fc.Name != "" {
+					// Equal arguments are legitimate parallel calls. Only a
+					// repeated provider ID identifies the same invocation.
+					if fc.ID != "" {
+						if i, ok := ids[fc.ID]; ok {
+							call := &result.ToolCalls[i]
+							if call.ThoughtSignature == "" {
+								call.ThoughtSignature = part.ThoughtSignature
 							}
+							continue
 						}
+						ids[fc.ID] = len(result.ToolCalls)
 					}
-					key := part.FunctionCall.Name + "\x00" + argsStr + "\x00" + part.ThoughtSignature
-					if idx, ok := byNameArgs[key]; ok {
-						// Same call repeated across chunks (retry of the
-						// same part): keep first, update signature if the
-						// later chunk carries it.
-						if calls[idx].thoughtSignature == "" && part.ThoughtSignature != "" {
-							calls[idx].thoughtSignature = part.ThoughtSignature
-						}
-						continue
+					args := fc.Args
+					if len(args) == 0 || string(args) == "null" {
+						args = json.RawMessage("{}")
 					}
-					// Distinct calls share names/args legitimately in
-					// parallel calls; only merge exact duplicates above.
-					// Streaming may split one call's args across chunks?
-					// Native sends whole args per part, so each part is a
-					// complete call.
-					calls = append(calls, pendingCall{name: part.FunctionCall.Name, args: argsStr, thoughtSignature: part.ThoughtSignature})
-					idx := len(calls) - 1
-					callOrder = append(callOrder, idx)
-					byNameArgs[key] = idx
+					result.ToolCalls = append(result.ToolCalls, ToolCall{ID: fc.ID, Name: fc.Name, Arguments: args, ThoughtSignature: part.ThoughtSignature})
+					layout = append(layout, geminiReplayPart{Call: true, NativeID: fc.ID != ""})
 					continue
 				}
-				if part.FunctionResponse != nil {
+				if part.FunctionResponse != nil || part.InlineData != nil {
 					continue
 				}
-				if part.InlineData != nil {
-					continue
+				// A trailing empty text part may carry the only signature.
+				if part.Text != "" || part.ThoughtSignature != "" {
+					// Coalesce only adjacent unsigned text to keep long streams compact.
+					n := len(layout)
+					if part.ThoughtSignature == "" && n > 0 && !layout[n-1].Call && layout[n-1].Signature == "" && layout[n-1].Thought == part.Thought {
+						layout[n-1].Bytes += len(part.Text)
+					} else {
+						hasSignature = hasSignature || part.ThoughtSignature != ""
+						layout = append(layout, geminiReplayPart{Bytes: len(part.Text), Thought: part.Thought, Signature: part.ThoughtSignature})
+					}
 				}
 				if part.Text == "" {
 					continue
@@ -449,19 +502,25 @@ func parseGeminiNativeStream(reader io.Reader, onText StreamCallback) (Response,
 	if err := scanner.Err(); err != nil {
 		return Response{}, err
 	}
-	for _, idx := range callOrder {
-		c := calls[idx]
-		if c.name == "" {
-			continue
+	// Allocate local handles only after seeing every provider ID.
+	for i := range result.ToolCalls {
+		if result.ToolCalls[i].ID == "" {
+			id := fmt.Sprintf("call-%d", i+1)
+			for {
+				if _, exists := ids[id]; !exists {
+					break
+				}
+				id += "-local"
+			}
+			result.ToolCalls[i].ID = id
 		}
-		id := fmt.Sprintf("call-%d", idx+1)
-		result.ToolCalls = append(result.ToolCalls, ToolCall{
-			ID:               id,
-			Name:             c.name,
-			Arguments:        json.RawMessage(c.args),
-			ThoughtSignature: c.thoughtSignature,
-		})
 	}
+	if hasSignature || len(result.ToolCalls) > 0 {
+		result.ReplayProtocol = geminiNativeRoute
+		result.ReasoningDetails, _ = json.Marshal(layout)
+	}
+	accumulated := &Usage{}
+	usage.mergeInto(accumulated)
 	return Response{Message: result, Usage: NormalizeUsage(accumulated)}, nil
 }
 

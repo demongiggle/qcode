@@ -266,3 +266,176 @@ func TestGeminiNativeCompleteSendsNativeWire(t *testing.T) {
 		t.Fatal("prefixed model must resolve thinking")
 	}
 }
+
+func TestGeminiNeonDiscoveryAndThinking(t *testing.T) {
+	var sent []map[string]any
+	p, err := newGemini(Config{HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return response(200, `{"models":[{"name":"models/gemini-4-neon","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-helium","supportedGenerationMethods":["streamGenerateContent"]}]}`), nil
+		}
+		if r.URL.Path != "/v1beta/models/gemini-4-neon:streamGenerateContent" || r.URL.Query().Get("alt") != "sse" {
+			t.Fatal(r.URL)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, body)
+		return response(200, `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	models, err := p.(ModelLister).Models(ctx)
+	if err != nil || !reflect.DeepEqual(models, []string{"gemini-4-neon", "gemini-helium"}) {
+		t.Fatalf("catalog %v: %v", models, err)
+	}
+	levels := []string{"low", "medium", "high", "xhigh"}
+	for _, model := range models {
+		want := levels
+		if model == "gemini-helium" {
+			want = append([]string{"minimal"}, levels...)
+		}
+		cap := p.(ThinkingProvider).ThinkingCapability("models/" + model)
+		if !reflect.DeepEqual(cap.Levels, want) || cap.Default != "high" {
+			t.Fatalf("%s: %+v", model, cap)
+		}
+		if n, err := p.(ContextWindowProvider).ContextWindow(ctx, "models/"+model); err != nil || n != 1048576 {
+			t.Fatalf("%s context %d: %v", model, n, err)
+		}
+	}
+	req := Request{Model: "models/gemini-4-neon", Messages: []Message{{Role: "user", Content: "hello"}}}
+	for _, level := range append([]string{""}, levels...) {
+		req.Thinking = level
+		if _, err := p.Complete(ctx, req, nil); err != nil {
+			t.Fatal(err)
+		}
+		body := sent[len(sent)-1]
+		if _, ok := body["cachedContent"]; ok {
+			t.Fatal("unexpected explicit cache")
+		}
+		cfg, ok := body["generationConfig"]
+		if level == "" {
+			if ok {
+				t.Fatalf("overrode defaults: %v", cfg)
+			}
+		} else if !reflect.DeepEqual(cfg, map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": strings.ToUpper(level)}}) {
+			t.Fatalf("%s: %v", level, cfg)
+		}
+	}
+	for _, level := range []string{"minimal", "none", "unknown"} {
+		req.Thinking = level
+		if _, err := p.Complete(ctx, req, nil); err == nil || !strings.Contains(err.Error(), level) {
+			t.Fatalf("invalid %q: %v", level, err)
+		}
+	}
+	if len(sent) != 5 {
+		t.Fatalf("unexpected HTTP requests: %d", len(sent))
+	}
+}
+
+func TestGeminiNeonStreamToolLoop(t *testing.T) {
+	streams := []string{
+		`data: {"candidates":[{"content":{"parts":[{"text":"Checking"},{"functionCall":{"id":"a","name":"read","args":{"path":"x"}},"thoughtSignature":"first"}]}}]}
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"b","name":"read","args":{"path":"x"}}},{"functionCall":{"id":"c","name":"read","args":{"path":"x"}}}]}}]}`,
+		`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":{"path":"y"}},"thoughtSignature":"second"}]}}]}`,
+		`data: {"candidates":[{"content":{"parts":[{"text":"All "}]}}],"usageMetadata":{"promptTokenCount":5200,"cachedContentTokenCount":4096,"candidatesTokenCount":1}}
+data: {"candidates":[{"content":{"parts":[{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":4}}
+data: {"candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"last"}]}}],"usageMetadata":{"thoughtsTokenCount":6,"totalTokenCount":5210}}`,
+		`data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`,
+	}
+	var history []struct {
+		Parts []struct {
+			Text             string
+			ThoughtSignature string
+			FunctionCall     struct{ ID, Name string }
+			FunctionResponse struct {
+				ID       string
+				Response struct{ Output string }
+			}
+		}
+	}
+	p, err := newGemini(Config{HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
+		var body struct{ Contents json.RawMessage }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		history = nil
+		if err := json.Unmarshal(body.Contents, &history); err != nil {
+			t.Fatal(err)
+		}
+		s := streams[0]
+		streams = streams[1:]
+		return response(200, s), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Model: "gemini-4-neon", Messages: []Message{{Role: "user", Content: "check"}}, Tools: []Tool{{Name: "read"}}}
+	var output strings.Builder
+	for turn := 0; turn < 4; turn++ {
+		got, err := p.Complete(context.Background(), req, func(e StreamEvent) { output.WriteString(e.Text) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Messages = append(req.Messages, got.Message)
+		switch turn {
+		case 0, 1:
+			want := [][]string{{"a", "b", "c"}, {"call-1"}}[turn]
+			if len(got.Message.ToolCalls) != len(want) {
+				t.Fatal(got.Message.ToolCalls)
+			}
+			for i, c := range got.Message.ToolCalls {
+				if c.ID != want[i] {
+					t.Fatal(c.ID)
+				}
+				req.Messages = append(req.Messages, Message{Role: "tool", Name: c.Name, ToolCallID: c.ID, Content: "result-" + c.ID})
+			}
+		case 2:
+			u := got.Usage
+			input, _ := u.KnownInput()
+			outputTokens, _ := u.KnownOutput()
+			reasoning, _ := u.KnownReasoning()
+			cached, _ := u.KnownCacheRead()
+			if output.String() != "CheckingAll done" || input != 5200 || outputTokens != 10 || reasoning != 6 || cached != 4096 || u.CacheWriteTokens != nil {
+				t.Fatalf("stream %q, usage %+v", output.String(), u)
+			}
+			req.Messages = append(req.Messages, Message{Role: "user", Content: "again"})
+		}
+	}
+	if len(history) != 7 || len(history[1].Parts) != 4 || len(history[2].Parts) != 3 {
+		t.Fatalf("history: %+v", history)
+	}
+	for i, id := range []string{"a", "b", "c"} {
+		call, result := history[1].Parts[i+1], history[2].Parts[i].FunctionResponse
+		if call.FunctionCall.ID != id || result.ID != id || result.Response.Output != "result-"+id {
+			t.Fatalf("pair %s: %+v %+v", id, call, result)
+		}
+	}
+	if history[1].Parts[1].ThoughtSignature != "first" || history[1].Parts[2].ThoughtSignature != "" || history[3].Parts[0].ThoughtSignature != "second" || history[3].Parts[0].FunctionCall.ID != "" || history[4].Parts[0].FunctionResponse.ID != "" {
+		t.Fatalf("call replay: %+v", history)
+	}
+	if parts := history[5].Parts; len(parts) != 2 || parts[0].Text != "All done" || parts[1].Text != "" || parts[1].ThoughtSignature != "last" {
+		t.Fatalf("signed text: %+v", parts)
+	}
+}
+
+func TestGeminiNativeCallIdentityAndSignedText(t *testing.T) {
+	// A native ID can look like a generated local handle. Only the repeated
+	// native ID is a duplicate, even though every invocation has the same args.
+	stream := `data: {"candidates":[{"content":{"parts":[{"text":"α","thoughtSignature":"text-sig"},{"text":"β"},{"functionCall":{"name":"read"}},{"functionCall":{"name":"read"}},{"functionCall":{"id":"call-1","name":"read"}}]}}]}
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"id":"call-1","name":"read"},"thoughtSignature":"late"}]}}]}`
+	got, err := parseGeminiNativeStream(strings.NewReader(stream), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := got.Message.ToolCalls
+	if len(calls) != 3 || calls[0].ID == calls[1].ID || calls[0].ID == "call-1" || calls[2].ID != "call-1" || calls[2].ThoughtSignature != "late" {
+		t.Fatalf("calls: %+v", calls)
+	}
+	parts, ids := geminiModelParts(got.Message)
+	if !reflect.DeepEqual(ids, map[string]bool{"call-1": true}) || len(parts) != 5 || !reflect.DeepEqual(parts[0], map[string]any{"text": "α", "thoughtSignature": "text-sig"}) || !reflect.DeepEqual(parts[1], map[string]any{"text": "β"}) {
+		t.Fatalf("replay: %v %v", parts, ids)
+	}
+}
