@@ -681,3 +681,30 @@ func TestBusyTipPaintsBelowLiveRowOnFixedScreen(t *testing.T) {
 		t.Fatalf("want live row, blank line, then tip; spinner=%d tip=%d:\n%s", spinnerIdx, tipIdx, strings.Join(lines, "\n"))
 	}
 }
+
+func TestQuestionActivityOmitsPanelContent(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	logger.SetVerbose(true)
+	span := logger.StartActivity(trace.Activity{Action: "ask_questions", Start: "Asking the user", Completed: "Received 1 user answer"})
+	tool := logger.Start("tool", "ask_questions", map[string]any{"arguments": "private question"})
+	if strings.Contains(activityText(u), "private question") {
+		t.Fatal("verbose preview contained question")
+	}
+	tool.End(nil)
+	span.EndWithOutput(nil, "private answer")
+	u.inputCtrl().setPanel(&temporaryPanel{mode: textPanel, title: "private title", body: "private question", editor: "private answer"})
+	data, err := json.Marshal(u.snapshotPresentation())
+	if err != nil || strings.Contains(string(data), "private ") {
+		t.Fatalf("panel leaked into presentation: %v", err)
+	}
+	restored, _ := persistenceUI(t)
+	if err := restored.RestorePresentation(data); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := restored.GenerateExport("raw")
+	if err != nil || strings.Contains(string(doc.Data), "private ") || !strings.Contains(string(doc.Data), "Received 1 user answer") {
+		t.Fatalf("unexpected raw export: %v, %v", err, u.view.display.Lines())
+	}
+}

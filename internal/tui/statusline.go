@@ -650,7 +650,8 @@ func (u *UI) applyStatuslineVerb(verb string, names []string) {
 	u.applyStatuslineHidden(next)
 }
 
-func (u *UI) printStatuslineSummary() {
+func (u *UI) printStatuslineSummary() { u.termView().PrintSystemMessage(u.statuslineReport()) }
+func (u *UI) statuslineReport() string {
 	hidden := u.StatuslineHidden()
 	visible := []string{}
 	hiddenSet := statusHiddenSet(hidden)
@@ -672,7 +673,7 @@ func (u *UI) printStatuslineSummary() {
 	unicode := v.unicode
 	v.mu.Unlock()
 	details := joinFields("\n", strings.Join(p.badges(0, color), " "), p.modelInfo(unicode, color), p.statusRow(0, unicode, color))
-	v.PrintSystemMessage(joinFields("\n", summary, details))
+	return joinFields("\n", summary, details)
 }
 
 func (u *UI) applyStatuslineHidden(hidden []string) {

@@ -211,10 +211,16 @@ func (u *UI) handleUsageCommand(fields []string) {
 		u.view.PrintSystemMessage(yellow + "Usage: /usage" + reset)
 		return
 	}
+	report := u.usageReport()
+	if report == "" {
+		report = yellow + "Usage is unavailable." + reset
+	}
+	u.view.PrintSystemMessage(report)
+}
+func (u *UI) usageReport() string {
 	runner, ok := u.runner.(interface{ SessionUsage() llm.SessionUsage })
 	if !ok {
-		u.view.PrintSystemMessage(yellow + "Usage is unavailable." + reset)
-		return
+		return ""
 	}
 	report := formatUsageReport(runner.SessionUsage())
 	if u.view.ColorEnabled() {
@@ -241,7 +247,7 @@ func (u *UI) handleUsageCommand(fields []string) {
 			report += "\n" + viewHeading(title, u.view.ColorEnabled()) + "\n" + rows
 		}
 	}
-	u.view.PrintSystemMessage(report)
+	return report
 }
 
 func compactTokenUnit(tokens, unit int, suffix string) string {

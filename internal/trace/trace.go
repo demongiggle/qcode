@@ -253,6 +253,11 @@ func (l *Logger) Start(kind, name string, fields map[string]any) *Span {
 		l.writeJSON("start", kind, name, now, 0, fields)
 		return s
 	}
+	// The interactive questionnaire owns the arguments. Keep them out of
+	// both the live verbose preview and the completed detail group.
+	if _, interactive := out.(transcript.ActionWriter); interactive && kind == "tool" && name == "ask_questions" {
+		delete(s.fields, "arguments")
+	}
 	if l.animated {
 		if !verbose {
 			return s
@@ -723,6 +728,11 @@ func (l *Logger) writeActivityCompleted(s *ActivitySpan, duration time.Duration,
 	color := traceGreen
 	message := s.activity.Completed
 	_, interactive := out.(transcript.ActionWriter)
+	// Retain the activity summary, but never archive a questionnaire recap
+	// in the interactive display, even with verbose output enabled.
+	if interactive && s.activity.Action == "ask_questions" {
+		output = ""
+	}
 	var errorDetails []string
 	if err != nil {
 		status := "!"

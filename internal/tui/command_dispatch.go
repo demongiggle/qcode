@@ -1,6 +1,11 @@
 package tui
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"qcode/internal/session"
+)
 
 type commandResult uint8
 
@@ -92,4 +97,73 @@ func remoteCommandRestricted(line string) bool {
 	}
 	invocation := parseSlashCommand(line)
 	return invocation.spec != nil && invocation.spec.localOnly
+}
+
+// commandReport handles successful read-only local queries only. Leave
+// malformed or unavailable requests to their regular command handlers.
+func (u *UI) commandReport(cmd commandInvocation) (string, string) {
+	args := cmd.fields[1:]
+	switch cmd.spec.name {
+	case "/help":
+		if len(args) == 0 {
+			return "Help", strings.Join(commandList(u.view.ColorEnabled()), "\n")
+		}
+		if len(args) == 1 {
+			if spec, ok := findSlashCommand(args[0]); ok {
+				return "Help", strings.Join(commandDetails(spec, u.view.ColorEnabled()), "\n")
+			}
+		}
+	case "/usage":
+		if len(args) == 0 {
+			if report := u.usageReport(); report != "" {
+				return "Usage", report
+			}
+		}
+	case "/coffee":
+		if len(args) == 0 {
+			return "Coffee", coffeeMessage(u.view.unicode, false)
+		}
+	case "/dirs":
+		if settings, ok := u.runner.(session.DirectorySettings); ok && len(args) == 0 {
+			return "Working directories", u.directoryReport(settings)
+		}
+	case "/interactive":
+		if ctrl, ok := u.runner.(interactiveController); ok && len(args) == 0 {
+			return "Interactive", interactiveReport(ctrl)
+		}
+	case "/statusline":
+		if len(args) == 1 && strings.EqualFold(args[0], "show") {
+			return "Statusline", u.statuslineReport()
+		}
+	case "/maxsteps":
+		if ctrl, ok := u.runner.(maxStepsController); ok && len(args) == 0 {
+			if u.manager != nil {
+				if s, err := u.manager.Summary(u.activeAgent); err == nil && s.Status == session.StatusClosing {
+					return "", ""
+				}
+			}
+			return "Step limit", fmt.Sprintf("Max steps: %d", ctrl.MaxSteps())
+		}
+	case "/parallel":
+		if len(args) == 0 {
+			return "Parallelism", fmt.Sprintf("Parallel calls per local batch: %d", u.Parallel.Limit())
+		}
+	case "/autoreview":
+		if len(args) == 1 && args[0] == "runs" && (u.manager == nil || u.activeAgent == "" || u.activeAgent == "main") {
+			return "Autoreview", u.autoreviewCtrl().runsReport()
+		}
+	case "/agent":
+		if u.manager != nil && (len(args) == 2 || len(args) == 3) && args[0] == "allow-models" && args[1] == "list" {
+			provider := ""
+			if len(args) == 3 {
+				var ok bool
+				provider, ok = u.resolveProviderID(args[2], u.availableProviderNames())
+				if !ok {
+					return "", ""
+				}
+			}
+			return "Allowed models", u.allowedReport(provider)
+		}
+	}
+	return "", ""
 }

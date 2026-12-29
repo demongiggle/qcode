@@ -159,7 +159,7 @@ func (p *queuePanel) page(rows []queuedDisplayRow, size, direction int) []queued
 
 func (v *TerminalView) HandlePendingPanelKey(key rune) bool {
 	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.QuestionnaireActive() {
-		return ctrl.QuestionNavKey(key)
+		return false
 	}
 	v.mu.Lock()
 	panel := v.ActiveQueueLocked()

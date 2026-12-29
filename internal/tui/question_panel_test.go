@@ -115,35 +115,3 @@ func TestFormatQuestionReviewShowsUnansweredQuestions(t *testing.T) {
 		}
 	}
 }
-
-func TestQuestionPanelRowsFitNarrowScreen(t *testing.T) {
-	u, _ := layoutFixture(t)
-	u.view.width, u.view.height = 20, 24
-	u.inputController.questionPanel = &questionPanel{questions: navigationQuestions(), answers: []string{"SQLite", "", ""}, index: 1}
-	rows := u.inputController.QuestionPanelRows(u.view.width, 3, u.view.unicode, false)
-	if len(rows) != 3 {
-		t.Fatalf("sticky rows = %d, want 3", len(rows))
-	}
-	if !strings.Contains(rows[0], "Question 2/3") || !strings.Contains(rows[1], "Q2: Why that one?") || !strings.Contains(rows[2], "2*") {
-		t.Fatalf("sticky rows lost progress: %q", rows)
-	}
-	for _, row := range rows {
-		if width := visibleWidth(plainHistoryText(row)); width > 20 {
-			t.Errorf("sticky row is %d cells wide on a 20-cell screen: %q", width, row)
-		}
-	}
-	reviewRows := u.inputController.QuestionPanelRows(u.view.width, 0, u.view.unicode, false)
-	u.inputController.questionPanel.index = 3
-	oneRow := u.inputController.QuestionPanelRows(u.view.width, 1, u.view.unicode, false)
-	u.view.width = 80
-	fullReviewRows := u.inputController.QuestionPanelRows(u.view.width, 3, u.view.unicode, false)
-	if len(reviewRows) != 0 || len(oneRow) != 1 {
-		t.Fatalf("sticky limit ignored: limit0=%d limit1=%d", len(reviewRows), len(oneRow))
-	}
-	if !strings.Contains(fullReviewRows[0], "Review 3/3 | Submit: [Y/n] | Revise: /1../3 or /back") {
-		t.Fatalf("review sticky header = %q", fullReviewRows[0])
-	}
-	if !strings.Contains(fullReviewRows[1], "Final step: confirm [Y/n]") {
-		t.Fatalf("review sticky subtitle = %q", fullReviewRows[1])
-	}
-}

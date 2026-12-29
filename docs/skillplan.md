@@ -18,7 +18,7 @@ files.
 
 Questions with concrete alternatives offer numbered choices and accept a custom
 answer. Open-ended questions, such as a skill name or directory path, carry an
-empty choice list and accept free text (the prompt reads `Type your answer.`).
+empty choice list and open a text field in the question panel.
 If a model supplies descriptions without separate choice labels,
 qcode displays those descriptions as the choices. Plan mode and normal
 interactive questions use the same handling. As in Plan mode, a re-ask batched
@@ -28,7 +28,8 @@ question left in plain text is sent back once before the request fails with an
 error — see [Plan mode](plan-mode.md).
 
 Once the design is coherent, qcode saves a complete `SKILL.md` draft and asks
-whether to create it or stay in Skill Plan mode. Staying lets you review the
+whether to create it or stay in Skill Plan mode. Enter defaults to staying.
+Choose Create skill explicitly to proceed. Staying lets you review the
 draft or request refinements; each complete revision replaces the previous
 draft.
 

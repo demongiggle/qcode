@@ -345,7 +345,8 @@ func (u *UI) currentAllowedForProvider(provider string) []settings.AllowedAgentM
 	return out
 }
 
-func (u *UI) listAllowModels(provider string) {
+func (u *UI) listAllowModels(provider string) { u.view.PrintSystemMessage(u.allowedReport(provider)) }
+func (u *UI) allowedReport(provider string) string {
 	var entries []settings.AllowedAgentModel
 	if provider != "" {
 		entries = u.currentAllowedForProvider(provider)
@@ -357,14 +358,13 @@ func (u *UI) listAllowModels(provider string) {
 		label = "all providers"
 	}
 	if len(entries) == 0 {
-		u.view.PrintSystemMessage(dim + "No allowed models for " + sanitizeDiffLine(label, "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset)
-		return
+		return dim + "No allowed models for " + sanitizeDiffLine(label, "<ESC>") + ". When the complete roster is empty, sub-agents use main’s current provider and model." + reset
 	}
 	var lines []string
 	for _, entry := range entries {
 		lines = append(lines, fmt.Sprintf("  %s  %s", roleBadge(entry.Role), sanitizeDiffLine(entry.Provider+"/"+entry.Model, "<ESC>")))
 	}
-	u.view.PrintSystemMessage(dim + "Allowed models for " + sanitizeDiffLine(label, "<ESC>") + " (" + fmt.Sprint(len(entries)) + "):" + reset + "\n" + strings.Join(lines, "\n"))
+	return dim + "Allowed models for " + sanitizeDiffLine(label, "<ESC>") + " (" + fmt.Sprint(len(entries)) + "):" + reset + "\n" + strings.Join(lines, "\n")
 }
 
 func roleBadge(role string) string {

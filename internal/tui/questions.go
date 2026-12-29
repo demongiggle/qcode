@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ func (c *InputController) AgentQuestioner(id string) question.Questioner {
 			host.SignalUIEvent()
 		}
 		if active {
-			c.InterruptLine()
+			c.interruptForQuestion()
 		}
 
 		select {
@@ -196,7 +197,11 @@ func (c *InputController) restoreQuestionDraft(request *questionRequest) {
 	draft := request.draft
 	c.SetDraft(request.agentID, draft)
 	if activeID == request.agentID {
-		c.InjectDraft(draft)
+		if host.FixedInput() && c.terminal != nil {
+			c.terminal.RestoreDraft(draft)
+		} else {
+			c.InjectDraft(draft)
+		}
 	}
 }
 
@@ -370,13 +375,18 @@ func nextQuestionIndex(answers []string, from int) int {
 // being shown, or len(questions) for the review step. Both are returned on
 // Esc/tab deferral so the same state can be restored later.
 func (c *InputController) RunQuestionnaireProgress(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool) ([]string, int, error) {
+	return c.runQuestions(ctx, questions, start, previous, footer, allowTabSwitch, false)
+}
+
+func (c *InputController) runQuestions(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch, decision bool) ([]string, int, error) {
 	if len(questions) == 0 {
 		return nil, start, fmt.Errorf("questionnaire has no questions")
 	}
 	host := c.currentHost()
+	fixed := host != nil && host.FixedInput()
 	questionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if c.input != nil {
+	if c.input != nil && !fixed {
 		var wakeOnce sync.Once
 		wakeInput := func() {
 			wakeOnce.Do(func() { c.input.interruptLine() })
@@ -407,15 +417,15 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 		savedBrowsing, savedAnchor = host.SavedViewportState()
 	}
 	c.stateMu.Lock()
-	savedPanel := c.questionPanel
 	c.questionnaireActive = true
 	c.stateMu.Unlock()
 	defer func() {
 		c.stateMu.Lock()
 		c.questionnaireActive = false
-		c.questionPanel = savedPanel
-		c.questionNav = 0
 		c.stateMu.Unlock()
+		if fixed {
+			c.setPanel(nil)
+		}
 		if host != nil {
 			host.RestoreViewportState(savedBrowsing, savedAnchor)
 			host.RestoreInputPrompt()
@@ -434,10 +444,6 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 		policy = host.Redaction()
 		color = host.ColorEnabled()
 		width, _ = host.ScreenSize()
-		// Retain logical lines in history so resizing does not wrap old breaks again.
-		if host.FixedInput() {
-			width = 0
-		}
 	}
 	displayed := make([]question.Question, total)
 	for i, item := range questions {
@@ -447,7 +453,12 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 	if navigable {
 		questionFooter += " " + formatQuestionNavHint(total)
 	}
+	feedback := ""
 	printMsg := func(msg string) {
+		if fixed {
+			feedback = plainHistoryText(msg)
+			return
+		}
 		if host != nil {
 			host.PrintSystemMessage(msg)
 		}
@@ -460,10 +471,7 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 		if !navigable && index >= total {
 			return answers, total, nil
 		}
-		if navigable {
-			c.SetQuestionPanel(index, displayed, c.displayQuestionAnswers(answers))
-		}
-		if index != printedIndex {
+		if !fixed && index != printedIndex {
 			if index == total {
 				printMsg(formatQuestionReviewStyled(displayed, c.displayQuestionAnswers(answers), width, footer, color))
 			} else {
@@ -478,27 +486,54 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 				prompt = green + bold + prompt + reset
 			}
 		}
+		if fixed {
+			// Match raw labels before redaction can make two choices identical.
+			previousChoice := -1
+			if index < total {
+				previousChoice = slices.Index(questions[index].Options, answers[index])
+			}
+			p := newQuestionPanel(displayed, c.displayQuestionAnswers(answers), index, previousChoice, plainHistoryText(prompt), feedback, allowTabSwitch, decision)
+			p.done = questionCtx.Done()
+			feedback = ""
+			c.setPanel(p)
+		}
 		c.SetPrompt(prompt)
 		if host != nil {
 			host.RenderInput(prompt, "", 0)
 		}
-		answer, err := c.ReadLine()
-		if c.SubmissionKey() == 27 && allowTabSwitch {
+		var answer string
+		var err error
+		if fixed {
+			answer, err = c.terminal.ReadTransient(c.panelKey)
+		} else {
+			answer, err = c.ReadLine()
+		}
+		if ctxErr := questionCtx.Err(); ctxErr != nil {
+			return nil, index, ctxErr
+		}
+		if fixed && decision && (c.SubmissionKey() == 27 || err == errComposerPaused) {
+			return []string{questions[0].Options[len(questions[0].Options)-1]}, total, nil
+		}
+		if (c.SubmissionKey() == 27 || c.HasPendingTab()) && allowTabSwitch {
 			return answers, index, errQuestionDeferred
+		}
+		if err == errComposerPaused {
+			continue
 		}
 		if err != nil {
 			return nil, index, err
 		}
-		if err := questionCtx.Err(); err != nil {
-			return nil, index, err
+		direction := 0
+		if fixed {
+			c.stateMu.RLock()
+			direction = c.panel.nav
+			cancelled := c.panel.cancelled
+			c.stateMu.RUnlock()
+			if cancelled {
+				return nil, index, context.Canceled
+			}
 		}
-		if c.HasPendingTab() && allowTabSwitch {
-			return answers, index, errQuestionDeferred
-		}
-		// Alt+Left/Right submit the uncommitted line (asynchronously injected
-		// Enter), so consume that request before the line is treated as an
-		// answer.
-		if direction := c.TakeQuestionNav(); direction != 0 && navigable {
+		if direction != 0 && navigable {
 			switch {
 			case direction < 0 && index > 0:
 				index--
@@ -512,6 +547,14 @@ func (c *InputController) RunQuestionnaireProgress(ctx context.Context, question
 			continue
 		}
 		answer = strings.TrimSpace(answer)
+		if fixed && index < total && answer == "" {
+			c.stateMu.Lock()
+			p := c.panel
+			if p.mode == choicePanel && p.selected < len(questions[index].Options) {
+				answer = strconv.Itoa(p.selected + 1)
+			}
+			c.stateMu.Unlock()
+		}
 		if navigable {
 			command, target := parseQuestionCommand(answer, total)
 			switch command {

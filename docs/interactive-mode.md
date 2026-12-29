@@ -26,13 +26,13 @@ If suggestions are missing, qcode asks the model to retry up to twice before
 showing a free-text prompt. Only answered questions count toward the limit.
 Your answer becomes user context in that agent's conversation.
 
-While answering, the question is shown in the output and the view follows to it.
-Use PgUp/PgDn to review earlier output while answering. Your answer stays in the
-input field while scrolling. After answering, cancelling, or deferring, the
-previous history position is restored. Plan and Skill Plan questionnaires can
-contain several questions; they keep a sticky progress area above the transcript
-and let you move back and forth with `/back`, `/next`, `/1`..`/8`, or Alt+Left/
-Alt+Right before confirming `[Y/n]` on the final review step to submit the round.
+The question replaces the composer in a temporary panel. Use Up/Down or a
+number to select an option, then press Enter. Choose Other to type a custom
+answer. Free-text questions open directly for editing. PgUp/PgDn scroll the
+panel while the conversation remains visible. Question text and answer
+summaries stay out of the transcript. Plan and Skill Plan rounds can contain
+several questions. Use `/back`, `/next`, `/1`.. `/8`, or Alt+Left/Alt+Right
+to revisit them before confirming the round with Enter.
 
 If a question arrives while you are typing, qcode saves your unfinished prompt
 and restores it after the answer. Questions for other tabs wait there; switching

@@ -151,6 +151,8 @@ func (c *cliTerminal) checkPreferences(runs int) {
 	c.expect("Theme selection cancelled.")
 	c.send("/autoreview runs\r")
 	c.expect(fmt.Sprintf("Autoreview runs: %d (max", runs))
+	c.send("q")
+	c.expect("Ask anything...")
 }
 
 func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
@@ -224,7 +226,7 @@ func TestInteractiveDispatchAndSessionPreferences(t *testing.T) {
 		t.Fatalf("saved %d views", len(display.Views))
 	}
 	history := strings.Join(append(display.Views[0].History.Archive, display.Views[0].History.Lines...), "\n")
-	for _, literal := range []string{"Model: first", "Model: second", "at most 7 review(s)", "/memo saved once", "/history extra", "/resume too many"} {
+	for _, literal := range []string{"Autoreview runs: 4", "Model: first", "Model: second", "at most 7 review(s)", "/memo saved once", "/history extra", "/resume too many"} {
 		if strings.Contains(history, literal) {
 			t.Errorf("unexpected %q was written to conversation history", literal)
 		}

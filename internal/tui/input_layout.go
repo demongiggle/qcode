@@ -20,6 +20,10 @@ func (v *TerminalView) RenderInput(prompt, line string, pos int) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.panelEditor(display, displayPos, v.redaction) {
+		v.PaintFixedLocked(0)
+		return
+	}
 	v.inputLabel, v.inputText, v.inputPosition = prompt, line, pos
 	v.inputDisplay, v.inputDisplayPosition = display, displayPos
 	ctrl := v.inputCtrl()
@@ -258,8 +262,19 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	}
 	rows, cy, cx := inputRows(label+display, utf8.RuneCountInString(label)+pos, inputWidth, termtext.Width(label))
 	queued := v.QueuedPromptsLocked()
-	questionnaireActive := ctrl != nil && ctrl.QuestionnaireActive()
-	if questionnaireActive {
+	panelActive := false
+	if ctrl != nil {
+		panelRows, cyPanel, cxPanel := ctrl.panelRows(v.width, v.height, v.unicode, color)
+		if len(panelRows) > 0 {
+			panelActive = true
+			rows, cy, cx = panelRows, cyPanel, cxPanel
+			boxed = false
+			top, below = 0, 0
+			standard = false
+		}
+	}
+
+	if panelActive {
 		queued = nil
 	}
 	queue := v.ActiveQueueLocked()
@@ -276,12 +291,12 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	var todoItems []todoItem
 	todoDoneCount := 0
 	todoLive := false
-	if !questionnaireActive {
+	if !panelActive {
 		if items, done, _, ok := v.TodoSnapshotLocked(); ok && len(items) > 0 && !todoAllDone(items) {
 			todoItems, todoDoneCount, todoLive = items, done, true
 		}
 	}
-	if !todoLive {
+	if !todoLive && !panelActive {
 		todo.expanded, todo.anchor = false, 0
 	}
 	var todoRows []todoDisplayRow
@@ -296,17 +311,19 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		statusN = 1
 	}
 	footer := min(1+statusN, max(0, v.height-2))
-	var sticky []string
-	if ctrl != nil {
-		sticky = ctrl.QuestionPanelRows(v.width, min(3, max(0, v.height-footer-top-below-8)), v.unicode, v.ColorEnabled())
+	available := max(0, v.height-footer-top-below-5)
+	if panelActive {
+		available = max(0, available-len(rows))
 	}
-	available := max(0, v.height-footer-top-below-5-len(sticky))
 	latest := v.LatestPromptRowsLocked(min(3, available))
-	latest = append(latest, sticky...)
+
 	inputLimit := v.height - top - below - 5 - statusN - len(latest)
 	if len(queued) > 0 {
 		reserve := min(previewLimit, len(queueRows), max(1, v.height-footer-5-len(latest)))
 		inputLimit = min(inputLimit, v.height-footer-top-below-4-len(latest)-reserve)
+	}
+	if panelActive {
+		inputLimit = len(rows)
 	}
 	inputHeight := min(len(rows), max(1, inputLimit))
 	start := max(0, cy-inputHeight+1)
@@ -314,7 +331,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	cy -= start
 	promptRow := v.height - footer - below - len(rows) + 1
 	panelEnd := max(1, promptRow-top-1)
-	if len(queued) == 0 && !questionnaireActive {
+	if len(queued) == 0 && !panelActive {
 		queue.expanded, queue.anchorID, queue.anchorRow = false, "", 0
 	}
 	historyDirection := direction
@@ -325,7 +342,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		historyDirection = 0
 	}
 	suggestions := slashSuggestions(v.inputText)
-	if v.inputLabel != inputPrompt && v.inputLabel != planInputPrompt && v.inputLabel != skillPlanInputPrompt {
+	if panelActive || v.inputLabel != inputPrompt && v.inputLabel != planInputPrompt && v.inputLabel != skillPlanInputPrompt {
 		suggestions = nil
 	}
 	baseOutputStart := 2 + len(latest)
@@ -636,9 +653,7 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 		}
 	}
 	promptStyle := ""
-	if ctrl != nil {
-		promptStyle = ctrl.QuestionPromptStyle(color)
-	}
+
 	if boxed {
 		copy(screenRows[promptRow-top:promptRow], frame.header)
 		screenRows[promptRow+len(rows)+below-1] = frame.bottom

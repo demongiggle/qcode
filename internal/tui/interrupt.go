@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -84,11 +85,17 @@ type interruptReader struct {
 	escapeTimer *time.Timer
 	pending     []byte
 	raw         bool
+	panelWake   chan struct{}
+	panelDone   <-chan struct{}
+	report      bool
+	composer    bool
+	remote      chan string
+	pause       chan struct{}
 	pasteActive bool
 }
 
 func newInterruptReader(source io.Reader) *interruptReader {
-	return &interruptReader{source: source, data: make(chan byte, 256), injected: make(chan byte, 256), rawWake: make(chan byte, 1)}
+	return &interruptReader{source: source, pause: make(chan struct{}, 1), remote: make(chan string, 64), data: make(chan byte, 256), injected: make(chan byte, 256), rawWake: make(chan byte, 1)}
 }
 
 func (r *interruptReader) start() {
@@ -264,6 +271,17 @@ func (r *interruptReader) closeData() {
 }
 
 func (r *interruptReader) interruptLine() {
+	// A synthetic Enter must never confirm a selected action.
+	r.mu.Lock()
+	wake := r.panelWake
+	r.mu.Unlock()
+	if wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		return
+	}
 	r.sendData(ctrlU)
 	r.sendData('\r')
 }
@@ -294,7 +312,41 @@ func (r *interruptReader) Read(buffer []byte) (int, error) {
 	if len(buffer) == 0 {
 		return 0, nil
 	}
-	first, source, ok := r.nextByte()
+	r.mu.Lock()
+	var commands <-chan string
+	var pause <-chan struct{}
+	var injected <-chan byte = r.injected
+	if r.raw {
+		injected = r.rawWake
+	}
+	wake, done := r.panelWake, r.panelDone
+	if wake != nil {
+		injected = nil
+	}
+	if r.composer {
+		commands = r.remote
+		pause = r.pause
+	}
+	if r.report {
+		pause = r.pause
+	}
+	r.mu.Unlock()
+	var first byte
+	var ok bool
+	source := (<-chan byte)(r.data)
+	select {
+	case <-wake:
+		return 0, errComposerPaused
+	case <-done:
+		return 0, context.Canceled
+	case <-pause:
+		return 0, errComposerPaused
+	case line := <-commands:
+		return 0, remoteCommand(line)
+	case first, ok = <-r.data:
+	case first, ok = <-injected:
+		source = injected
+	}
 	if !ok {
 		r.mu.Lock()
 		err := r.err
@@ -321,28 +373,13 @@ func (r *interruptReader) Read(buffer []byte) (int, error) {
 	return count, nil
 }
 
-// nextByte keeps programmatic input separate from terminal keystrokes while a
-// raw selector is active. Browser prompts injected during a selector wait for
-// the normal line editor instead of becoming selector navigation keys.
-func (r *interruptReader) nextByte() (byte, <-chan byte, bool) {
-	r.mu.Lock()
-	raw := r.raw
-	r.mu.Unlock()
-	if raw {
-		select {
-		case key, ok := <-r.data:
-			return key, r.data, ok
-		case key := <-r.rawWake:
-			return key, r.rawWake, true
-		}
-	}
-	select {
-	case key, ok := <-r.data:
-		return key, r.data, ok
-	case key := <-r.injected:
-		return key, r.injected, true
-	}
-}
+// Composer events are delivered out of band so neither a browser command
+// nor an interaction wakeup can be interpreted as a local answer.
+type remoteCommand string
+
+func (remoteCommand) Error() string { return "browser command pending" }
+
+var errComposerPaused = errors.New("composer paused")
 
 func (r *interruptReader) readLoop() {
 	defer func() {
@@ -388,6 +425,16 @@ func (r *interruptReader) route(input []byte) {
 	tab := r.tab
 	queue := r.queue
 	todo := r.todo
+	panel := r.panelWake != nil
+	if panel {
+		scroll = nil
+		boundary = nil
+		queue = nil
+		todo = nil
+		if r.report {
+			tab = nil
+		}
+	}
 	pasteActive := r.pasteActive
 	pending := append([]byte(nil), r.pending...)
 	r.pending = nil
@@ -474,14 +521,22 @@ func (r *interruptReader) route(input []byte) {
 			continue
 		}
 		if len(input) >= len(pageUpSequence) && string(input[:len(pageUpSequence)]) == pageUpSequence {
-			if page != nil {
+			if panel {
+				for _, b := range []byte(pageUpSequence) {
+					r.data <- b
+				}
+			} else if page != nil {
 				page(1)
 			}
 			input = input[len(pageUpSequence):]
 			continue
 		}
 		if len(input) >= len(pageDownSequence) && string(input[:len(pageDownSequence)]) == pageDownSequence {
-			if page != nil {
+			if panel {
+				for _, b := range []byte(pageDownSequence) {
+					r.data <- b
+				}
+			} else if page != nil {
 				page(-1)
 			}
 			input = input[len(pageDownSequence):]
@@ -540,6 +595,10 @@ func (r *interruptReader) route(input []byte) {
 		}
 		key := input[0]
 		input = input[1:]
+		if panel && key == ctrlC {
+			r.data <- key
+			continue
+		}
 		if cancel != nil {
 			if key == ctrlC {
 				cancel()

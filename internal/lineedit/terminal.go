@@ -53,6 +53,7 @@ type Terminal struct {
 	SubmitOnTab          func(string) bool
 	SubmitOnEscape       func() bool
 	KeyHandler           func(rune) bool
+	transient            func(rune, bool) rune
 	AutoCompleteCallback func(line string, pos int, key rune) (newLine string, newPos int, ok bool)
 
 	// Escape contains a pointer to the escape codes for this terminal.
@@ -147,6 +148,8 @@ const (
 	keyClearScreen
 	keyPasteStart
 	keyPasteEnd
+	KeyPageUp
+	KeyPageDown
 )
 
 var (
@@ -274,6 +277,10 @@ func bytesToKey(b []byte, pasteActive bool) (rune, []byte) {
 		// Delete as CSI 3~. rxvt uses CSI 7~/8~ for Home/End.
 		if b[3] == '~' {
 			switch b[2] {
+			case '5':
+				return KeyPageUp, b[4:]
+			case '6':
+				return KeyPageDown, b[4:]
 			case '1', '7':
 				return keyHome, b[4:]
 			case '3':
@@ -459,6 +466,19 @@ func (t *Terminal) AtStart() bool {
 	return t.pos == 0
 }
 
+// RestoreDraft fills an empty composer after a tab switch. A paused
+// composer still owns its line, cursor and paste ranges.
+func (t *Terminal) RestoreDraft(line string) {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	if t.transient != nil || len(t.line) != 0 {
+		return
+	}
+	t.line = []rune(line)
+	t.pos = len(t.line)
+	t.collapseMultiline()
+}
+
 // SetExpandedDraft replaces the current line with text and keeps it fully
 // visible. Unlike bracketed-paste injection, it never folds long or tall
 // drafts into a "[head ... (hide N characters) ... tail]" placeholder, so memo put-to-prompt
@@ -598,7 +618,7 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 		return
 	}
 
-	if key == '\t' && t.SubmitOnTab != nil && t.SubmitOnTab(string(t.line)) && !t.pasteActive {
+	if t.transient == nil && key == '\t' && t.SubmitOnTab != nil && t.SubmitOnTab(string(t.line)) && !t.pasteActive {
 		t.SubmissionKey = key
 		key = keyEnter
 	} else if key == keyEnter {
@@ -607,7 +627,7 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 	if key == 29 {
 		key = keyEscape
 	}
-	if !t.pasteActive && t.KeyHandler != nil {
+	if t.transient == nil && !t.pasteActive && t.KeyHandler != nil {
 		t.lock.Unlock()
 		consumed := t.KeyHandler(key)
 		t.lock.Lock()
@@ -615,7 +635,7 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 			return
 		}
 	}
-	if key == keyEscape && t.SubmitOnEscape != nil && t.SubmitOnEscape() {
+	if key == keyEscape && (t.transient != nil || t.SubmitOnEscape != nil && t.SubmitOnEscape()) {
 		t.SubmissionKey = key
 		key = keyEnter
 	}
@@ -746,7 +766,7 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 		if key == '\n' && t.editableLength() >= maxLineLength {
 			return
 		}
-		if t.AutoCompleteCallback != nil {
+		if t.transient == nil && t.AutoCompleteCallback != nil {
 			prefix := string(t.line[:t.pos])
 			suffix := string(t.line[t.pos:])
 
@@ -948,6 +968,26 @@ func (t *Terminal) ReadLine() (line string, err error) {
 	return t.readLine()
 }
 
+// ReadTransient reads an isolated line without completion or history. The
+// filter may consume a key by returning zero or translate it before editing.
+// Like ReadLine it must be the sole reader. Buffered typeahead is retained.
+func (t *Terminal) ReadTransient(filter func(rune, bool) rune) (string, error) {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	draft, pos, pastes, historyIndex := t.line, t.pos, t.pastes, t.historyIndex
+	pasteActive, pasteBuffer, pasteLastCR := t.pasteActive, t.pasteBuffer, t.pasteLastCR
+	t.pasteActive, t.pasteBuffer, t.pasteLastCR = false, nil, false
+	t.SubmissionKey = 0
+	t.line, t.pos, t.pastes = nil, 0, nil
+	t.transient = filter
+	defer func() {
+		t.transient = nil
+		t.pasteActive, t.pasteBuffer, t.pasteLastCR = pasteActive, pasteBuffer, pasteLastCR
+		t.line, t.pos, t.pastes, t.historyIndex = draft, pos, pastes, historyIndex
+	}()
+	return t.readLine()
+}
+
 func (t *Terminal) readLine() (line string, err error) {
 	// t.lock must be held at this point
 
@@ -970,6 +1010,15 @@ func (t *Terminal) readLine() (line string, err error) {
 			}
 			rest = next
 			if !t.pasteActive {
+				if t.transient != nil && key != keyPasteStart {
+					if key == 29 {
+						key = keyEscape
+					}
+					key = t.transient(key, len(t.line) == 0)
+					if key == 0 {
+						continue
+					}
+				}
 				if key == keyCtrlD {
 					if len(t.line) == 0 {
 						return "", io.EOF
@@ -1008,7 +1057,9 @@ func (t *Terminal) readLine() (line string, err error) {
 		if lineOk {
 			if t.echo {
 				t.historyIndex = -1
-				t.history.Add(line)
+				if t.transient == nil {
+					t.history.Add(line)
+				}
 			}
 			return
 		}
@@ -1251,6 +1302,8 @@ func readPasswordLine(reader io.Reader) ([]byte, error) {
 }
 
 const (
+	KeyHome   = keyHome
+	KeyEnd    = keyEnd
 	KeyUp     = keyUp
 	KeyDown   = keyDown
 	KeyDelete = keyDelete

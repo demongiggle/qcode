@@ -131,7 +131,7 @@ func (c *InputController) QueueModeDecision(id string) {
 	c.modeDecisionMu.Unlock()
 	host.SignalUIEvent()
 	if host.ActiveAgentID() == id {
-		c.InterruptLine()
+		c.interruptForQuestion()
 	}
 }
 
@@ -205,7 +205,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 	var err error
 	if request.waiter == nil {
 		var answers []string
-		answers, err = c.RunQuestionnaireWithFooter(ctx, questions, "Ctrl+C keeps the current mode active.")
+		answers, _, err = c.runQuestions(ctx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true)
 		if len(answers) > 0 {
 			if request.kind == session.InteractionPlanDecision {
 				decision = planDecisionFromAnswer(answers[0], options)
@@ -227,7 +227,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 		}
 		localResult := make(chan localAnswer, 1)
 		go func() {
-			answers, err := c.RunQuestionnaireWithFooter(localCtx, questions, "Ctrl+C keeps the current mode active.")
+			answers, _, err := c.runQuestions(localCtx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true)
 			localResult <- localAnswer{answers, err}
 		}()
 		type remoteAnswer struct {

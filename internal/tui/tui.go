@@ -686,6 +686,12 @@ func (u *UI) Run(ctx context.Context) error {
 			continue
 		}
 		line, escaped, err := u.inputCtrl().ReadComposerLine()
+		if remote, ok := err.(remoteCommand); ok {
+			if u.dispatchLine(ctx, string(remote), true) {
+				return nil
+			}
+			continue
+		}
 		if escaped {
 			continue
 		}
@@ -815,6 +821,10 @@ func (u *UI) processPendingInteractions(ctx context.Context) bool {
 }
 
 func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
+	return u.dispatchLine(ctx, line, false)
+}
+
+func (u *UI) dispatchLine(ctx context.Context, line string, remote bool) bool {
 	fullLine := line
 	line = strings.TrimSpace(line)
 	command := parseSlashCommand(line)
@@ -823,6 +833,12 @@ func (u *UI) handleSubmittedLine(ctx context.Context, line string) bool {
 		ctrl.ClearDraft(u.activeAgent)
 		ctrl.attachImage(ctrl.currentHost(), inputPath(line))
 		return false
+	}
+	if !remote && u.view.fixedInput && command.spec != nil && u.inputController.terminal != nil {
+		if title, body := u.commandReport(command); title != "" {
+			u.inputCtrl().showReport(title, body)
+			return false
+		}
 	}
 	presentation := command.presentation()
 	if presentation != commandPreserveDraft {
@@ -1538,6 +1554,17 @@ func (u *UI) handleTodoCommand(ctx context.Context, fields []string) {
 	}
 }
 
+func interactiveReport(controller interactiveController) string {
+	state := "off"
+	if controller.InteractiveMode() {
+		state = "on"
+		if !controller.InteractiveAvailable() {
+			state += " (unavailable in this run)"
+		}
+	}
+	return "Interactive questions: " + state
+}
+
 func (u *UI) handleInteractiveCommand(fields []string) {
 	controller, ok := u.runner.(interactiveController)
 	if !ok {
@@ -1545,14 +1572,7 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 		return
 	}
 	if len(fields) == 1 {
-		state := "off"
-		if controller.InteractiveMode() {
-			state = "on"
-			if !controller.InteractiveAvailable() {
-				state += " (unavailable in this run)"
-			}
-		}
-		u.view.PrintSystemMessage("Interactive questions: " + state)
+		u.view.PrintSystemMessage(interactiveReport(controller))
 		return
 	}
 	if len(fields) != 2 || fields[1] != "on" && fields[1] != "off" {
@@ -1738,29 +1758,19 @@ func formatCompletedMessage(duration time.Duration, completedAt time.Time, outpu
 	return message
 }
 
-func (u *UI) printCommandHelp(arguments []string) {
-	color := u.view.out != nil && ColorEnabled(u.view.out)
-	if len(arguments) == 0 {
-		out := transcript.NewGroup(u.view.display)
-		for _, command := range slashCommands {
-			line := fmt.Sprintf("%-8s %s", command.name, command.description)
-			if color {
-				line = fmt.Sprintf("%s%-8s%s %s%s%s", bold+cyan, command.name, reset, dim, command.description, reset)
-			}
-			fmt.Fprintln(out, wrapANSI(line, u.view.width, "         "))
+func commandList(color bool) []string {
+	var lines []string
+	for _, command := range slashCommands {
+		line := fmt.Sprintf("%-8s %s", command.name, command.description)
+		if color {
+			line = fmt.Sprintf("%s%-8s%s %s%s%s", bold+cyan, command.name, reset, dim, command.description, reset)
 		}
-		return
+		lines = append(lines, line)
 	}
-	if len(arguments) != 1 {
-		u.view.PrintSystemMessage(yellow + "Usage: /help [command]" + reset)
-		return
-	}
-	command, ok := findSlashCommand(arguments[0])
-	if !ok {
-		u.view.PrintSystemMessage(yellow + "Unknown command: " + sanitizeDiffLine(arguments[0], "<ESC>") + ". Use /help to list commands." + reset)
-		return
-	}
+	return lines
+}
 
+func commandDetails(command slashCommand, color bool) []string {
 	style := func(code, text string) string {
 		if !color {
 			return text
@@ -1788,6 +1798,29 @@ func (u *UI) printCommandHelp(arguments []string) {
 			lines = append(lines, "  "+style(green, example))
 		}
 	}
+	return lines
+}
+
+func (u *UI) printCommandHelp(arguments []string) {
+	color := u.view.ColorEnabled()
+	if len(arguments) == 0 {
+		out := transcript.NewGroup(u.view.display)
+		for _, line := range commandList(color) {
+			fmt.Fprintln(out, wrapANSI(line, u.view.width, "         "))
+		}
+		return
+	}
+	if len(arguments) != 1 {
+		u.view.PrintSystemMessage(yellow + "Usage: /help [command]" + reset)
+		return
+	}
+	command, ok := findSlashCommand(arguments[0])
+	if !ok {
+		u.view.PrintSystemMessage(yellow + "Unknown command: " + sanitizeDiffLine(arguments[0], "<ESC>") + ". Use /help to list commands." + reset)
+		return
+	}
+
+	lines := commandDetails(command, color)
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
 		wrapped = append(wrapped, wrapANSI(line, u.view.width, "  "))

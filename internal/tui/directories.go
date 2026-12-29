@@ -112,6 +112,9 @@ func (u *UI) changeDirectories(settings session.DirectorySettings, change func()
 }
 
 func (u *UI) listDirectories(settings session.DirectorySettings) {
+	u.view.PrintSystemMessage(u.directoryReport(settings))
+}
+func (u *UI) directoryReport(settings session.DirectorySettings) string {
 	cwd, dirs := settings.WorkingDirectories()
 	var b strings.Builder
 	fmt.Fprintf(&b, "Working directories (%d)\n", len(dirs))
@@ -121,7 +124,7 @@ func (u *UI) listDirectories(settings session.DirectorySettings) {
 			b.WriteString(interfaceGlyph(u.view.unicode, "  ← active", "  <- active"))
 		}
 	}
-	u.view.PrintSystemMessage(b.String())
+	return b.String()
 }
 
 func (u *UI) refreshDirectories() {

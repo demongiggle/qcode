@@ -83,8 +83,7 @@ type InputController struct {
 	drafts              map[string]string
 	images              map[string][]llm.Image
 	questionnaireActive bool
-	questionPanel       *questionPanel
-	questionNav         int
+	panel               *temporaryPanel
 
 	approvalMu sync.Mutex
 	approvals  map[string][]*approvalRequest
@@ -158,6 +157,19 @@ func (c *InputController) StartInput() {
 	if c.input != nil {
 		c.input.start()
 	}
+}
+
+// Pause the fixed composer without clearing the draft or moving its cursor.
+// A report is also interruptible. Question reads never consume this signal.
+func (c *InputController) interruptForQuestion() {
+	if host := c.currentHost(); host != nil && host.FixedInput() && c.input != nil {
+		select {
+		case c.input.pause <- struct{}{}:
+		default:
+		}
+		return
+	}
+	c.InterruptLine()
 }
 
 func (c *InputController) InterruptLine() {
@@ -345,8 +357,28 @@ func (c *InputController) ReadComposerLine() (line string, escaped bool, err err
 	}
 	c.composerReading = true
 	c.clearedLine = false
+	if c.input != nil {
+		c.input.mu.Lock()
+		c.input.composer = true
+		c.input.mu.Unlock()
+	}
 	line, err = c.ReadLine()
+	if c.input != nil {
+		c.input.mu.Lock()
+		c.input.composer = false
+		c.input.mu.Unlock()
+	}
 	c.composerReading = false
+	if err == errComposerPaused {
+		return "", true, nil
+	}
+	if _, remote := err.(remoteCommand); remote {
+		c.terminal.SetExpandedDraft("")
+		if host != nil {
+			host.DismissCommandMenu()
+		}
+		return "", false, err
+	}
 	if c.SubmissionKey() == 27 {
 		if host != nil {
 			c.SetInteractionDeferred(host.ActiveAgentID(), false)
@@ -831,6 +863,9 @@ func (c *InputController) HandlePendingTabSwitch() {
 	if host == nil {
 		return
 	}
+	if c.terminal != nil && host.FixedInput() {
+		c.terminal.SetExpandedDraft("")
+	}
 	host.SwitchRelative(direction)
 	activeID := host.ActiveAgentID()
 	if draft := c.Draft(activeID); draft != "" && !c.HasPendingQuestion(activeID) {
@@ -1104,7 +1139,6 @@ func (h uiInputHost) SavedViewportState() (bool, historyPosition) {
 	defer h.ui.view.Unlock()
 	v := h.ui.termView().ActiveViewportLocked()
 	browsing, anchor := v.browsing, v.anchor
-	v.browsing = false
 	return browsing, anchor
 }
 

@@ -584,10 +584,15 @@ func (u *UI) SubmitRemote(actor, line string) error {
 	// Browser slash commands run through the terminal loop without leaving
 	// the command itself in the transcript, matching local submission.
 	u.dismissRemoteMenuForInput()
-	// Clear any partially typed local draft before injecting one complete remote
-	// command. interruptReader serializes injected batches from concurrent clients.
-	u.inputController.Inject(append([]byte{ctrlU}, []byte(line+"\r")...))
-	return nil
+	if u.inputController.input == nil {
+		return fmt.Errorf("terminal unavailable")
+	}
+	select {
+	case u.inputController.input.remote <- line:
+		return nil
+	default:
+		return fmt.Errorf("terminal command queue full")
+	}
 }
 
 // RemoteConnection records browser connection lifecycle events only when

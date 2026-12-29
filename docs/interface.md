@@ -48,6 +48,30 @@ The bottom panel has three stacked parts: the bordered composer, the execution r
 
 The composer border names the mode (`PROMPT`, `STEER`, `QUEUE`) with its placeholder (`Ask anything...`, `Guide the current task...`, `Add another task...`) and right-aligned hints for the actions that fit (`↵: send`, `↵: steer`, `⇥: queue`, `⇥: complete`, `^C: cancel`, `Esc: review`); hints change with busy, approval, command, and compaction state, and spell out `Enter`, `Tab`, and `|` in ASCII mode. Capability and mode tags (`[AR]`, `[REMOTE]`/`[RMT]`, and the mode badge `[INTERACTIVE]`/`[INT]`, `[PLAN]`, or `[SKILL PLAN]`) share the top border in that order; the mode badge is the sole PLAN indicator (the idle title stays `PROMPT` in Plan and Skill Plan modes, and the title is `STEER`/`QUEUE` while busy). The execution row pairs a state marker (`●` idle/done, animated spinner while running) with the model and thinking level on the right; it also carries queue depth (`· N queued`) or a history-paused hint. The metrics bar carries `◆ provider │ workspace │ CTX meter ~% │ STEP n/max │ ↑ ↓ Σ` with theme-muted separators and labels; see `/statusline` for hiding individual segments. Narrow terminals keep the composer usable by shortening tags and hints, then by compressing the execution and metrics rows as described above.
 
+## Temporary reports and questions
+
+In the interactive terminal, a report replaces the composer above the execution
+row and metrics bar. The transcript keeps updating. The panel usually takes
+about a third of the screen and uses at most half. Closing it restores the
+draft, attachments, queue and todo views, and reading position.
+
+The local reports are `/usage`, `/help [command]`, `/dirs`, `/statusline show`,
+`/interactive`, `/maxsteps`, `/parallel`, `/autoreview runs`,
+`/agent allow-models list [provider]`, and `/coffee`. Use Up/Down to scroll,
+PgUp/PgDn to page, or Home/End to jump to either end. Esc, Enter, `q`, and
+Ctrl+C close the report. Ctrl+C here leaves running work alone. A blocking
+question takes priority over a report.
+
+Questions use the same space. Use Up/Down or a number to select an answer,
+then Enter to confirm. Choose Other for a custom reply when offered. Questions
+without options open directly for typing. PgUp/PgDn scroll within the panel.
+Esc defers a pending question and Ctrl+C cancels the request. See
+[Plan mode](plan-mode.md) for review and revision controls.
+
+Temporary reports, questions, and answer summaries stay out of the terminal
+transcript and its raw export. The agent still receives submitted answers.
+Browser commands and plain-text output keep their usual presentation.
+
 ## Slash commands
 
 The following UI-focused commands are available in interactive mode. Feature-specific commands (`/agent`, `/skill`) are documented in their respective topic pages.
@@ -177,7 +201,7 @@ Todo 1/3 | Alt+T: expand
 
 ## Activity events
 
-The terminal and browser remote start with a clean transcript. While a tool runs, its row shows the action and target, for example `Editing main.go (⠋)`. Consecutive edits update that row with the latest file. When the agent moves on, the row settles as `Edited main.go`. Parallel batches of local reads or independent file changes render under a single `▸ Parallel (N calls)` row with indented tree-branch rows (`├─`/`└─`) grouped by tool type across the batch — for example `├─ List src/` and `└─ Read a.txt, b.txt` (up to four distinct targets plus an ellipsis per tool); a following sequential call starts its own top-level row. Expanded details and non-interactive output keep each parallel call as its own indented tree-branch row under `✓ Parallel (N calls)`. Waiting for a provider shows `Waiting (⠋)`, and streamed reasoning shows `Thinking (⠋)`. When the stream finishes, the row shows its elapsed time, such as `▸ Thought for 3s`. Shell calls show `▸ Shell` while running and settle into a short command list, such as `▸ Shell · git status, git diff`. Expand details to see the command arguments. Answers, warnings, tool failures, approvals, and questions remain visible.
+The terminal and browser remote start with a clean transcript. While a tool runs, its row shows the action and target, for example `Editing main.go (⠋)`. Consecutive edits update that row with the latest file. When the agent moves on, the row settles as `Edited main.go`. Parallel batches of local reads or independent file changes render under a single `▸ Parallel (N calls)` row with indented tree-branch rows (`├─`/`└─`) grouped by tool type across the batch — for example `├─ List src/` and `└─ Read a.txt, b.txt` (up to four distinct targets plus an ellipsis per tool); a following sequential call starts its own top-level row. Expanded details and non-interactive output keep each parallel call as its own indented tree-branch row under `✓ Parallel (N calls)`. Waiting for a provider shows `Waiting (⠋)`, and streamed reasoning shows `Thinking (⠋)`. When the stream finishes, the row shows its elapsed time, such as `▸ Thought for 3s`. Shell calls show `▸ Shell` while running and settle into a short command list, such as `▸ Shell · git status, git diff`. Expand details to see the command arguments. Agent messages, warnings, tool failures, and approvals remain visible. Question text and choices appear in the temporary panel.
 
 Press **Ctrl+O** to expand the selected tab’s retained history, including earlier thinking, individual actions, output previews, and diffs. Press it again to collapse the details. A muted shortcut hint follows the latest activity while the agent works. In the browser you can click it. The shortcut also works after completion. Each viewer and agent tab has its own selection. Raw exports include the recorded detail in either view.
 

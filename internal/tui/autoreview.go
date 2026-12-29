@@ -291,6 +291,10 @@ func (c *AutoreviewController) HandleCommand(ctx context.Context, fields []strin
 	host.PrintSystemMessage(yellow + "Usage: /autoreview [on|off|runs [n]]" + reset)
 }
 
+func (c *AutoreviewController) runsReport() string {
+	return fmt.Sprintf("Autoreview runs: %d (max %d).", c.Runs(), config.MaxAutoReviewRuns)
+}
+
 // HandleRunsCommand shows or sets the maximum number of reviewer passes per
 // change. Values are validated and persisted to config.toml from main so the
 // limit survives restarts.
@@ -300,7 +304,7 @@ func (c *AutoreviewController) HandleRunsCommand(args []string) {
 		return
 	}
 	if len(args) == 0 {
-		host.PrintSystemMessage(fmt.Sprintf("Autoreview runs: %d (max %d).", c.Runs(), config.MaxAutoReviewRuns))
+		host.PrintSystemMessage(c.runsReport())
 		return
 	}
 	if len(args) != 1 {

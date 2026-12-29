@@ -35,15 +35,17 @@ Commands:
   lets the same planning request continue, and actions the model batches after
   a questionnaire in the same turn wait until your answers have been
   processed. Ctrl+C cancels the questionnaire.
-- A round with several questions has a sticky status area above the transcript:
-  it keeps the current question number, the answered count, and per-question
-  markers visible while you page through earlier output. Answers are not sent to
-  the agent until you submit the whole round, so you can revisit an earlier
+- A temporary panel replaces the composer and shows the question number and
+  answered count. The first option is highlighted. Use Up/Down or a number to
+  select, then Enter to confirm. Select Other to type a custom answer.
+  PgUp/PgDn scroll long descriptions and the review. In a round with several
+  questions, answers stay in the panel until you submit the round to
+  the agent. You can revisit an earlier
   question and change its answer. Use `/back` and `/next` (or Alt+Left and
   Alt+Right) to move between questions, `/1`..`/8` to jump to one, and `/done`
   or `[Y/n]` (`Enter` or `y`) on the review step to submit (`n` returns to
   revise). A revisited question shows its current
-  answer; type a replacement or press Enter to keep it. `/done` with unanswered
+  answer. Choose a replacement or press Enter to keep it. `/done` with unanswered
   questions takes you to the first one instead of submitting. Esc/tab deferral
   keeps every collected answer and the current question.
 - A custom reply can ask for clarification about the question or its choices.
@@ -59,7 +61,8 @@ Commands:
 - After a complete plan is submitted, qcode asks whether to start
   implementation (the same action as `/plan act`), select a
   provider/model/thinking level first and then start implementation, or stay
-  in Plan mode.
+  in Plan mode. Enter defaults to staying in Plan mode. Select an implementation
+  option explicitly to start work.
 - `/plan show` opens the latest submitted plan in a temporary, scrollable view.
   It does not add the plan text to the conversation output.
 - `/plan off` leaves Plan mode without executing the plan.
