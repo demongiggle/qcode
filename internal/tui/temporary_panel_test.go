@@ -211,6 +211,19 @@ func TestReportYieldsToQuestion(t *testing.T) {
 	}
 }
 
+func TestCtrlDAfterReportEscape(t *testing.T) {
+	u, _ := panelFixture(t)
+	c := u.inputCtrl()
+	c.input.route([]byte{29}) // Decoded standalone Escape.
+	u.handleSubmittedLine(context.Background(), "/help")
+
+	c.input.route([]byte{4}) // Ctrl+D at the empty composer.
+	_, escaped, err := c.ReadComposerLine()
+	if escaped || err != io.EOF || c.SubmissionKey() != 0 {
+		t.Fatalf("Ctrl+D after Esc: escaped=%v, err=%v, key=%d", escaped, err, c.SubmissionKey())
+	}
+}
+
 func TestReportCloseKeys(t *testing.T) {
 	for _, key := range []string{"q", "\r", "\x1b", string(ctrlC)} {
 		u, frames := panelFixture(t)

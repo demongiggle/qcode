@@ -379,7 +379,7 @@ func (c *InputController) ReadComposerLine() (line string, escaped bool, err err
 		}
 		return "", false, err
 	}
-	if c.SubmissionKey() == 27 {
+	if err == nil && c.SubmissionKey() == 27 {
 		if host != nil {
 			c.SetInteractionDeferred(host.ActiveAgentID(), false)
 		}

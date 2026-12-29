@@ -977,7 +977,6 @@ func (t *Terminal) ReadTransient(filter func(rune, bool) rune) (string, error) {
 	draft, pos, pastes, historyIndex := t.line, t.pos, t.pastes, t.historyIndex
 	pasteActive, pasteBuffer, pasteLastCR := t.pasteActive, t.pasteBuffer, t.pasteLastCR
 	t.pasteActive, t.pasteBuffer, t.pasteLastCR = false, nil, false
-	t.SubmissionKey = 0
 	t.line, t.pos, t.pastes = nil, 0, nil
 	t.transient = filter
 	defer func() {
@@ -990,6 +989,8 @@ func (t *Terminal) ReadTransient(filter func(rune, bool) rune) (string, error) {
 
 func (t *Terminal) readLine() (line string, err error) {
 	// t.lock must be held at this point
+	// EOF and interrupted reads have no submission key of their own.
+	t.SubmissionKey = 0
 
 	if t.RenderInput != nil {
 		t.renderInput()
