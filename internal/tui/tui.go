@@ -1421,25 +1421,39 @@ func (u *UI) persistInteractivePreference(enabled bool) {
 	}
 }
 
-func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
-	if len(fields) > 2 {
-		u.view.PrintSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
-		return
-	}
+func (u *UI) handlePlanCommand(ctx context.Context, request string) {
 	controller, ok := u.runner.(planController)
 	if !ok {
 		u.view.PrintSystemMessage(yellow + "Plan mode is unavailable." + reset)
 		return
 	}
-	if len(fields) == 2 && fields[1] == "show" {
-		plan, exists := controller.LatestPlanText()
-		if !exists {
-			u.view.PrintSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
-			return
+	target, ok := u.beginActiveSettings()
+	if !ok {
+		return
+	}
+	if !u.configureTarget(&target, func() error {
+		if !controller.PlanMode() {
+			controller.ClearLatestPlan()
 		}
-		if err := u.showPlanView(ctx, plan); err != nil && !errors.Is(err, context.Canceled) {
-			u.view.PrintSystemMessage(yellow + "Unable to show plan: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-		}
+		controller.SetPlanMode(true)
+		return nil
+	}) {
+		return
+	}
+	u.setInputModePrompt(true)
+	u.termView().DrawStatusBar()
+	u.view.ShowToast("Plan mode enabled.")
+	u.view.PrintSystemMessage(dim + "Workspace mutation tools are unavailable." + reset)
+
+	if request != "" {
+		u.submitPlanningRequest(ctx, target, request)
+	}
+}
+
+func (u *UI) implementApprovedPlan() {
+	controller, ok := u.runner.(planController)
+	if !ok {
+		u.view.PrintSystemMessage(yellow + "Plan mode is unavailable." + reset)
 		return
 	}
 	target, ok := u.beginActiveSettings()
@@ -1450,88 +1464,80 @@ func (u *UI) handlePlanCommand(ctx context.Context, fields []string) {
 		u.setInputModePrompt(plan)
 		u.termView().DrawStatusBar()
 	}
-	switch {
-	case len(fields) == 1:
-		if !u.configureTarget(&target, func() error {
-			if !controller.PlanMode() {
-				controller.ClearLatestPlan()
+
+	plan, exists := controller.LatestPlanText()
+	if !exists {
+		u.view.PrintSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
+		return
+	}
+	if u.manager == nil {
+		u.view.PrintSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
+		return
+	}
+	implementation := "Implement the approved plan below. Do not re-plan. If a required assumption is invalid, stop and explain before changing files.\n\n" + plan
+	if executor, ok := target.manager.(planExecutionController); ok {
+		err := func() error {
+			u.settingsChangeMu.Lock()
+			defer u.settingsChangeMu.Unlock()
+			if p := u.persistence; p != nil {
+				p.Lock()
+				defer p.Unlock()
 			}
-			controller.SetPlanMode(true)
-			return nil
-		}) {
-			return
-		}
-		setPrompt(true)
-		u.view.ShowToast("Plan mode enabled.")
-		u.view.PrintSystemMessage(dim + "Workspace mutation tools are unavailable." + reset)
-	case fields[1] == "off":
-		if !u.configureTarget(&target, func() error { controller.SetPlanMode(false); return nil }) {
-			return
-		}
-		setPrompt(false)
-		u.view.ShowToast("Plan mode disabled.")
-	case fields[1] == "act":
-		plan, exists := controller.LatestPlanText()
-		if !exists {
-			u.view.PrintSystemMessage(yellow + "No complete plan is available. Ask qcode to submit a plan first." + reset)
-			return
-		}
-		if u.manager == nil {
-			u.view.PrintSystemMessage(yellow + "Plan execution requires the interactive agent manager." + reset)
-			return
-		}
-		implementation := "Implement the approved plan below. Do not re-plan. If a required assumption is invalid, stop and explain before changing files.\n\n" + plan
-		if executor, ok := target.manager.(planExecutionController); ok {
-			err := func() error {
-				u.settingsChangeMu.Lock()
-				defer u.settingsChangeMu.Unlock()
-				if p := u.persistence; p != nil {
-					p.Lock()
-					defer p.Unlock()
-				}
-				u.view.mu.Lock()
-				current := u.manager == target.manager && u.activeAgent == target.id
-				u.view.mu.Unlock()
-				if !current {
-					return ErrRemoteSessionChanged
-				}
-				_, err := executor.StartPlanImplementation(target.id, target.revision, implementation)
-				return err
-			}()
-			if err != nil {
-				u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-				return
+			u.view.mu.Lock()
+			current := u.manager == target.manager && u.activeAgent == target.id
+			u.view.mu.Unlock()
+			if !current {
+				return ErrRemoteSessionChanged
 			}
-			u.termView().DiscardActiveTodo()
-			setPrompt(false)
-			u.requestSessionSave()
-			u.view.PrintSystemMessage(green + "Plan approved; previous context cleared and implementation started." + reset)
-			return
-		}
-		if !u.configureTarget(&target, func() error {
-			if resetter, ok := u.runner.(interface{ ResetForPlanExecution() }); ok {
-				resetter.ResetForPlanExecution()
-			} else {
-				controller.SetPlanMode(false)
-			}
-			return nil
-		}) {
-			return
-		}
-		setPrompt(false)
-		if _, err := target.manager.Submit(target.id, implementation); err != nil {
-			if !u.configureTarget(&target, func() error { controller.SetPlanMode(true); return nil }) {
-				return
-			}
-			setPrompt(true)
+			_, err := executor.StartPlanImplementation(target.id, target.revision, implementation)
+			return err
+		}()
+		if err != nil {
 			u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 			return
 		}
 		u.termView().DiscardActiveTodo()
+		setPrompt(false)
+		u.requestSessionSave()
 		u.view.PrintSystemMessage(green + "Plan approved; previous context cleared and implementation started." + reset)
-	default:
-		u.view.PrintSystemMessage(yellow + "Usage: /plan [off|show|act]" + reset)
+		return
 	}
+	if !u.configureTarget(&target, func() error {
+		if resetter, ok := u.runner.(interface{ ResetForPlanExecution() }); ok {
+			resetter.ResetForPlanExecution()
+		} else {
+			controller.SetPlanMode(false)
+		}
+		return nil
+	}) {
+		return
+	}
+	setPrompt(false)
+	if _, err := target.manager.Submit(target.id, implementation); err != nil {
+		if !u.configureTarget(&target, func() error { controller.SetPlanMode(true); return nil }) {
+			return
+		}
+		setPrompt(true)
+		u.view.PrintSystemMessage(yellow + "Unable to start plan implementation: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		return
+	}
+	u.termView().DiscardActiveTodo()
+	u.view.PrintSystemMessage(green + "Plan approved; previous context cleared and implementation started." + reset)
+}
+
+// Submit the request as prompt text even when it starts with a slash.
+func (u *UI) submitPlanningRequest(ctx context.Context, target settingsTarget, request string) {
+	if target.manager == nil {
+		u.echoPrompt(target.id, request)
+		u.runSyncTask(ctx, request)
+		return
+	}
+	if _, err := target.manager.Submit(target.id, request); err != nil {
+		u.view.PrintSystemMessage(yellow + "Unable to start planning: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
+		return
+	}
+	u.recordSessionPrompt()
+	u.updateActiveCancellation()
 }
 
 func (u *UI) handleTodoCommand(ctx context.Context, fields []string) {
@@ -1593,100 +1599,68 @@ func (u *UI) handleInteractiveCommand(fields []string) {
 	u.view.ShowToast(message)
 }
 
-func (u *UI) handleSkillPlanCommand(ctx context.Context, fields []string) {
+func (u *UI) handleSkillPlanCommand(ctx context.Context, request string) {
 	controller, ok := u.runner.(skillPlanController)
 	if !ok {
 		u.view.PrintSystemMessage(yellow + "Skill Plan mode is unavailable." + reset)
-		return
-	}
-	if len(fields) == 2 && fields[1] == "show" {
-		draft, exists := controller.LatestSkillDraftText()
-		if !exists {
-			u.view.PrintSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
-			return
-		}
-		if err := u.showSkillPlanView(ctx, draft); err != nil && !errors.Is(err, context.Canceled) {
-			u.view.PrintSystemMessage(yellow + "Unable to show skill draft: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-		}
 		return
 	}
 	target, ok := u.beginActiveSettings()
 	if !ok {
 		return
 	}
-	setPrompt := func(enabled bool) {
-		u.setSkillPlanInputPrompt(enabled)
-		u.termView().DrawStatusBar()
-	}
-	switch {
-	case len(fields) == 1:
-		if !u.configureTarget(&target, func() error {
-			if !controller.SkillPlanMode() {
-				controller.ClearLatestSkillDraft()
-			}
-			controller.SetSkillPlanMode(true)
-			return nil
-		}) {
-			return
-		}
-		setPrompt(true)
-		u.view.ShowToast("Skill Plan mode enabled.")
-		u.view.PrintSystemMessage(dim + "Describe your rough idea. Files cannot be changed until you approve a draft with /skillplan create." + reset)
-	case len(fields) == 2 && fields[1] == "off":
-		if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
-			return
-		}
-		setPrompt(false)
-		u.view.ShowToast("Skill Plan mode disabled.")
-	case len(fields) == 2 && fields[1] == "create":
-		name, location, content, exists := controller.LatestSkillDraftParts()
-		if !exists {
-			u.view.PrintSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
-			return
-		}
-		var path string
-		if !u.configureTarget(&target, func() error {
-			var err error
-			path, err = skills.Create(u.root, location, name, content)
-			if err != nil {
-				return fmt.Errorf("Unable to create skill: %w", err)
-			}
-			controller.SetSkillPlanMode(false)
-			return nil
-		}) {
-			return
-		}
-		setPrompt(false)
-		u.view.mu.Lock()
-		u.skills.items = nil
-		u.view.mu.Unlock()
-		u.view.PrintSystemMessage(green + "Skill created at " + sanitizeDiffLine(path, "<ESC>") + ". Use /skill to refresh and enable it." + reset)
-	case len(fields) >= 2 && fields[1] != "off" && fields[1] != "show" && fields[1] != "create":
-		if u.manager == nil {
-			u.view.PrintSystemMessage(yellow + "Starting a guided skill draft requires the interactive agent manager." + reset)
-			return
-		}
-		if !u.configureTarget(&target, func() error {
+	if !u.configureTarget(&target, func() error {
+		if request != "" || !controller.SkillPlanMode() {
 			controller.ClearLatestSkillDraft()
-			controller.SetSkillPlanMode(true)
-			return nil
-		}) {
-			return
 		}
-		setPrompt(true)
-		intention := strings.Join(fields[1:], " ")
-		if _, err := target.manager.Submit(target.id, intention); err != nil {
-			if !u.configureTarget(&target, func() error { controller.SetSkillPlanMode(false); return nil }) {
-				return
-			}
-			setPrompt(false)
-			u.view.PrintSystemMessage(yellow + "Unable to start skill planning: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
-			return
-		}
-		u.view.ShowToast("Skill Plan mode enabled; guided skill design started.")
-	default:
-		u.view.PrintSystemMessage(yellow + "Usage: /skillplan [off|show|create|<rough intention>]" + reset)
+		controller.SetSkillPlanMode(true)
+		return nil
+	}) {
+		return
 	}
+	u.setSkillPlanInputPrompt(true)
+	u.termView().DrawStatusBar()
+	u.view.ShowToast("Skill Plan mode enabled.")
+	if request == "" {
+		u.view.PrintSystemMessage(dim + "Describe your rough idea. Files cannot be changed until you approve a draft in the confirmation panel." + reset)
+		return
+	}
+	u.submitPlanningRequest(ctx, target, request)
+}
+
+func (u *UI) createApprovedSkill() {
+	controller, ok := u.runner.(skillPlanController)
+	if !ok {
+		u.view.PrintSystemMessage(yellow + "Skill Plan mode is unavailable." + reset)
+		return
+	}
+	target, ok := u.beginActiveSettings()
+	if !ok {
+		return
+	}
+	name, location, content, exists := controller.LatestSkillDraftParts()
+	if !exists {
+		u.view.PrintSystemMessage(yellow + "No complete skill draft is available. Describe the skill and let qcode prepare one first." + reset)
+		return
+	}
+	var path string
+	if !u.configureTarget(&target, func() error {
+		var err error
+		path, err = skills.Create(u.root, location, name, content)
+		if err != nil {
+			return fmt.Errorf("Unable to create skill: %w", err)
+		}
+		controller.SetSkillPlanMode(false)
+		return nil
+	}) {
+		return
+	}
+	u.setSkillPlanInputPrompt(false)
+	u.termView().DrawStatusBar()
+	u.view.mu.Lock()
+	u.skills.items = nil
+	u.view.mu.Unlock()
+	u.view.PrintSystemMessage(green + "Skill created at " + sanitizeDiffLine(path, "<ESC>") + ". Use /skill to refresh and enable it." + reset)
 }
 
 func (u *UI) setInputModePrompt(plan bool) {

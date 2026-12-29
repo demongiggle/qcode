@@ -418,8 +418,7 @@ func (m *AgentManager) ApplySettings(id string, revision uint64, update func(ses
 // StartPlanImplementation atomically leaves Plan mode, clears prior
 // conversation history so the agent focuses only on the approved plan, and
 // submits the implementation prompt. Session capabilities (tools, cwd, grants,
-// skills, backend/model/thinking, cumulative usage) and the saved plan (for
-// /plan show) are preserved.
+// skills, backend/model/thinking, cumulative usage) and the saved plan are preserved.
 func (m *AgentManager) StartPlanImplementation(id string, expectedRevision uint64, prompt string) (Submission, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {

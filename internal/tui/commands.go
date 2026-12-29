@@ -250,15 +250,10 @@ func init() {
 			},
 		},
 		{
-			name: "/plan", usage: "/plan [off|show|act]", description: "Plan, review, or implement changes",
-			arguments: []helpArgument{
-				{name: "off", description: "Leave Plan mode without implementing the plan."},
-				{name: "show", description: "Open the latest submitted plan."},
-				{name: "act", description: "Approve and start implementing the latest plan."},
-			},
-			examples: []string{"/plan", "/plan show", "/plan act"},
+			name: "/plan", usage: "/plan [<request>]", description: "Enter Plan mode and optionally start a planning request",
+			examples: []string{"/plan", "/plan add offline search"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
-				u.handlePlanCommand(ctx, cmd.fields)
+				u.handlePlanCommand(ctx, cmd.argument())
 				return commandHandled
 			},
 		},
@@ -326,16 +321,10 @@ func init() {
 			},
 		},
 		{
-			name: "/skillplan", usage: "/skillplan [off|show|create|<rough intention>]", description: "Design, review, and create a qcode skill",
-			arguments: []helpArgument{
-				{name: "rough intention", description: "Start the guided flow with an initial idea for the skill."},
-				{name: "show", description: "Open the latest complete skill draft."},
-				{name: "create", description: "Approve and write the latest draft."},
-				{name: "off", description: "Leave Skill Plan mode without creating the draft."},
-			},
-			examples: []string{"/skillplan", "/skillplan review database migrations", "/skillplan show", "/skillplan create"},
+			name: "/skillplan", usage: "/skillplan [<request>]", description: "Enter Skill Plan mode and optionally describe a skill",
+			examples: []string{"/skillplan", "/skillplan review database migrations"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
-				u.handleSkillPlanCommand(ctx, cmd.fields)
+				u.handleSkillPlanCommand(ctx, cmd.argument())
 				return commandHandled
 			},
 		},
@@ -505,7 +494,7 @@ func isExactSubcommandToken(hints []slashSubcommandHint, token string) bool {
 
 // matchingSlashSubcommands resolves a line to a single parent command and its
 // filtered first-argument hints. It handles "/agent", "/agent ", "/agent n",
-// and "/plan s" forms with a case-insensitive prefix filter on the first arg
+// and "/compact s" forms with a case-insensitive prefix filter on the first arg
 // token. Lines with deeper args (two or more arg tokens, or an exact first
 // token followed by trailing space) pass through with ok=false so callers
 // hide the subcommand menu.

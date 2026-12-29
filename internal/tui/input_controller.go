@@ -1118,7 +1118,7 @@ func (h uiInputHost) ExecuteModeDecision(ctx context.Context, kind session.Inter
 	case session.InteractionPlanDecision:
 		switch decision {
 		case planDecisionImplement, planDecisionOptions[0]:
-			h.ui.handlePlanCommand(ctx, []string{"/plan", "act"})
+			h.ui.implementApprovedPlan()
 		case planDecisionImplementWithModel, planDecisionOptions[1]:
 			h.ui.handlePlanActWithModelSelection(ctx)
 		case planDecisionStay, planDecisionOptions[2]:
@@ -1127,7 +1127,7 @@ func (h uiInputHost) ExecuteModeDecision(ctx context.Context, kind session.Inter
 	case session.InteractionSkillPlanDecision:
 		switch decision {
 		case "create", skillPlanDecisionOptions[0]:
-			h.ui.handleSkillPlanCommand(ctx, []string{"/skillplan", "create"})
+			h.ui.createApprovedSkill()
 		case "stay", skillPlanDecisionOptions[1]:
 			h.ui.view.PrintSystemMessage(green + "Skill draft saved; staying in Skill Plan mode." + reset)
 		}

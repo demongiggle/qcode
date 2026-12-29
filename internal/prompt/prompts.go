@@ -83,8 +83,7 @@ reviewed SKILL.md; companion files must already exist or be created separately.
 Do not invent manifests or assume supporting files exist. Do not change files
 or run shell commands. After saving a draft, qcode asks whether to create it
 now or stay in Skill Plan mode to review or refine it. Never create files
-yourself; wait for the user's explicit approval through that prompt or
-/skillplan create.` + PlanningQuestionContinuation
+yourself; wait for the user's explicit approval through that prompt.` + PlanningQuestionContinuation
 
 const PlanningQuestionRetry = `
 

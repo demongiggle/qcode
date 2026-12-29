@@ -23,6 +23,9 @@ not submit the plan while material decisions remain unresolved;
 Commands:
 
 - `/plan` enters Plan mode and shows the `[PLAN]` badge in the composer border (hideable via `/statusline hide mode`).
+- `/plan add offline search` enters Plan mode and immediately sends
+  `add offline search` as your request. All text after `/plan` is request
+  text, including single words such as `show`, `act`, and `off`.
 - During planning, the agent opens blocking questionnaires for unresolved
   spec-defining decisions (goals and scope, key user-visible behavior or API
   changes, architecture, or compatibility) and uses sensible defaults for minor
@@ -59,19 +62,16 @@ Commands:
   request with an error rather than leaving an unanswerable text question.
   The normal model step limit still applies.
 - After a complete plan is submitted, qcode asks whether to start
-  implementation (the same action as `/plan act`), select a
+  implementation, select a
   provider/model/thinking level first and then start implementation, or stay
   in Plan mode. Enter defaults to staying in Plan mode. Select an implementation
   option explicitly to start work.
-- `/plan show` opens the latest submitted plan in a temporary, scrollable view.
-  It does not add the plan text to the conversation output.
-- `/plan off` leaves Plan mode without executing the plan.
-- `/plan act` switches to normal mode, clears prior conversation history (and
-  any pre-plan todo list), and starts implementing the latest submitted plan
-  in a fresh context. The saved plan remains available for `/plan show`, and
+- Starting implementation switches to normal mode and clears prior conversation
+  history and any pre-plan todo list. The latest submitted plan becomes the
+  starting point for a fresh context. The saved plan and
   session capabilities (working directory, directory grants, tool toggles,
   skills, provider/model/thinking, cumulative `/usage`, and terminal
-  scrollback) are preserved. It is available only when a complete plan exists.
+  scrollback) are preserved.
 
 Plan commands are accepted only when the active agent has no running or queued
 work. `/new` clears the saved plan and returns the agent to normal mode.
@@ -80,6 +80,6 @@ work. `/new` clears the saved plan and returns the agent to normal mode.
 execution-time counterpart used while implementing. The model maintains one todo
 list per agent tab with its `todo_add`, `todo_update`, and `todo_done` tools,
 and `/todo show` opens the latest checklist in a scrollable view. Todo state
-is separate from plan state: `/plan act` clears any pre-plan todo list along
-with old conversation history (while keeping the saved plan for `/plan show`),
-`/new` clears both, and sub-agents start with their own empty lists. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. The terminal archives completed lists on completion and unfinished lists when the next prompt starts.
+is separate from plan state. Starting implementation clears any pre-plan todo list
+with old conversation history and keeps the saved plan.
+`/new` clears both. Sub-agents start with their own empty lists. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. The terminal archives completed lists on completion and unfinished lists when the next prompt starts.

@@ -19,7 +19,7 @@ When one response requests two or more independent local reads (`read`, `list`, 
 
 A response containing only `write` and `edit` calls can use the same local-batch scheduler ([local_batch.go](../internal/agent/local_batch.go), up to the `/parallel` limit, default four). The [write coordinator](../internal/agent/write_batch.go) holds the manager’s workspace lock through target checks, execution, and change tracking. See [local write batches](trust-model.md#local-write-batches).
 
-`/plan act` goes through `StartPlanImplementation` in [manager.go](../internal/agent/manager.go), which resets the agent for plan execution (`resetForPlanExecution` in [agent.go](../internal/agent/agent.go)) before submitting the plan as the only implementation context.
+Approving implementation goes through `StartPlanImplementation` in [manager.go](../internal/agent/manager.go), which resets the agent for plan execution (`resetForPlanExecution` in [agent.go](../internal/agent/agent.go)) before submitting the plan as the only implementation context.
 
 ## What survives a restart
 

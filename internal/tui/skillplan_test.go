@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"qcode/internal/session"
 )
 
 type skillPlanTestRunner struct {
@@ -38,7 +40,7 @@ func TestSkillPlanCreateWritesExactReviewedDraft(t *testing.T) {
 	var output bytes.Buffer
 	u := &UI{runner: runner, root: root, view: TerminalView{display: newHistoryWriter(&output)}}
 
-	u.handleSkillPlanCommand(context.Background(), []string{"/skillplan", "create"})
+	uiInputHost{ui: u}.ExecuteModeDecision(context.Background(), session.InteractionSkillPlanDecision, "create")
 
 	path := filepath.Join(root, ".qcode", "skills", "review-migrations", "SKILL.md")
 	data, err := os.ReadFile(path)
@@ -66,7 +68,7 @@ func TestSkillPlanCreateDoesNotOverwriteExistingSkill(t *testing.T) {
 	var output bytes.Buffer
 	u := &UI{runner: runner, root: root, view: TerminalView{display: newHistoryWriter(&output)}}
 
-	u.handleSkillPlanCommand(context.Background(), []string{"/skillplan", "create"})
+	uiInputHost{ui: u}.ExecuteModeDecision(context.Background(), session.InteractionSkillPlanDecision, "create")
 
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "existing" {

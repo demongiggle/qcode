@@ -687,7 +687,7 @@ func TestStartPlanImplementationClearsHistoryAndPreservesSessionState(t *testing
 		t.Fatal("agent remained in Plan mode after StartPlanImplementation")
 	}
 	if gotPlan, ok := a.LatestPlanText(); !ok || gotPlan != planText {
-		t.Fatalf("latest plan not preserved for /plan show: ok=%v plan=%q", ok, gotPlan)
+		t.Fatalf("latest plan not preserved after approval: ok=%v plan=%q", ok, gotPlan)
 	}
 	if _, ok := a.LatestTodo(); ok {
 		t.Fatal("pre-plan todo list was not cleared")

@@ -308,7 +308,7 @@ func TestPrintCommandHelp(t *testing.T) {
 
 	output.Reset()
 	u.printCommandHelp([]string{"/PLAN"})
-	if got := output.String(); !strings.Contains(got, "/plan [off|show|act]") {
+	if got := output.String(); !strings.Contains(got, "/plan [<request>]") {
 		t.Fatalf("plan help = %q", got)
 	}
 
@@ -1052,14 +1052,10 @@ func TestMatchingSlashSubcommands(t *testing.T) {
 		t.Fatalf("/agent N hints = %v, ok=%v", hintNames(hints), ok)
 	}
 
-	hints, parent, ok = matchingSlashSubcommands("/plan s")
-	if !ok || parent.name != "/plan" || join(hintNames(hints)) != "show" {
-		t.Fatalf("/plan s = %v, parent=%q, ok=%v", hintNames(hints), parent.name, ok)
-	}
-
-	hints, _, ok = matchingSlashSubcommands("/plan ")
-	if !ok || join(hintNames(hints)) != "off,show,act" {
-		t.Fatalf("/plan blank = %v, ok=%v", hintNames(hints), ok)
+	for _, line := range []string{"/plan ", "/plan s", "/skillplan ", "/skillplan c"} {
+		if hints, _, ok := matchingSlashSubcommands(line); ok || len(hints) > 0 {
+			t.Fatalf("%q offered subcommands: %v", line, hints)
+		}
 	}
 
 	hints, _, ok = matchingSlashSubcommands("/compact")
@@ -1149,9 +1145,9 @@ func TestSlashSubcommandMenuRendering(t *testing.T) {
 
 	var lineOutput bytes.Buffer
 	lineMenu := slashCommandMenu{out: &lineOutput}
-	lineMenu.updateForLine("/plan s")
-	if got := lineOutput.String(); !strings.Contains(got, "/plan") || !strings.Contains(got, "show") || strings.Contains(got, "off") {
-		t.Fatalf("updateForLine(/plan s) = %q, want parent plus filtered show", got)
+	lineMenu.updateForLine("/compact s")
+	if got := lineOutput.String(); !strings.Contains(got, "/compact") || !strings.Contains(got, "show") || strings.Contains(got, "off") {
+		t.Fatalf("updateForLine(/compact s) = %q, want parent plus filtered show", got)
 	}
 }
 
@@ -1180,7 +1176,7 @@ func TestSlashSuggestionsPanel(t *testing.T) {
 	}
 
 	suggestions = slashSuggestions("/plan ")
-	if len(suggestions) != 4 || suggestions[0].name != "/plan" {
+	if len(suggestions) != 0 {
 		t.Fatalf("/plan blank suggestions = %+v", suggestions)
 	}
 }
@@ -1196,9 +1192,9 @@ func TestSlashTabCompletionSubcommand(t *testing.T) {
 
 	output.Reset()
 	u = UI{view: TerminalView{commandMenu: slashCommandMenu{out: &output}}}
-	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/plan s", len("/plan s"), '\t')
-	if !ok || line != "/plan show " || pos != len("/plan show ") {
-		t.Fatalf("/plan s tab = %q, %d, %v", line, pos, ok)
+	line, pos, ok = u.inputCtrl().CompleteSlashCommand("/compact s", len("/compact s"), '\t')
+	if !ok || line != "/compact show " || pos != len("/compact show ") {
+		t.Fatalf("/compact s tab = %q, %d, %v", line, pos, ok)
 	}
 
 	output.Reset()

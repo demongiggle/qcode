@@ -19,7 +19,7 @@ type modeDecisionRequest struct {
 }
 
 var planDecisionOptions = []string{
-	"Start implementation (same as /plan act)",
+	"Start implementation",
 	"Select provider/model/thinking and start implementation",
 	"Stay in Plan mode",
 }
@@ -51,7 +51,7 @@ func planDecisionFromAnswer(answer string, options []string) string {
 }
 
 var skillPlanDecisionOptions = []string{
-	"Create skill (same as /skillplan create)",
+	"Create skill",
 	"Stay in Skill Plan mode",
 }
 
@@ -181,7 +181,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 			return
 		}
 		options = planDecisionOptions
-		promptText = "The plan is ready. What would you like to do? Use /plan show after staying in Plan mode if you want to review it first."
+		promptText = "The plan is ready. What would you like to do?"
 		cancelMessage = "Plan decision cancelled; staying in Plan mode."
 		action = "implement"
 	case session.InteractionSkillPlanDecision:
@@ -193,7 +193,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 			return
 		}
 		options = skillPlanDecisionOptions
-		promptText = "The skill draft is ready. Create it now, or stay in Skill Plan mode to review it with /skillplan show or request refinements?"
+		promptText = "The skill draft is ready. Create it now, or stay in Skill Plan mode to request refinements?"
 		cancelMessage = "Skill draft decision cancelled; staying in Skill Plan mode."
 		action = "create"
 	default:

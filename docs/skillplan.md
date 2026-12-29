@@ -39,11 +39,9 @@ Commands:
   from another mode.
 - `/skillplan <rough intention>` enters the mode and immediately starts the
   guided conversation.
-- `/skillplan show` opens the latest complete draft in a scrollable, quoted
-  review view. Use Up/Down or PgUp/PgDn to scroll, `q` or Esc to close, then
-  `/skillplan create` to approve and write the draft.
-- `/skillplan create` explicitly approves and writes the latest draft.
-- `/skillplan off` leaves the mode without creating the draft.
+- All text after `/skillplan` describes the skill, including single words
+  such as `show`, `create`, and `off`. Only an explicit approval in the
+  confirmation prompt writes the skill.
 
 Creation supports qcode's built-in skill roots: `~/.qcode/skills`,
 `.agents/skills`, and `.qcode/skills`. The draft must use a valid 1–64

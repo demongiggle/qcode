@@ -138,7 +138,7 @@ func TestPlanActClearsHistoryDiscardsTodoAndKeepsScrollbackAndPlan(t *testing.T)
 	u.views["main"].todo.lastText = "# Todo (0/1 done)"
 
 	// Enter Plan mode and submit a complete plan.
-	u.handlePlanCommand(context.Background(), []string{"/plan"})
+	u.handlePlanCommand(context.Background(), "")
 	provider.mu.Lock()
 	provider.propose = true
 	provider.mu.Unlock()
@@ -156,7 +156,7 @@ func TestPlanActClearsHistoryDiscardsTodoAndKeepsScrollbackAndPlan(t *testing.T)
 	provider.propose = false
 	provider.done = done
 	provider.mu.Unlock()
-	u.handlePlanCommand(context.Background(), []string{"/plan", "act"})
+	uiInputHost{ui: u}.ExecuteModeDecision(context.Background(), session.InteractionPlanDecision, planDecisionImplement)
 
 	select {
 	case <-done:
@@ -173,10 +173,10 @@ func TestPlanActClearsHistoryDiscardsTodoAndKeepsScrollbackAndPlan(t *testing.T)
 		t.Fatalf("implementation prompt missing plan text: %q", req.Messages[1].Content)
 	}
 	if a.PlanMode() {
-		t.Fatal("Plan mode remained active after /plan act")
+		t.Fatal("Plan mode remained active after implementation started")
 	}
 	if gotPlan, exists := a.LatestPlanText(); !exists || gotPlan != planText {
-		t.Fatalf("saved plan was not preserved for /plan show: exists=%v plan=%q", exists, gotPlan)
+		t.Fatalf("saved plan was not preserved after approval: exists=%v plan=%q", exists, gotPlan)
 	}
 	if u.views["main"].todo.hasLive || u.views["main"].todo.lastText != "" {
 		t.Fatalf("active todo panel was not discarded: %+v", u.views["main"].todo)
@@ -209,7 +209,7 @@ func TestPlanActWithModelSelectionClearsHistoryWithoutHistoryKeptWarning(t *test
 	if _, err := h.SubmitAndWait(context.Background(), "main", "pre-plan turn on ollama"); err != nil {
 		t.Fatal(err)
 	}
-	u.handlePlanCommand(context.Background(), []string{"/plan"})
+	u.handlePlanCommand(context.Background(), "")
 	initial.mu.Lock()
 	initial.propose = true
 	initial.mu.Unlock()
@@ -249,5 +249,33 @@ func TestPlanActWithModelSelectionClearsHistoryWithoutHistoryKeptWarning(t *test
 	out := providerOutput(u, "main")
 	if strings.Contains(out, "History kept.") {
 		t.Fatalf("plan-to-act provider switch emitted obsolete 'History kept.' warning: %q", out)
+	}
+}
+
+func TestInlinePlanningRequests(t *testing.T) {
+	for _, tc := range []struct{ command, request string }{
+		{"/plan", "xxxx"},
+		{"/plan", "act"}, {"/plan", "show"}, {"/plan", "off"},
+		{"/skillplan", "create"}, {"/skillplan", "show"}, {"/skillplan", "off"},
+		{"/plan", "show me how to add  offline search\nKeep the API stable."},
+		{"/plan", "act on the feedback"},
+		{"/skillplan", "review migrations"},
+		{"/skillplan", "create a skill to check  SQL\nInclude examples."},
+		{"/skillplan", "show me a release workflow"},
+	} {
+		t.Run(tc.command+" "+tc.request, func(t *testing.T) {
+			provider := &recordingPlanProvider{name: "ollama", models: []string{"shared"}}
+			u, h, a := newPlanActTestUI(t, provider)
+			u.handleSubmittedLine(context.Background(), tc.command+"   "+tc.request)
+			waitForIdleAgent(t, h, "main")
+			skill := tc.command == "/skillplan"
+			if a.SkillPlanMode() != skill || a.PlanMode() == skill {
+				t.Fatal("wrong planning mode")
+			}
+			req, ok := provider.lastRequest()
+			if !ok || len(req.Messages) < 2 || req.Messages[1].Role != "user" || req.Messages[1].Content != tc.request {
+				t.Fatalf("expected request %q, got %+v", tc.request, req.Messages)
+			}
+		})
 	}
 }

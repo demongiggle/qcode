@@ -15,7 +15,7 @@ warnings, cross-backend model-switch warnings and /provider switching, ChatGPT s
 iterative Plan-mode question rounds, slash-command subcommand hints with Tab completion,
 word-wrapped composer drafts, latest-message /resume previews and snapshot-busy retries,
 cross-workspace `/sessions` (and bare-`/sessions` rejection in the browser), the `/coffee`
-thank-you command, the fresh-context `/plan act` handoff, parallel local read and
+thank-you command, the fresh-context plan handoff, parallel local read and
 write batches with batch release, submitted prompts rendered as inline Markdown,
 precise edit-indentation failures, recursive filename listing, search filters and context, multi-part and
 anchored edits, shell tail/head-plus-tail capture, the unsandboxed direct-`/tmp` write

@@ -9,7 +9,7 @@ import (
 )
 
 const planViewHint = "Plan view"
-const skillPlanViewHint = "Skill draft | /skillplan create to approve"
+const skillPlanViewHint = "Skill draft"
 const todoViewHint = "Todo"
 
 type planPager struct {

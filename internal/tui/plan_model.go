@@ -34,7 +34,7 @@ func (u *UI) handlePlanActWithModelSelection(ctx context.Context) {
 	if !u.selectPlanBackendAndCommit(ctx) {
 		return
 	}
-	u.handlePlanCommand(ctx, []string{"/plan", "act"})
+	u.implementApprovedPlan()
 }
 
 // selectPlanBackendAndCommit runs provider/model/thinking selectors and

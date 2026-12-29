@@ -49,7 +49,7 @@ const (
 )
 
 // Plan is the latest complete plan submitted by a Plan-mode agent. It is kept
-// as structured data so /plan act never has to guess which assistant message
+// as structured data so plan execution never has to guess which assistant message
 // the user meant.
 type Plan struct {
 	Title         string   `json:"title"`
@@ -729,7 +729,7 @@ func (t *modeToolset) ExecuteDetailed(ctx context.Context, call llm.ToolCall) (l
 				return llm.ToolResult{}, err
 			}
 			t.owner.saveSkillDraft(draft)
-			return llm.ToolResult{Output: renderSkillDraft(draft) + "\n\nDraft saved for review. Do not create files until the user explicitly approves it with /skillplan create.", EndTurn: true}, nil
+			return llm.ToolResult{Output: renderSkillDraft(draft) + "\n\nDraft saved for review. Do not create files until the user explicitly approves it in the confirmation prompt.", EndTurn: true}, nil
 		}
 		if call.Name == "ask_questions" {
 			return t.owner.askQuestions(ctx, call.Arguments)

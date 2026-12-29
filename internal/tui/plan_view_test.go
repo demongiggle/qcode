@@ -56,7 +56,7 @@ func (*planViewTestRunner) SetPlanMode(bool)                  {}
 func (r *planViewTestRunner) LatestPlanText() (string, bool)  { return r.plan, r.plan != "" }
 func (*planViewTestRunner) ClearLatestPlan()                  {}
 
-func TestPlanShowDoesNotAddPlanToHistory(t *testing.T) {
+func TestPlanViewDoesNotAddPlanToHistory(t *testing.T) {
 	out, err := os.CreateTemp(t.TempDir(), "plan-view")
 	if err != nil {
 		t.Fatal(err)
@@ -69,11 +69,13 @@ func TestPlanShowDoesNotAddPlanToHistory(t *testing.T) {
 	display.AddLine("existing output")
 	u := &UI{
 		inputController: InputController{input: input},
-		runner:          &planViewTestRunner{plan: "latest plan text"},
-		view:            TerminalView{fixedInput: true, out: out, width: 80, height: 12, display: display},
+
+		view: TerminalView{fixedInput: true, out: out, width: 80, height: 12, display: display},
 	}
 
-	u.handlePlanCommand(context.Background(), []string{"/plan", "show"})
+	if err := u.showPlanView(context.Background(), "latest plan text"); err != nil {
+		t.Fatal(err)
+	}
 	if got := strings.Join(display.Lines(), "\n"); strings.Contains(got, "latest plan text") {
 		t.Fatalf("plan leaked into history: %q", got)
 	}

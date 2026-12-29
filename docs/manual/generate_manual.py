@@ -272,12 +272,15 @@ def make_screenshots() -> dict[str, Path]:
             ("  2. Cover timeout + invalid token cases", FG, None, False),
             ("  3. Validate: run focused tests", FG, None, False),
             ("", FG, None, False),
-            ("/plan show  review  |  /plan act  build it  |  /plan off  leave", CYAN, PANEL, False),
-            ("╭─ PROMPT ─────────────────────────────────────── [PLAN] ─╮", CYAN, None, True),
-            ("│ ❯ describe the next check", WHITE, None, True),
-            ("│                                                 ↵: send │", DIM, None, False),
+            ("╭─ Question 1/1 ─────────────────────────── 0/1 answered ─╮", CYAN, None, True),
+            ("│ The plan is ready. What would you like to do?           │", FG, None, False),
+            ("│   1) Start implementation                               │", FG, None, False),
+            ("│   2) Select provider/model/thinking and start           │", FG, None, False),
+            ("│ ❯ 3) Stay in Plan mode                                  │", CYAN, None, True),
+            ("│                                                         │", FG, None, False),
+            ("│ ↑↓ Select   Enter Confirm   Ctrl+C Cancel               │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
-            ("● Ready                                qwen2.5-coder:7b · high", GREEN, None, False),
+            ("● Waiting for user input               qwen2.5-coder:7b · high", GREEN, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
     )
@@ -871,10 +874,10 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Goal: settle scope and review the approach before implementation.")
     numbered(pdf, [
         "On an idle agent, enter /plan and describe the change below.",
-        "Answer each design-question round (scope, edge cases, validation) with a choice or a custom answer, then use /plan show to review the proposal. Request revisions if it still feels vague.",
-        "Use /plan act only when ready to implement. It clears prior conversation history and starts fresh from the submitted plan, so make sure the plan is self-contained first. Review the diff and the planned checks afterward; /plan off leaves without implementing.",
+        "Answer the design questions, review the proposal, and request revisions if needed.",
+        "Choose Start implementation only when ready. Implementation starts fresh from the submitted plan, so make sure the plan is self-contained first.",
     ])
-    code(pdf, "/plan\nPlan pagination for the search results. Inspect the current\nAPI and UI, identify compatibility concerns, and propose\nacceptance checks before changing files.\n/plan show\n/plan act")
+    code(pdf, "/plan Plan pagination for the search results. Inspect the current\nAPI and UI, identify compatibility concerns, and propose\nacceptance checks before changing files.")
     body(pdf, "Result to look for: an agreed plan followed by changes that meet its acceptance checks.")
     h2(pdf, "Use independent agents for implementation and investigation")
     body(pdf, "Goal: keep a focused implementation moving while another tab investigates a separate question.")
@@ -892,10 +895,10 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Goal: make a repeatable checklist available in future work.")
     numbered(pdf, [
         "Start /skillplan with the example below and answer questions about scope, inputs, and validation.",
-        "Review with /skillplan show; request edits until the draft describes your actual workflow.",
-        "Use /skillplan create to write the reviewed skill, then /skill to enable it before the next review.",
+        "Review the draft and ask for edits until it describes your workflow.",
+        "Choose Create skill to write the reviewed skill, then use /skill to enable it.",
     ])
-    code(pdf, "/skillplan Create a database migration review checklist.\nCheck rollback behavior, existing data compatibility,\nand validation commands. Report risks with file references.\n/skillplan show\n/skillplan create\n/skill")
+    code(pdf, "/skillplan Create a database migration review checklist.\nCheck rollback behavior, existing data compatibility,\nand validation commands. Report risks with file references.")
     body(pdf, "Result to look for: an enabled, reusable skill whose instructions and completion checks you have reviewed.")
     h2(pdf, "Resume work and share its outcome")
     body(pdf, "Goal: continue a saved conversation and produce a readable handoff.")
@@ -941,7 +944,7 @@ def build_pdf(images: dict[str, Path]):
             ("/todo show", "Review the live execution checklist; Alt+T expands it."),
             ("/agent ...", "Create, list, switch, rename, cancel, or close agent tabs."),
             ("/skill [...]", "Pick reusable skills; Space cycles off/lazy/always-load."),
-            ("/plan ...", "Enter, review, implement, or leave read-only planning."),
+            ("/plan ...", "Enter read-only planning with an optional request."),
             ("/interactive ...", "Toggle inline clarifying questions for normal work."),
             ("/skillplan ...", "Guided review-first skill creation."),
             ("/remote", "Control the live session from a browser."),
@@ -1049,28 +1052,28 @@ def build_pdf(images: dict[str, Path]):
     # 7 Plan
     h1(pdf, "7. Planning before coding")
     body(pdf, "Plan mode investigates without changing files. Enter it while idle, let qcode study the code, answer any design questions, review the submitted plan, then build it.")
-    figure(pdf, images["plan"], "Figure 7: Plan mode. The composer border shows the [PLAN] badge until you act or leave.")
+    figure(pdf, images["plan"], "Figure 7: Plan mode. Choose how to proceed when the plan is ready.")
     numbered(
         pdf,
         [
             "Type `/plan` to enter. The composer border shows the `[PLAN]` badge (hideable via `/statusline hide mode`).",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. qcode requests 2-6 choices per question and allows two retries before falling back to free text. You can always type a custom answer. You can expect follow-ups when an answer leaves an important ambiguity.",
-            "Type `/plan show` to re-read the latest plan any time; request revisions if it still feels vague.",
-            "Type `/plan act` to build the latest plan, or `/plan off` to leave without building. `/plan act` first asks how to proceed: start with the current provider/model, pick a provider, model, and thinking level for the implementation run, or stay in Plan mode; cancelling keeps you in Plan mode. Once implementation starts, prior conversation history and any pre-plan todo list are cleared and the agent works only from the submitted plan in a fresh context; your working directory, directory grants, tool and skill selections, provider/model/thinking, cumulative usage, and terminal scrollback are kept, and `/plan show` still shows the saved plan. The model holds the plan until scope, behavior, edge cases, and validation are clear; open questions list only items you deferred or could not answer.",
+            "Use `/plan <request>` to enter and send your request together. All text after the command is part of the request.",
+            "When the plan is ready, choose Start implementation, select a provider and model first, or stay in Plan mode to request revisions. Enter defaults to staying. Implementation clears the previous conversation and todo list while keeping the saved plan, workspace, tool settings, usage totals, and terminal scrollback.",
         ],
     )
     bullets(
         pdf,
         [
             "Plan mode only advertises inspection tools (read, list, search, view_image, skills, and explicitly enabled web tools). Mutation, shell execution, extra directory grants, and sub-agent delegation are rejected at the tool boundary. Asking beats guessing: the agent inspects what is cheap to find, then asks in rounds with 2-6 suggested choices per question.",
-            "Earlier plan revisions stay visible while you are planning, but only the latest submitted plan is used for the /plan act handoff. Because execution clears prior history, that submitted plan should carry all necessary context, decisions, file paths, and assumptions on its own.",
-            "A multi-question round keeps a sticky progress area above the transcript and waits for a final confirmation review step before submitting. Use /back and /next (or Alt+Left/Alt+Right) and /1../8 to revisit and re-answer earlier questions; the current answer is shown and Enter keeps it. On the review step, confirm [Y/n] (Enter or y submits, n or /back revises, /done submits). Esc/tab deferral preserves collected answers.",
+            "Earlier plan revisions stay visible while you are planning, but only the latest submitted plan is used for the implementation handoff. Because execution clears prior history, that submitted plan should carry all necessary context, decisions, file paths, and assumptions on its own.",
+            "A multi-question round keeps progress in a temporary panel below the transcript and waits for a final confirmation review step before submitting. Use /back and /next (or Alt+Left/Alt+Right) and /1../8 to revisit and re-answer earlier questions; the current answer is shown and Enter keeps it. On the review step, confirm [Y/n] (Enter or y submits, n or /back revises, /done submits). Esc/tab deferral preserves collected answers.",
             "If a custom reply asks for clarification, the explanation reaches you before any re-ask: a questionnaire sent in the same turn as the explanation is held back once. Actions the agent batches after a questionnaire wait until your answers have been processed. Planning questions always arrive through the questionnaire — a question left in plain text is sent back once, and a repeated plain-text question ends the planning request with an error.",
         ],
     )
     tip(pdf, "`/new` clears the saved plan. Plan commands need an idle agent with no running or queued work. Answer each question round; a vague answer earns a focused follow-up before qcode submits the plan.")
     h2(pdf, "Execution checklist (/todo)")
-    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. Sub-agents keep their own lists; /plan act clears any pre-plan todo list along with old conversation history, and /new clears both.")
+    body(pdf, "For multi-step implementation the model keeps one execution checklist per agent tab with todo_add, todo_update, and todo_done. It is separate from /plan: plans are one-shot handoffs, while the todo list is updated while building. Every new prompt starts with an empty checklist, including follow-ups. Steering during a run keeps the active list. Sub-agents keep their own lists; starting implementation clears any pre-plan todo list along with old conversation history, and /new clears both.")
     figure(pdf, images["todo"], "Figure 7b: Live Todo panel above the steer/queue area. Alt+T expands it; /todo show reviews the latest checklist.")
     bullets(
         pdf,
@@ -1098,16 +1101,16 @@ def build_pdf(images: dict[str, Path]):
         ],
     )
     h2(pdf, "Creating a skill safely")
-    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately and prints that guided design started. The composer border shows the `[SKILL PLAN]` badge. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
+    body(pdf, "Use `/skillplan` alone or with a rough idea to turn it into a reviewed skill. Entering from another mode starts a fresh draft; `/skillplan <rough intention>` submits that idea immediately. The composer border shows the `[SKILL PLAN]` badge. It asks one focused question at a time about when the skill applies, its workflow, inputs and outputs, constraints, validation, name, and scope, with follow-ups when an answer leaves a decision open. Questions offer numbered choices (a description-only answer is shown as the choice) and always accept your own custom answer.")
     figure(pdf, images["skillplan"], "Figure 8: Skill Plan question. Type an option number or your own answer; questions arrive one at a time like Plan and interactive questions.")
     code(pdf, "/skillplan review database migrations before deployment")
     bullets(
         pdf,
         [
-            "`/skillplan show` opens the latest complete draft in a quoted, scrollable review (Up/Down, PgUp/PgDn, Home/End or g/G; q, Esc, or Ctrl+C closes; the header shows Skill draft | /skillplan create to approve). `/skillplan create` writes exactly the reviewed SKILL.md and leaves Skill Plan mode. `/skillplan off` leaves without writing.",
+            "All text after `/skillplan` describes your request. The command itself never approves a draft.",
             "Creation targets are only ~/.qcode/skills, .agents/skills, and .qcode/skills; the draft name must be 1-64 lowercase letters, digits, hyphens, or underscores and the content must be non-empty valid UTF-8 within 64 KiB. qcode writes only the reviewed SKILL.md (companions must already exist or be created separately) and never overwrites an existing SKILL.md; a name or location conflict stays in Skill Plan mode so you can pick another.",
-            "When the design is coherent, qcode asks whether to Create skill (same as /skillplan create) now or Stay in Skill Plan mode to review it with /skillplan show or request refinements; each complete revision replaces the previous draft. After creation, run `/skill` to refresh discovery and enable the new skill.",
-            "Skill Plan mode advertises only inspection tools (read, list, search, view_image, web_fetch, web_search, skill, plus agent-history helpers) with ask_questions and propose_skill. Shell, write, edit, directory changes or grants, and sub-agent delegation are rejected at the tool boundary. `/new` clears the saved draft and returns the agent to normal mode, like `/plan off` leaves planning.",
+            "Choose Create skill to write the reviewed draft or stay in Skill Plan mode to request refinements. After creation, use `/skill` to enable the new skill.",
+            "Skill Plan mode advertises only inspection tools (read, list, search, view_image, web_fetch, web_search, skill, plus agent-history helpers) with ask_questions and propose_skill. Shell, write, edit, directory changes or grants, and sub-agent delegation are rejected at the tool boundary. `/new` clears the saved draft and returns the agent to normal mode.",
         ],
     )
 
@@ -1263,7 +1266,7 @@ def build_pdf(images: dict[str, Path]):
             ("Directory denied?", "Approve request_directory_access or change_directory to an approved directory. The root can never be granted. /new clears added grants and resets to launch."),
             ("Compacted context?", "Run /compact show to inspect system + summary + recent tail after any compaction."),
             ("Thinking warning at startup?", "A saved level the selected model no longer offers falls back to the model default. In the terminal the warning shows below the header logo; one-shot runs print it to stderr. An explicit --thinking level the model does not advertise may fail startup instead."),
-            ("History cleared after /plan act?", "Expected: implementation starts in a fresh context from the submitted plan only, and any pre-plan todo list is cleared. /plan show still shows the saved plan, and your directory, grants, tools, skills, provider/model/thinking, and usage totals are kept. Make the plan self-contained before acting."),
+            ("History cleared after plan approval?", "Implementation starts fresh from the submitted plan and clears the pre-plan checklist. Your workspace, grants, tools, skills, model settings, and usage totals are kept."),
             ("/sessions in the browser?", "Browsers reject bare /sessions: it is terminal-only because switching workspace rebuilds the terminal UI. Use the browser /resume selector for this workspace, or run qcode sessions from a shell to pick any workspace."),
             ("Stale line reference on edit?", "The file changed at or before the anchored lines after the anchored read. Ask qcode to re-read with anchors and copy the fresh references; do not reuse old ones."),
             ("Shell output lost the end?", "The default shell capture keeps the first 64 KiB. Ask qcode to capture the tail (or head plus tail) within an output budget when final diagnostics matter."),
@@ -1272,7 +1275,7 @@ def build_pdf(images: dict[str, Path]):
     )
     if pdf.will_page_break(35):
         pdf.add_page()
-    tip(pdf, "Good defaults for most users: local model for drafts, stronger hosted model for final edits, Plan mode for risky changes, /autoreview for file-changing work, one agent per independent job. When Plan mode keeps asking, it is narrowing scope, edge cases, or validation: answer the round or say what to defer. Before /plan act, put every decision the implementation needs into the submitted plan itself.")
+    tip(pdf, "Good defaults for most users: local model for drafts, stronger hosted model for final edits, Plan mode for risky changes, /autoreview for file-changing work, one agent per independent job. When Plan mode keeps asking, it is narrowing scope, edge cases, or validation: answer the round or say what to defer. Before approving implementation, put every decision the implementation needs into the submitted plan itself.")
 
     # 14 Cheat sheet
     h1(pdf, "14. Cheat sheet (copy this page)")
@@ -1285,9 +1288,9 @@ def build_pdf(images: dict[str, Path]):
             ("/provider [name]", "Switch provider for this tab."),
             ("/agent ...", "Create, list, switch, rename, cancel, close."),
             ("/autoreview ...", "Auto-review file changes and set the run limit (on/off/runs/picker)."),
-            ("/plan ...", "Plan, show, act, off."),
+            ("/plan ...", "Start planning with an optional request."),
             ("/skill", "Enable instruction bundles."),
-            ("/skillplan ...", "Draft, show, create, or leave skill design."),
+            ("/skillplan ...", "Start skill design with an optional idea."),
             ("/interactive", "Let normal work ask up to 3 questions per prompt."),
             ("/memo [text]", "Save or manage global scratchpad memos."),
             ("/tool", "Choose file, shell, image, skill, web, directory tools."),
