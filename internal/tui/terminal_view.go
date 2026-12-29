@@ -336,17 +336,11 @@ func (v *TerminalView) PrintMessage(out io.Writer, message string) {
 func (v *TerminalView) PrintHeader() {
 	fmt.Fprint(v.display, "\r\n")
 	colorEnabled := v.ColorEnabled()
-	for _, line := range headerLogo(v.width, v.unicode) {
-		if colorEnabled {
-			fmt.Fprintf(v.display, "%s%s%s\r\n", bold, gradientLine(line), reset)
-		} else {
-			fmt.Fprintf(v.display, "%s\r\n", line)
-		}
-	}
-	// One short joke below the banner's bottom line; skipped entirely
-	// when it does not fit the terminal width.
-	if joke := formatStartupJoke(startupJoke(), v.width, colorEnabled); joke != "" {
-		fmt.Fprintf(v.display, "%s\r\n", joke)
+	// The banner is the left block; one short joke per launch sits in a
+	// wrapped column to its right, behind a vertical separator. Narrow
+	// terminals get the banner alone.
+	for _, line := range bannerWithJokeRows(headerLogo(v.width, v.unicode), startupJoke(), v.width, v.unicode, colorEnabled) {
+		fmt.Fprintf(v.display, "%s\r\n", line)
 	}
 	fmt.Fprintf(v.display, "\r\n")
 	if !v.statusActive {
