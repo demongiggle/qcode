@@ -214,3 +214,22 @@ func TestRestoreStateRefreshesAlwaysLoadedSkillFromDiskAndWarnsOnMissing(t *test
 		t.Fatalf("restore warnings = %v, want warning for deleted skill", dst.RestoreWarnings())
 	}
 }
+
+func TestGeminiReplaySurvivesCheckpointAndCompaction(t *testing.T) {
+	newAgent := func() *Agent {
+		return New(&resumeProvider{}, "gemini-4-neon", &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4)
+	}
+	a := newAgent()
+	msg := llm.Message{Role: "assistant", ReplayProtocol: "generate-content", ReasoningDetails: json.RawMessage(`[{"call":true,"native_id":true}]`),
+		ToolCalls: []llm.ToolCall{{ID: "native", Name: "read", Arguments: json.RawMessage(`{}`), ThoughtSignature: "signature"}}}
+	a.messages = append(a.messages, msg)
+	a.publishContext()
+	b := newAgent()
+	if err := b.RestoreState(*a.checkpoint.Load()); err != nil {
+		t.Fatal(err)
+	}
+	got := sanitizeForCompact(b.messages)[1]
+	if !reflect.DeepEqual(got.ToolCalls, msg.ToolCalls) || got.ReplayProtocol != msg.ReplayProtocol || !bytes.Equal(got.ReasoningDetails, msg.ReasoningDetails) {
+		t.Fatalf("lost Gemini replay data: %+v", got)
+	}
+}

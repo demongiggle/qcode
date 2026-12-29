@@ -64,13 +64,12 @@ var geminiThinkingCatalog = map[string]ThinkingCapability{
 	"gemini-flash-latest":                {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high"}, Default: "medium", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
 	"gemini-flash-lite-latest":           {Supported: true, Adjustable: true, Levels: []string{"minimal", "low", "medium", "high"}, Default: "minimal", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
 	"gemini-pro-latest":                  {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high"}, Default: "high", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
-	// Gemini 4 uses thinking_level (low/medium/high, plus xhigh for Hydrogen).
-	// MINIMAL is not supported on any Gemini 4 model: the API rejects it with
-	// 400 INVALID_ARGUMENT, so it must not be offered. Defaults follow Google:
-	// Carbon/Argon default to medium, Hydrogen defaults to high.
+	// Neon and Hydrogen support xhigh. Only Helium also supports minimal.
 	"gemini-4-carbon":   {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high"}, Default: "medium", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
 	"gemini-4-argon":    {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high"}, Default: "medium", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
 	"gemini-4-hydrogen": {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high", "xhigh"}, Default: "high", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
+	"gemini-4-neon":     {Supported: true, Adjustable: true, Levels: []string{"low", "medium", "high", "xhigh"}, Default: "high", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
+	"gemini-helium":     {Supported: true, Adjustable: true, Levels: []string{"minimal", "low", "medium", "high", "xhigh"}, Default: "high", RequestFormat: ThinkingRequestReasoningEffort, ReplayFormat: ThinkingReplayNone},
 }
 
 func (p *openAIProvider) geminiThinkingCapability(model string) ThinkingCapability {

@@ -22,8 +22,9 @@ type SavedMessage struct {
 // Arguments are bytes rather than RawMessage so even a malformed provider
 // tool call can be saved alongside the error it produced.
 type SavedToolCall struct {
-	ID, Name  string
-	Arguments []byte
+	ID, Name         string
+	Arguments        []byte
+	ThoughtSignature string `json:"thought_signature,omitempty"`
 }
 
 type SavedState struct {
@@ -134,7 +135,7 @@ func (a *Agent) publishCheckpoint() {
 	for _, m := range a.messages {
 		saved := SavedMessage{Message: m, Images: m.Images}
 		for _, call := range m.ToolCalls {
-			saved.ToolCalls = append(saved.ToolCalls, SavedToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+			saved.ToolCalls = append(saved.ToolCalls, SavedToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments, ThoughtSignature: call.ThoughtSignature})
 		}
 		s.Messages = append(s.Messages, saved)
 	}
@@ -301,7 +302,7 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 		m.Message.Images = m.Images
 		m.Message.ToolCalls = nil
 		for _, call := range m.ToolCalls {
-			m.Message.ToolCalls = append(m.Message.ToolCalls, llm.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+			m.Message.ToolCalls = append(m.Message.ToolCalls, llm.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments, ThoughtSignature: call.ThoughtSignature})
 		}
 		switch m.Role {
 		case "user", "assistant":
