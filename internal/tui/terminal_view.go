@@ -343,6 +343,11 @@ func (v *TerminalView) PrintHeader() {
 			fmt.Fprintf(v.display, "%s\r\n", line)
 		}
 	}
+	// One short joke below the banner's bottom line; skipped entirely
+	// when it does not fit the terminal width.
+	if joke := formatStartupJoke(startupJoke(), v.width, colorEnabled); joke != "" {
+		fmt.Fprintf(v.display, "%s\r\n", joke)
+	}
 	fmt.Fprintf(v.display, "\r\n")
 	if !v.statusActive {
 		fmt.Fprintf(v.display, "%s\r\n", v.StatusBar())
