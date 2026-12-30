@@ -233,3 +233,59 @@ func TestGeminiReplaySurvivesCheckpointAndCompaction(t *testing.T) {
 		t.Fatalf("lost Gemini replay data: %+v", got)
 	}
 }
+
+func TestRestoreStatePreservesContextUsage(t *testing.T) {
+	newAgent := func() *Agent {
+		return New(&resumeProvider{}, "test-model", &managerToolset{}, trace.New(io.Discard, false), io.Discard, 4)
+	}
+	src := newAgent()
+	src.SetContextWindow(128000)
+	src.contextUsage = &llm.Usage{InputTokens: llm.IntPtr(24000), OutputTokens: llm.IntPtr(1600)}
+	src.contextMessages = len(src.messages)
+	src.publishContext()
+
+	// Round-trip checkpoint with ContextUsed persisted.
+	dst := newAgent()
+	if err := dst.RestoreState(*src.checkpoint.Load()); err != nil {
+		t.Fatal(err)
+	}
+	used, capacity, known, estimated := dst.ContextUsage()
+	if !known || !estimated || capacity != 128000 || used != 25600 {
+		t.Fatalf("restored ContextUsage = (%d, %d, %v, %v), want (25600, 128000, true, true)", used, capacity, known, estimated)
+	}
+
+	// Older checkpoint without ContextUsed still reconstructs from ContextUsage + ContextWindow.
+	var legacy SavedState
+	if err := json.Unmarshal(*src.checkpoint.Load(), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.ContextUsed = 0
+	legacyJSON, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstLegacy := newAgent()
+	if err := dstLegacy.RestoreState(legacyJSON); err != nil {
+		t.Fatal(err)
+	}
+	used, capacity, known, _ = dstLegacy.ContextUsage()
+	if !known || capacity != 128000 || used != 25600 {
+		t.Fatalf("legacy ContextUsage = (%d, %d, %v), want (25600, 128000, true)", used, capacity, known)
+	}
+
+	// Older checkpoint without ContextUsed or ContextUsage derives used from Remaining + ContextWindow.
+	legacy.ContextUsage = nil
+	legacy.Remaining = 75
+	legacyNoUsageJSON, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstFallback := newAgent()
+	if err := dstFallback.RestoreState(legacyNoUsageJSON); err != nil {
+		t.Fatal(err)
+	}
+	used, capacity, known, _ = dstFallback.ContextUsage()
+	if !known || capacity != 128000 || used != 32000 {
+		t.Fatalf("fallback ContextUsage = (%d, %d, %v), want (32000, 128000, true)", used, capacity, known)
+	}
+}

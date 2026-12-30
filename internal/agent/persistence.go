@@ -40,6 +40,7 @@ type SavedState struct {
 	Messages                                        []SavedMessage
 	LastResponse                                    string
 	ContextWindow, ContextOverride, ContextMessages int
+	ContextUsed                                     int `json:"context_used,omitempty"`
 	ContextUsage                                    *llm.Usage
 	Usage                                           llm.SessionUsage
 	UsageVersion                                    int `json:"usage_version,omitempty"`
@@ -130,6 +131,7 @@ func (a *Agent) publishCheckpoint() {
 	s.UsageVersion = llm.UsageSchemaVersion
 	s.ArtifactVersion = a.ArtifactVersion()
 	if c := a.contextStatus.Load(); c != nil {
+		s.ContextUsed = c.used
 		s.Remaining, s.Known, s.Estimated = c.remaining, c.known, c.estimated
 	}
 	for _, m := range a.messages {
@@ -399,7 +401,25 @@ func (a *Agent) RestoreState(data json.RawMessage) error {
 	a.storeSkillSelection(s.Skills, alwaysBodies)
 	a.updateModeSystem()
 	a.pendingImages = s.PendingImages
-	a.contextStatus.Store(&contextStatus{remaining: s.Remaining, known: s.Known, estimated: s.Estimated})
+	capacity, _ := a.ContextCapacity()
+	used := s.ContextUsed
+	if used <= 0 {
+		if a.contextUsage != nil {
+			used = a.contextUsage.Total()
+			if a.contextMessages >= 0 && a.contextMessages < len(a.messages) {
+				used += estimateTokens(a.messages[a.contextMessages:])
+			}
+		} else if s.Known && capacity > 0 {
+			used = capacity * (100 - max(0, min(100, s.Remaining))) / 100
+		}
+	}
+	a.contextStatus.Store(&contextStatus{
+		used:      max(0, used),
+		capacity:  capacity,
+		remaining: s.Remaining,
+		known:     s.Known,
+		estimated: s.Estimated,
+	})
 	if cleanedHistory {
 		a.invalidateContextUsage()
 	} else {
