@@ -27,22 +27,39 @@ work, and is never injected into model context.
   `~/.local/state/qcode/memos` on Linux,
   `~/Library/Application Support/qcode/memos` on macOS,
   `%AppData%/qcode/memos` on Windows).
-- V1 has no workspace scoping or filtering. Limits: 200 memos, 4 KiB per memo
-  (after trimming surrounding whitespace). Multiline text (newlines/tabs) is
-  allowed via the manage-view add/edit flow; quick-capture is usually one line.
+- You can store up to 200 memos. Each memo can contain up to 4096 UTF-8
+  bytes after trimming surrounding whitespace. Newlines and tabs are allowed.
 
 ## Manage view
 
-Bare `/memo` opens the manage view:
+Run `/memo` in the terminal to browse the newest memos first. The preview
+follows the selection. The browser uses the active theme and adjusts to
+terminal resizing.
 
-- Lists memos newest-first with created time and single-line preview.
-- Empty state hints `/memo {text}` usage.
-- Actions: view (full scrollable text), edit (composer prefilled), del (with
-  confirmation, Cancel default), add (same editor as edit), put to prompt.
-- Keys follow `/history` and `/resume` conventions: Up/Down, PgUp/PgDn,
-  Enter to view, `v` view, `e` edit, `d` delete, `a` add, `p` put, `q`/Esc
-  back, Ctrl+C close. Esc from the top level returns to the composer with the
-  draft and reading position restored.
+| Key | Action |
+| --- | --- |
+| Up, Down, PgUp, PgDn, Home, End | Navigate the list or scroll the full memo |
+| `/` | Filter the displayed text as you type. Enter applies the filter and Esc clears it |
+| Enter or `v` | Open the full memo with its creation and update times |
+| `a` | Add a memo from the list |
+| `e`, `d`, `p` | Edit, delete, or put the selected memo from the list or detail view |
+| Delete | Open the delete confirmation with Cancel selected |
+| `r` | Reload the list after changes in another session |
+| `q`, Esc, Backspace in detail | Return to the list |
+| Ctrl+C | Close the browser from any screen and discard unsaved edits. A running agent continues |
+
+Use Up/Down and Enter in confirmation screens. Esc goes back without
+making changes. Press `q` in the list to return to the composer.
+
+### Adding and editing
+
+The editor stays inside the browser. Enter saves, Ctrl+J inserts a newline,
+and Tab inserts a tab. Shift+Enter also inserts a newline in terminals that
+report it separately. You can paste multiple lines or use arrow keys to
+edit existing text. Esc discards the edit and returns to the previous screen.
+
+The header counts UTF-8 bytes. If the text exceeds the limit or saving
+fails, the editor keeps your changes and shows the error inline.
 
 ## Put to prompt
 
@@ -52,6 +69,14 @@ Bare `/memo` opens the manage view:
   only replaces on explicit approval (Cancel is the safe default).
 - After confirmation, choose put and remove (default: one-shot ideas are
   consumed) or put and retain (keep the memo). Esc cancels without changes.
+
+### Sensitive text
+
+Terminal redaction masks detected values in the browser, editor, and draft
+created by Put. The memo file and live draft keep the original text.
+Submitting that draft can send the original values to your provider.
+[Saved session drafts](privacy.md#saved-sessions) follow the separate
+persistence policy.
 
 ## Differences from existing features
 

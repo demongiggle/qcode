@@ -91,6 +91,12 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 			return "", selectorCancelled, query, err
 		}
 		switch key {
+		case selectorResize:
+			width, visible = resizeList(out, len(models), headers)
+			rows = visible + headers
+			start = selectorStart(selected, len(matches), visible, start)
+			renderModelSelectorWithDisabled(out, models, matches, disabled, selected, start, visible, width, query, color, noun, searchable)
+			continue
 		case "\r", "\n":
 			if len(matches) == 0 {
 				continue
@@ -152,7 +158,7 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 			if len(query) == 0 {
 				continue
 			}
-			query = query[:len(query)-1]
+			query = dropLastRune(query)
 			matches = matchingModelIndices(models, query)
 			selected = firstEnabledMatch(matches, models, disabled)
 		case string([]byte{ctrlU}):
@@ -166,7 +172,7 @@ func selectOptionWithQueryAndDisabled(in io.Reader, out io.Writer, models []stri
 			if !searchable {
 				continue
 			}
-			if len(key) != 1 || key[0] < 32 || key[0] > 126 {
+			if !printableSelectorKey(key) {
 				continue
 			}
 			query += key

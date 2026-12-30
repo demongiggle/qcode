@@ -37,9 +37,7 @@ func (u *UI) AgentDirectoryAdditionApprover(id string) func(context.Context, str
 			}
 			u.termView().ResetPage()
 			u.view.PrintSystemMessage("Proposed working directory " + u.directoryLabel(path))
-			c.SetPrompt(confirmationPrompt("Add this folder to the working directory list?", u.view.ColorEnabled()))
-			defer c.SetPrompt(u.currentInputPrompt())
-			line, err := c.ReadLine()
+			line, err := c.readLocalPrompt(confirmationPrompt("Add this folder to the working directory list?", u.view.ColorEnabled()))
 			if err != nil || c.SubmissionKey() == 27 {
 				return "", false, err
 			}
@@ -259,33 +257,34 @@ func directoryCount(n int) string {
 func (u *UI) confirmDirectories(paths []string) bool {
 	accepted := false
 	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-		width, height := u.commandViewSize()
 		out := sessionPickerWriter{u}
 		unicode := u.view.unicode
 		title := "Add " + directoryCount(len(paths)) + "?"
 		hint := interfaceGlyph(unicode, "Enter to add · Esc to cancel", "Enter to add | Esc to cancel")
-		var rows []string
-		for _, path := range paths {
-			rows = append(rows, strings.Split(wrapANSIWithPrefix("  ", u.directoryLabel(path), width), "\n")...)
-		}
-		// On short screens the command footer can carry the controls.
-		headers := []string{title, ""}
-		if height < 4 {
-			headers = headers[:max(0, height-2)]
-		}
-		visible := min(len(rows), max(1, height-len(headers)-1))
-		scroll := ""
-		if visible < len(rows) {
-			scroll = "PgUp/PgDn: scroll"
-		}
-		setListFooter(out, scroll, "Enter: add | Esc: cancel")
 		start := 0
 		for {
+			width, height := u.commandViewSize()
+			var rows []string
+			for _, path := range paths {
+				rows = append(rows, strings.Split(wrapANSIWithPrefix("  ", u.directoryLabel(path), width), "\n")...)
+			}
+			// On short screens the command footer can carry the controls.
+			headers := []string{title, ""}
+			if height < 4 {
+				headers = headers[:max(0, height-2)]
+			}
+			visible := min(len(rows), max(1, height-len(headers)-1))
+			scroll := ""
+			if visible < len(rows) {
+				scroll = "PgUp/PgDn: scroll"
+			}
+			setListFooter(out, scroll, "Enter: add | Esc: cancel")
+			start = min(start, len(rows)-visible)
 			lines := append(headers, rows[start:start+visible]...)
 			if len(lines) < height {
 				lines = append(lines, hint)
 			}
-			paintSessionRows(out, lines, width, unicode)
+			paintSessionRows(out, append(lines, make([]string, max(0, height-len(lines)))...), width, unicode)
 			key, err := readSelectorKey(in)
 			if err != nil {
 				return err

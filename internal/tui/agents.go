@@ -210,8 +210,13 @@ func (u *UI) closeAgent(id string) {
 		u.view.PrintSystemMessage(yellow + "Main agent cannot be closed." + reset)
 		return
 	}
-	continued, err := u.inputCtrl().ReadChoice("[c] Close " + sanitizeDiffLine(id, "<ESC>") + "  [l] Keep > ")
-	if err != nil || !continued {
+	answer, err := u.inputCtrl().readLocalPrompt("[c] Close " + sanitizeDiffLine(id, "<ESC>") + "  [l] Keep > ")
+	if err != nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "c", "continue", "y", "yes":
+	default:
 		return
 	}
 	if err := u.manager.Close(id); err != nil {

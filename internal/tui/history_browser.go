@@ -91,6 +91,8 @@ func showHistoryBrowser(in io.Reader, out io.Writer, records []session.WorkRecor
 	width, height = max(1, width), max(2, height)
 	browser := newHistoryBrowser(records)
 	for {
+		width, height = commandSize(out, width, height)
+		browser.start = selectorStart(browser.selected, len(browser.matches), max(1, height-filterHeaderRows), browser.start)
 		renderHistoryList(out, browser, agentName, width, height, color, unicodeEnabled)
 		key, err := readSelectorKey(in)
 		if err != nil {
@@ -147,14 +149,16 @@ func showHistoryBrowser(in io.Reader, out io.Writer, records []session.WorkRecor
 }
 
 func (b *historyBrowser) addSearchKey(key string) {
-	if len(key) != 1 || key[0] < 32 || key[0] == 127 {
-		return
-	}
-	if key[0] < utf8.RuneSelf {
+	if printableSelectorKey(key) {
+		b.pending = nil
 		b.query += key
 		b.filter()
 		return
 	}
+	if len(key) != 1 || key[0] < utf8.RuneSelf {
+		return
+	}
+
 	b.pending = append(b.pending, key[0])
 	if !utf8.FullRune(b.pending) {
 		return
@@ -212,6 +216,12 @@ func historyPromptPreview(prompt string) string {
 func showHistoryDetail(in io.Reader, out io.Writer, record session.WorkRecord, position, total, width, height int, color, unicodeEnabled bool) (historyDetailResult, error) {
 	pager := planPager{lines: historyDetailLines(record, width, color, unicodeEnabled)}
 	for {
+		w, h := commandSize(out, width, height)
+		if width != w {
+			pager.lines = historyDetailLines(record, w, color, unicodeEnabled)
+		}
+		width, height = w, h
+		pager.top = min(pager.top, pager.maxTop(historyDetailVisible(height)))
 		renderHistoryDetail(out, pager, position, total, width, height, color, unicodeEnabled)
 		key, err := readSelectorKey(in)
 		if err != nil {
@@ -223,18 +233,8 @@ func showHistoryDetail(in io.Reader, out io.Writer, record session.WorkRecord, p
 			return historyDetailClose, nil
 		case "\x1b", string([]byte{8}), string([]byte{127}):
 			return historyDetailBack, nil
-		case selectorPageUp:
-			pager.page(-1, visible)
-		case selectorPageDown:
-			pager.page(1, visible)
-		case arrowUpSequence:
-			pager.move(-1, visible)
-		case arrowDownSequence:
-			pager.move(1, visible)
-		case "\x1b[H", "g":
-			pager.home()
-		case "\x1b[F", "G":
-			pager.end(visible)
+		default:
+			pager.navigate(key, visible)
 		}
 	}
 }
@@ -277,7 +277,7 @@ func historyDetailLines(record session.WorkRecord, width int, color, unicodeEnab
 }
 
 func renderHistoryDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | Home/End", selectorLeaveHint)
 	header := fmt.Sprintf("History item %d/%d", position, total)
 	visible := historyDetailVisible(height)
 	if pager.maxTop(visible) > 0 {
@@ -301,11 +301,7 @@ func renderHistoryDetail(out io.Writer, pager planPager, position, total, width,
 }
 
 func renderHistoryRows(out io.Writer, lines []string, width int, unicodeEnabled bool) {
-	var output strings.Builder
-	for row, line := range lines {
-		fmt.Fprintf(&output, "\x1b[%d;1H\x1b[2K%s\x1b[0m", row+selectorFirstOutputRow(out), truncateDiffLine(line, width, unicodeEnabled))
-	}
-	_, _ = io.WriteString(out, output.String())
+	paintSessionRows(out, lines, width, unicodeEnabled)
 }
 
 type historyViewWriter struct {
@@ -317,6 +313,9 @@ func (w historyViewWriter) commandView() *TerminalView { return w.ui.termView() 
 
 func (w historyViewWriter) firstOutputRow() int { return max(2, w.start) }
 
+func (w historyViewWriter) paintRow(line string) string {
+	return sessionPickerWriter{w.ui}.paintRow(line)
+}
 func (w historyViewWriter) Write(data []byte) (int, error) {
 	w.ui.view.mu.Lock()
 	defer w.ui.view.mu.Unlock()

@@ -120,6 +120,12 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 			return nil, err
 		}
 		switch key {
+		case selectorResize:
+			width, visible = resizeList(out, len(names), filterHeaderRows)
+			rows = visible + filterHeaderRows
+			start = selectorStart(current, len(matches), visible, start)
+			renderToolSelector(out, statuses, matches, current, start, visible, width, query, color)
+			continue
 		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, nil
@@ -173,7 +179,7 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 			if query == "" {
 				continue
 			}
-			query = query[:len(query)-1]
+			query = dropLastRune(query)
 			matches = matchingToolIndices(statuses, query)
 			current, start = 0, 0
 		case string([]byte{ctrlU}):
@@ -181,7 +187,7 @@ func selectTools(in io.Reader, out io.Writer, names []string, runner toolRunner,
 			matches = matchingToolIndices(statuses, query)
 			current, start = 0, 0
 		default:
-			if len(key) != 1 || key[0] < 32 || key[0] > 126 {
+			if !printableSelectorKey(key) {
 				continue
 			}
 			query += key

@@ -111,6 +111,12 @@ func selectTheme(in io.Reader, out io.Writer, options []qtheme.Palette, current 
 			return "", false, err
 		}
 		switch key {
+		case selectorResize:
+			w, h := resetSelector(out)
+			width, budget = w, max(1, h-1)
+			visible = themePickerVisible(budget, len(options))
+			start = selectorStart(selected, len(options), visible, start)
+			rows = render()
 		case "\r", "\n":
 			clearSelector(out, rows)
 			return options[selected].ID, true, nil

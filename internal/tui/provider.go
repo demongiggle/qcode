@@ -121,7 +121,7 @@ func (u *UI) handleProviderCommand(ctx context.Context, fields []string) {
 			var accepted bool
 			var err error
 			_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-				selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), listWindow(u.view.height, 1), u.view.width, ColorEnabled(u.view.out), "provider", false)
+				selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, u.providerLabel(oldProvider), listWindow(u.view.height, filterHeaderRows), u.view.width, ColorEnabled(u.view.out), "provider", true)
 				return nil
 			})
 			if err != nil {

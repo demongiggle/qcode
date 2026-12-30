@@ -31,6 +31,7 @@ type temporaryPanel struct {
 	done                         <-chan struct{}
 	nav                          int
 	cancelled                    bool
+	localPrompt                  bool
 }
 
 func (c *InputController) setPanel(p *temporaryPanel) {
@@ -47,7 +48,7 @@ func (c *InputController) setPanel(p *temporaryPanel) {
 				r.panelWake = make(chan struct{}, 1)
 			}
 			r.panelDone = p.done
-			r.report = p.mode == reportPanel
+			r.report = p.mode == reportPanel || p.localPrompt
 		}
 		r.mu.Unlock()
 	}
@@ -318,4 +319,25 @@ func (c *InputController) panelRows(width, height int, unicode, color bool) (row
 		rows = append(rows, panelStyle(interfaceGlyph(unicode, "╰", "+")+strings.Repeat(rule, width-2)+interfaceGlyph(unicode, "╯", "+"), cyan, color))
 	}
 	return
+}
+
+// readLocalPrompt isolates a local decision from composer history, bindings,
+// draft and cancellation. Keep the plain prompt in non-fixed terminals.
+func (c *InputController) readLocalPrompt(prompt string) (string, error) {
+	host := c.currentHost()
+	if host == nil || !host.FixedInput() {
+		c.SetPrompt(prompt)
+		if host != nil {
+			defer c.SetPrompt(host.CurrentInputPrompt())
+		}
+		return c.ReadLine()
+	}
+	p := &temporaryPanel{mode: textPanel, localPrompt: true, title: "Confirmation", body: host.Redaction().Text(redaction.Terminal, plainHistoryText(prompt)), prompt: "> ", hints: "Enter Submit   Esc Cancel"}
+	c.setPanel(p)
+	defer func() { c.setPanel(nil); host.RepaintActive() }()
+	line, err := c.terminal.ReadTransient(c.panelKey)
+	if err == errComposerPaused || p.cancelled || c.SubmissionKey() == 27 {
+		return "", errQuestionDeferred
+	}
+	return line, err
 }

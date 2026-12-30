@@ -60,17 +60,16 @@ func (u *UI) showCompactedContext(ctx context.Context) {
 		return u.view.redaction.Text(redaction.Terminal, s)
 	}
 	u.view.mu.Lock()
-	width := u.view.width
 	color := ColorEnabled(u.view.out)
 	unicodeEnabled := u.view.unicode
 	u.view.mu.Unlock()
-	lines := compactContextLines(msgs, max(1, width), color, redact)
+	reflow := func(w int) []string { return compactContextLines(msgs, w, color, redact) }
 
 	err := u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
 		u.view.mu.Lock()
 		width, start, visible := u.view.width, u.termView().LatestPromptStartLocked(), u.termView().CommandViewHeightLocked()
 		u.view.mu.Unlock()
-		return showCompactDetail(in, historyViewWriter{ui: u, start: start}, lines, width, max(2, visible), color, unicodeEnabled)
+		return showCompactDetail(in, historyViewWriter{ui: u, start: start}, reflow, width, max(2, visible), color, unicodeEnabled)
 	})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
 		u.view.PrintSystemMessage(yellow + "Unable to show compacted context: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
@@ -159,9 +158,15 @@ func compactContextLines(msgs []llm.Message, width int, color bool, redact func(
 	return lines
 }
 
-func showCompactDetail(in io.Reader, out io.Writer, lines []string, width, height int, color, unicodeEnabled bool) error {
-	pager := planPager{lines: lines}
+func showCompactDetail(in io.Reader, out io.Writer, reflow func(int) []string, width, height int, color, unicodeEnabled bool) error {
+	pager := planPager{}
 	for {
+		w, h := commandSize(out, width, height)
+		if w != width || pager.lines == nil {
+			pager.lines = reflow(w)
+		}
+		width, height = w, h
+		pager.top = min(pager.top, pager.maxTop(historyDetailVisible(height)))
 		renderCompactDetail(out, pager, width, height, color, unicodeEnabled)
 		key, err := readSelectorKey(in)
 		if err != nil {
@@ -171,24 +176,14 @@ func showCompactDetail(in io.Reader, out io.Writer, lines []string, width, heigh
 		switch key {
 		case string([]byte{ctrlC}), "q", "Q", "\x1b", string([]byte{8}), string([]byte{127}):
 			return nil
-		case selectorPageUp:
-			pager.page(-1, visible)
-		case selectorPageDown:
-			pager.page(1, visible)
-		case arrowUpSequence:
-			pager.move(-1, visible)
-		case arrowDownSequence:
-			pager.move(1, visible)
-		case "\x1b[H", "g":
-			pager.home()
-		case "\x1b[F", "G":
-			pager.end(visible)
+		default:
+			pager.navigate(key, visible)
 		}
 	}
 }
 
 func renderCompactDetail(out io.Writer, pager planPager, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | Home/End", selectorLeaveHint)
 	header := "Compacted context"
 	visible := historyDetailVisible(height)
 	if pager.maxTop(visible) > 0 {

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"qcode/internal/redaction"
@@ -315,7 +314,7 @@ func runSessionPicker(in io.Reader, out io.Writer, entries []session.Entry, opti
 					query = query[:len(query)-size]
 				} else if key == string([]byte{ctrlU}) {
 					query = ""
-				} else if printableSessionKey(key) {
+				} else if printableSelectorKey(key) {
 					query += key
 				}
 				if query != p.query {
@@ -397,11 +396,6 @@ func terminalSessionEntries(entries []session.Entry, policy *redaction.Policy) [
 	return entries
 }
 
-func printableSessionKey(key string) bool {
-	r, size := utf8.DecodeRuneInString(key)
-	return key != "" && size == len(key) && utf8.ValidString(key) && unicode.IsPrint(r)
-}
-
 func (p *sessionPicker) editKey(key string) {
 	switch key {
 	case "\x1b[D":
@@ -426,7 +420,7 @@ func (p *sessionPicker) editKey(key string) {
 	case "\x0b":
 		p.edit = p.edit[:p.cursor]
 	default:
-		if printableSessionKey(key) {
+		if printableSelectorKey(key) {
 			r, _ := utf8.DecodeRuneInString(key)
 			p.edit = append(p.edit, 0)
 			copy(p.edit[p.cursor+1:], p.edit[p.cursor:])

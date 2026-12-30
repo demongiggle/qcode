@@ -1,17 +1,25 @@
 package tui
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 func (v *TerminalView) WatchResize() func() {
 	events, stop := terminalResizeEvents()
+	// Windows consoles do not deliver SIGWINCH.
+	var poll <-chan time.Time
 	if events == nil {
-		return func() {}
+		ticker := time.NewTicker(250 * time.Millisecond)
+		poll, stop = ticker.C, ticker.Stop
 	}
 	done := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case <-events:
+				v.Resize()
+			case <-poll:
 				v.Resize()
 			case <-done:
 				return
@@ -64,6 +72,12 @@ func (v *TerminalView) Resize() {
 	fmt.Fprintf(v.out, "\x1b[%d;%dr\x1b[%d;1H", start, bottom, start)
 	v.DrawTabBarLocked()
 	if v.commandViewActive {
+		if ctrl := v.inputCtrl(); ctrl != nil && ctrl.Reader() != nil {
+			select {
+			case ctrl.Reader().resize <- struct{}{}:
+			default:
+			}
+		}
 		v.DrawCommandViewHintLocked()
 	} else {
 		v.DrawStatusBarLocked()

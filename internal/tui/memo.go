@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"qcode/internal/memo"
-	"qcode/internal/redaction"
 )
 
 // memoStore is the UI-facing subset of *memo.FileStore. The concrete store is
@@ -44,15 +43,15 @@ func (u *UI) handleMemoCommand(ctx context.Context, line string) {
 	}
 	arg := strings.TrimSpace(strings.TrimPrefix(line, "/memo"))
 	if arg == "" {
+		u.clearMemoCommandDraft()
 		u.showMemoView(ctx)
 		return
 	}
-	saved, total, err := store.Add(ctx, arg)
+	_, total, err := store.Add(ctx, arg)
 	if err != nil {
 		u.view.PrintSystemMessage(yellow + "Unable to save memo: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
-	_ = saved
 	u.clearMemoCommandDraft()
 	u.view.PrintSystemMessage(green + fmt.Sprintf("Memo saved (%d total).", total) + reset)
 }
@@ -63,7 +62,8 @@ func (u *UI) clearMemoCommandDraft() {
 	u.view.mu.Lock()
 	active := u.activeAgent
 	u.view.mu.Unlock()
-	if draft := u.inputController.Draft(active); strings.HasPrefix(strings.TrimSpace(draft), "/memo") {
+	draft := strings.TrimSpace(u.inputController.Draft(active))
+	if cmd := parseSlashCommand(draft); cmd.spec != nil && cmd.spec.name == "/memo" {
 		u.inputController.ClearDraft(active)
 	}
 }
@@ -117,19 +117,10 @@ func (u *UI) showMemoView(ctx context.Context) {
 		u.view.PrintSystemMessage(yellow + "Unable to load memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		return
 	}
-	memos = redactMemos(u, memos)
-	if len(memos) == 0 {
-		u.view.PrintSystemMessage(dim + "No memos yet. Use /memo {text} to save an idea." + reset)
-		// Still open the view so add/put hints and Esc behavior are
-		// discoverable even when empty.
-	}
-
 	var msg string
 	err = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-		u.view.mu.Lock()
-		width, start, visible := u.view.width, u.termView().LatestPromptStartLocked(), u.termView().CommandViewHeightLocked()
-		u.view.mu.Unlock()
-		writer := memoViewWriter{ui: u, start: start}
+		width, visible := u.commandViewSize()
+		writer := sessionPickerWriter{u}
 		var browserErr error
 		msg, browserErr = showMemoBrowser(ctx, u, store, in, writer, memos, width, max(2, visible), ColorEnabled(u.view.out), u.view.unicode)
 		return browserErr
@@ -139,35 +130,7 @@ func (u *UI) showMemoView(ctx context.Context) {
 			u.view.PrintSystemMessage(yellow + "Unable to show memos: " + sanitizeDiffLine(err.Error(), "<ESC>") + reset)
 		}
 	}
-	u.clearMemoCommandDraft()
 	if msg != "" {
 		u.view.PrintSystemMessage(green + sanitizeDiffLine(msg, "<ESC>") + reset)
 	}
-}
-
-func redactMemos(u *UI, memos []memo.Memo) []memo.Memo {
-	if u.view.redaction == nil {
-		return memos
-	}
-	out := make([]memo.Memo, len(memos))
-	for i, m := range memos {
-		m.Text = u.view.redaction.Text(redaction.Terminal, m.Text)
-		out[i] = m
-	}
-	return out
-}
-
-type memoViewWriter struct {
-	ui    *UI
-	start int
-}
-
-func (w memoViewWriter) commandView() *TerminalView { return w.ui.termView() }
-
-func (w memoViewWriter) firstOutputRow() int { return max(2, w.start) }
-
-func (w memoViewWriter) Write(data []byte) (int, error) {
-	w.ui.view.mu.Lock()
-	defer w.ui.view.mu.Unlock()
-	return w.ui.view.out.Write(data)
 }

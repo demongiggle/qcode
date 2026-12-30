@@ -68,6 +68,7 @@ type interruptReader struct {
 	data     chan byte
 	injected chan byte
 	rawWake  chan byte
+	resize   chan struct{}
 	once     sync.Once
 
 	mu          sync.Mutex
@@ -95,7 +96,7 @@ type interruptReader struct {
 }
 
 func newInterruptReader(source io.Reader) *interruptReader {
-	return &interruptReader{source: source, pause: make(chan struct{}, 1), remote: make(chan string, 64), data: make(chan byte, 256), injected: make(chan byte, 256), rawWake: make(chan byte, 1)}
+	return &interruptReader{source: source, pause: make(chan struct{}, 1), remote: make(chan string, 64), data: make(chan byte, 256), injected: make(chan byte, 256), rawWake: make(chan byte, 1), resize: make(chan struct{}, 1)}
 }
 
 func (r *interruptReader) start() {
@@ -167,6 +168,7 @@ func (r *interruptReader) setRaw(raw bool) {
 		for {
 			select {
 			case <-r.rawWake:
+			case <-r.resize:
 			default:
 				return
 			}
@@ -273,8 +275,13 @@ func (r *interruptReader) closeData() {
 func (r *interruptReader) interruptLine() {
 	// A synthetic Enter must never confirm a selected action.
 	r.mu.Lock()
-	wake := r.panelWake
+	wake, raw := r.panelWake, r.raw
 	r.mu.Unlock()
+	// Background interactions are processed when the selector returns. Never
+	// synthesize an Enter in a modal editor or confirmation.
+	if raw {
+		return
+	}
 	if wake != nil {
 		select {
 		case wake <- struct{}{}:
@@ -301,7 +308,7 @@ func (r *interruptReader) inject(data []byte) {
 // Long single-line drafts use the same bracketed path to stay collapsed;
 // short multiline drafts stay literal but keep their line breaks.
 func (r *interruptReader) injectDraft(draft string) {
-	if strings.ContainsAny(draft, "\r\n") || lineedit.ShouldCollapsePaste([]rune(draft)) {
+	if strings.ContainsAny(draft, "\r\n\t") || lineedit.ShouldCollapsePaste([]rune(draft)) {
 		r.inject([]byte(bracketedPasteStart + draft + bracketedPasteEnd))
 		return
 	}
@@ -309,6 +316,12 @@ func (r *interruptReader) injectDraft(draft string) {
 }
 
 func (r *interruptReader) Read(buffer []byte) (int, error) {
+	return r.read(buffer, nil)
+}
+
+// Wake only between keys. A resize must never split a UTF-8 character,
+// an escape sequence or a bracketed paste.
+func (r *interruptReader) read(buffer []byte, resize <-chan struct{}) (int, error) {
 	if len(buffer) == 0 {
 		return 0, nil
 	}
@@ -335,6 +348,8 @@ func (r *interruptReader) Read(buffer []byte) (int, error) {
 	var ok bool
 	source := (<-chan byte)(r.data)
 	select {
+	case <-resize:
+		return 0, nil
 	case <-wake:
 		return 0, errComposerPaused
 	case <-done:

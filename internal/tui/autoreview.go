@@ -802,7 +802,7 @@ func (h uiAutoreviewHost) PickReviewer(ctx context.Context, currentProvider, cur
 	var accepted bool
 	var err error
 	_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-		selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, currentLabel, listWindow(u.view.height, 1), u.view.width, u.view.ColorEnabled(), "reviewer provider", false)
+		selectedDisplay, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, currentLabel, listWindow(u.view.height, filterHeaderRows), u.view.width, u.view.ColorEnabled(), "reviewer provider", true)
 		return nil
 	})
 	if err != nil {

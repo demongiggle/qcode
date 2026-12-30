@@ -25,6 +25,9 @@ func (v *TerminalView) RenderInput(prompt, line string, pos int) {
 		return
 	}
 	v.inputLabel, v.inputText, v.inputPosition = prompt, line, pos
+	if ctrl := v.inputCtrl(); ctrl != nil && ctrl.isMemoDraft(v.activeAgentID()) {
+		display, displayPos = memoInputDisplay(v.redaction, line, pos)
+	}
 	v.inputDisplay, v.inputDisplayPosition = display, displayPos
 	ctrl := v.inputCtrl()
 	pending := ctrl != nil && ctrl.HasPendingTab()

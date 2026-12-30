@@ -139,6 +139,12 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			return nil, false, err
 		}
 		switch key {
+		case selectorResize:
+			width, visible = resizeList(out, len(models), filterHeaderRows)
+			rows = allowModelsSelectorRows(visible)
+			start = selectorStart(current, len(matches), visible, start)
+			renderAllowModelsSelector(out, models, matches, selected, current, start, visible, width, query, color, provider)
+			continue
 		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, false, nil
@@ -205,7 +211,7 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			if query == "" {
 				continue
 			}
-			query = query[:len(query)-1]
+			query = dropLastRune(query)
 			matches = matchingAllowModelIndices(models, query)
 			current, start = 0, 0
 		case string([]byte{ctrlU}):
@@ -213,7 +219,7 @@ func selectAllowModels(in io.Reader, out io.Writer, models []string, initial map
 			matches = matchingAllowModelIndices(models, query)
 			current, start = 0, 0
 		default:
-			if len(key) != 1 || key[0] < 32 || key[0] > 126 {
+			if !printableSelectorKey(key) {
 				continue
 			}
 			query += key
@@ -298,7 +304,7 @@ func (u *UI) chooseAllowProvider(ctx context.Context) {
 		var accepted bool
 		var err error
 		_ = u.inputCtrl().RunRawSelector(func(in *interruptReader) error {
-			label, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, "", listWindow(u.view.height, 1), u.view.width, ColorEnabled(u.view.out), "provider for sub-agent models", false)
+			label, accepted, err = selectOptionWithDisabled(in, u.termView().ThemedSelectorWriter(), labels, disabled, "", listWindow(u.view.height, filterHeaderRows), u.view.width, ColorEnabled(u.view.out), "provider for sub-agent models", true)
 			return nil
 		})
 		if err != nil || !accepted {

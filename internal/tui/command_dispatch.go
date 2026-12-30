@@ -96,7 +96,31 @@ func remoteCommandRestricted(line string) bool {
 		return true
 	}
 	invocation := parseSlashCommand(line)
-	return invocation.spec != nil && invocation.spec.localOnly
+	if invocation.spec == nil {
+		return false
+	}
+	if invocation.spec.localOnly {
+		return true
+	}
+	// Only restrict forms that open a terminal selector. Browser settings
+	// and explicit model, agent and session selections remain available.
+	args := invocation.fields[1:]
+	switch invocation.spec.name {
+	case "/compact", "/todo":
+		return len(args) == 1 && args[0] == "show"
+	case "/model", "/skill", "/tool", "/statusline", "/autoreview", "/resume":
+		return len(args) == 0
+	case "/agent":
+		switch len(args) {
+		case 0:
+			return true
+		case 1:
+			return args[0] == "new" || args[0] == "list" || args[0] == "allow-models"
+		case 2:
+			return args[0] == "close"
+		}
+	}
+	return false
 }
 
 // commandReport handles successful read-only local queries only. Leave

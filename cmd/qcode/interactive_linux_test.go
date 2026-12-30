@@ -369,3 +369,40 @@ func TestInteractiveStartupWarningsRenderAfterRedraw(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInteractiveMemoBrowser(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	dir := filepath.Join(home, ".local", "etc", "qcode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("provider = \"ollama\"\n[providers.ollama]\nmodel = \"first\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	term := startTerminal(t, home, root, "Ask anything...")
+	term.send("/memo\r")
+	term.expect("No memos yet")
+	term.send("a")
+	term.expect("New memo")
+	term.send("\x1b[200~登入\tfirst\r\nsecond\x1b[201~")
+	term.expect("登入    first")
+	if err := pty.Setsize(term.master, &pty.Winsize{Rows: 18, Cols: 48}); err != nil {
+		t.Fatal(err)
+	}
+	term.expect("\x1b[2;17r")
+	term.expect("New memo")
+	term.send("\r")
+	term.expect("Preview")
+	term.send("ve")
+	term.expect("Edit memo")
+	term.send("!\r")
+	term.expect("second!")
+	term.send("p")
+	term.expect("Put and retain")
+	term.send("\r")
+	term.expect("Memo put to prompt and removed.")
+	term.send("\r")
+	term.expect(`accepted "登入\tfirst\nsecond!"`)
+	term.expect("Completed in")
+	term.quit("/quit")
+}

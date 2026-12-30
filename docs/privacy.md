@@ -66,8 +66,10 @@ usable. Sensitive operational paths can therefore still occur in session
 metadata. This is a text-redaction feature, not encryption or a guarantee that
 session files contain no sensitive information.
 
-Live editable input and the dedicated remote-login credential screen remain
-visible so you can compose text and sign in. Submitted history and persisted
+Live editable input and the dedicated remote-login credential screen normally
+remain visible. The [memo browser](memo.md) masks detected values while
+editing and while displaying a draft placed with Put. Memo files keep the
+original text, as does the live composer when you submit that draft. Submitted history and persisted
 draft copies are filtered. Question options are displayed with numbers; a
 submitted number resolves to the original option internally. Browser directory
 approval resolves the original proposed directory on the server.

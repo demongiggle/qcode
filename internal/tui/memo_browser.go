@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"qcode/internal/memo"
 	"qcode/internal/redaction"
@@ -14,236 +15,302 @@ type memoBrowserMode int
 
 const (
 	memoModeList memoBrowserMode = iota
+	memoModeSearch
+	memoModeDetail
+	memoModeEdit
 	memoModeDeleteConfirm
 	memoModeReplaceConfirm
 	memoModePutChoice
 )
 
 type memoBrowser struct {
-	memos    []memo.Memo
-	selected int
-	start    int
-	mode     memoBrowserMode
-	choice   int // selection within confirm/choice modes
+	// Keep originals separate from the terminal-safe strings used by search and rendering.
+	memos                        []memo.Memo
+	display                      []string
+	matches                      []int
+	selected, start, choice, top int
+	mode, back                   memoBrowserMode
+	query, status                string
+	editor                       memoEditor
 }
 
-func (b *memoBrowser) clamp() {
-	if len(b.memos) == 0 {
-		b.selected, b.start, b.choice = 0, 0, 0
-		return
+func (b *memoBrowser) load(items []memo.Memo, policy *redaction.Policy) {
+	b.memos = items
+	b.display = make([]string, len(items))
+	for i, m := range items {
+		b.display[i] = policy.Text(redaction.Terminal, m.Text)
 	}
-	if b.selected < 0 {
-		b.selected = 0
-	}
-	if b.selected >= len(b.memos) {
-		b.selected = len(b.memos) - 1
-	}
-	if b.choice < 0 {
-		b.choice = 0
-	}
+	b.filter()
 }
 
-func (b *memoBrowser) move(delta, visible int) {
-	if len(b.memos) == 0 {
-		return
+func (b *memoBrowser) filter() {
+	b.matches = b.matches[:0]
+	q := strings.ToLower(b.query)
+	for i, text := range b.display {
+		if q == "" || strings.Contains(strings.ToLower(text), q) {
+			b.matches = append(b.matches, i)
+		}
 	}
-	b.selected = (b.selected + delta + len(b.memos)) % len(b.memos)
-	b.start = selectorStart(b.selected, len(b.memos), max(1, visible), b.start)
+	b.selected, b.start, b.top = 0, 0, 0
 }
 
-func (b *memoBrowser) page(direction, visible int) {
-	if len(b.memos) == 0 {
+func (b *memoBrowser) refresh(ctx context.Context, store memoStore, policy *redaction.Policy, id string) {
+	items, err := store.Snapshot(ctx)
+	if err != nil {
+		b.status = "Refresh failed: " + err.Error()
 		return
 	}
-	b.selected, b.start = selectorPage(b.selected, b.start, len(b.memos), max(1, visible), direction)
+	old := b.selected
+	b.load(items, policy)
+	b.selected = max(0, min(old, len(b.matches)-1))
+	for i, index := range b.matches {
+		if b.memos[index].ID == id {
+			b.selected = i
+			break
+		}
+	}
 }
 
 func showMemoBrowser(ctx context.Context, u *UI, store memoStore, in io.Reader, out io.Writer, memos []memo.Memo, width, height int, color, unicodeEnabled bool) (string, error) {
-	width, height = max(1, width), max(2, height)
-	b := &memoBrowser{memos: memos, choice: 1}
+	b := &memoBrowser{}
+	policy := u.view.redaction
+	b.load(memos, policy)
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		renderMemoBrowser(out, b, width, height, color, unicodeEnabled)
+		width, height = commandSize(out, width, height)
+		visible := b.render(out, width, height, color, unicodeEnabled, policy)
 		key, err := readSelectorKey(in)
 		if err != nil {
 			return "", err
 		}
-		visible := max(1, height-1)
-		switch b.mode {
-		case memoModeDeleteConfirm:
-			switch key {
-			case string([]byte{ctrlC}), "\x1b":
-				b.mode = memoModeList
-				b.choice = 1
-			case arrowUpSequence, arrowDownSequence:
-				if b.choice == 0 {
-					b.choice = 1
-				} else {
-					b.choice = 0
-				}
-			case "\r", "\n":
-				if b.choice == 0 {
-					if len(b.memos) == 0 {
-						b.mode = memoModeList
-						continue
-					}
-					id := b.memos[b.selected].ID
-					remaining, err := store.Delete(ctx, id)
-					_ = remaining
-					if err != nil {
-						return "", err
-					}
-					fresh, err := store.Snapshot(ctx)
-					if err != nil {
-						return "", err
-					}
-					b.memos = redactMemos(u, fresh)
-					b.clamp()
-					if b.selected >= len(b.memos) {
-						b.selected = max(0, len(b.memos)-1)
-					}
-					b.start = selectorStart(b.selected, len(b.memos), visible, 0)
-				}
-				b.mode = memoModeList
-				b.choice = 1
-			}
-			continue
-		case memoModeReplaceConfirm:
-			switch key {
-			case string([]byte{ctrlC}), "\x1b":
-				b.mode = memoModeList
-			case arrowUpSequence, arrowDownSequence:
-				if b.choice == 0 {
-					b.choice = 1
-				} else {
-					b.choice = 0
-				}
-			case "\r", "\n":
-				if b.choice == 0 {
-					b.mode = memoModePutChoice
-					b.choice = 0
-				} else {
-					b.mode = memoModeList
-				}
-			}
-			continue
-		case memoModePutChoice:
-			switch key {
-			case string([]byte{ctrlC}), "\x1b":
-				b.mode = memoModeList
-				b.choice = 0
-			case arrowUpSequence:
-				b.choice = (b.choice + 2) % 3
-			case arrowDownSequence:
-				b.choice = (b.choice + 1) % 3
-			case "\r", "\n":
-				switch b.choice {
-				case 0, 1:
-					if len(b.memos) == 0 {
-						b.mode = memoModeList
-						b.choice = 0
-						continue
-					}
-					chosen := b.memos[b.selected]
-					remove := b.choice == 0
-					if err := putMemoToPrompt(u, chosen.Text); err != nil {
-						return "", err
-					}
-					if remove {
-						if _, err := store.Delete(ctx, chosen.ID); err != nil {
-							return "", err
-						}
-					}
-					return putMemoMessage(remove), nil
-				default:
-					b.mode = memoModeList
-					b.choice = 0
-				}
-			}
+		if key == selectorResize {
 			continue
 		}
-
-		switch key {
-		case string([]byte{ctrlC}), "\x1b":
+		if key == string(ctrlC) {
 			return "", nil
-		case "q", "Q":
-			return "", nil
-		case arrowUpSequence:
-			b.move(-1, visible)
-		case arrowDownSequence:
-			b.move(1, visible)
-		case selectorPageUp:
-			b.page(-1, visible)
-		case selectorPageDown:
-			b.page(1, visible)
-		case "\r", "\n", "v", "V":
-			if len(b.memos) == 0 {
-				continue
-			}
-			res, err := showMemoDetail(in, out, b.memos[b.selected], b.selected+1, len(b.memos), width, height, color, unicodeEnabled)
+		}
+		b.status = ""
+		var item memo.Memo
+		if len(b.matches) > 0 {
+			item = b.memos[b.matches[b.selected]]
+		}
+		// A paste is one data event. Never interpret its contents as browser shortcuts.
+		if key == bracketedPasteStart {
+			text, err := readMemoPaste(in)
 			if err != nil {
 				return "", err
 			}
-			if res == memoDetailClose {
+			switch b.mode {
+			case memoModeEdit:
+				b.editor.insert(text)
+			case memoModeSearch:
+				b.query += strings.Join(strings.Fields(text), " ")
+				b.filter()
+			}
+			continue
+		}
+		switch b.mode {
+		case memoModeEdit:
+			b.editKey(ctx, store, policy, key)
+		case memoModeSearch:
+			b.searchKey(key)
+		case memoModeDeleteConfirm, memoModeReplaceConfirm, memoModePutChoice:
+			msg, err := b.confirmKey(ctx, u, store, item, key)
+			if msg != "" || err != nil {
+				return msg, err
+			}
+		default:
+			if b.browseKey(ctx, u, store, item, key, width, visible) {
 				return "", nil
 			}
-		case "a", "A":
-			if err := memoAddFlow(ctx, u, store, b); err != nil {
-				return "", err
-			}
-		case "e", "E":
-			if len(b.memos) == 0 {
-				continue
-			}
-			if err := memoEditFlow(ctx, u, store, b); err != nil {
-				return "", err
-			}
-		case "d", "D", string([]byte{127}), string([]byte{8}):
-			if len(b.memos) == 0 {
-				continue
-			}
-			b.mode = memoModeDeleteConfirm
-			b.choice = 1 // Cancel default
-		case "p", "P":
-			if len(b.memos) == 0 {
-				continue
-			}
-			if currentDraftHasText(u) {
-				b.mode = memoModeReplaceConfirm
-				b.choice = 1 // Cancel default; explicit opt-in to replace
-				continue
-			}
-			b.mode = memoModePutChoice
-			b.choice = 0 // Put and remove default
 		}
 	}
 }
 
+func (b *memoBrowser) editKey(ctx context.Context, store memoStore, policy *redaction.Policy, key string) {
+	switch key {
+	case "\x1b":
+		b.mode = b.back
+	case "\r", "\x13":
+		saved, err := b.editor.save(ctx, store)
+		if err != nil {
+			b.status = err.Error()
+			return
+		}
+		b.mode, b.query, b.status = memoModeList, "", "Memo saved"
+		b.refresh(ctx, store, policy, saved.ID)
+	default:
+		b.editor.key(key)
+	}
+}
+
+func (b *memoBrowser) searchKey(key string) {
+	switch key {
+	case "\x1b":
+		b.query = ""
+		b.mode = memoModeList
+	case "\r", "\n":
+		b.mode = memoModeList
+		return
+	case "\x7f", "\b":
+		b.query = dropLastRune(b.query)
+	case "\x15":
+		b.query = ""
+	default:
+		if !printableSelectorKey(key) {
+			return
+		}
+		b.query += key
+	}
+	b.filter()
+}
+
+func (b *memoBrowser) confirmKey(ctx context.Context, u *UI, store memoStore, item memo.Memo, key string) (string, error) {
+	n := 2
+	if b.mode == memoModePutChoice {
+		n = 3
+	}
+	switch key {
+	case "\x1b":
+		b.mode = b.back
+	case arrowUpSequence, "\x1b[D":
+		b.choice = (b.choice + n - 1) % n
+	case arrowDownSequence, "\x1b[C":
+		b.choice = (b.choice + 1) % n
+	case "\r", "\n":
+		if b.choice == n-1 {
+			b.mode = b.back
+			return "", nil
+		}
+		if b.mode == memoModeReplaceConfirm {
+			b.mode, b.choice = memoModePutChoice, 0
+			return "", nil
+		}
+		if b.mode == memoModePutChoice {
+			remove := b.choice == 0
+			// A failed removal must never overwrite the previous composer draft.
+			if remove {
+				if _, err := store.Delete(ctx, item.ID); err != nil {
+					b.status = err.Error()
+					return "", nil
+				}
+			}
+			if err := putMemoToPrompt(u, item.Text); err != nil {
+				return "", err
+			}
+			return putMemoMessage(remove), nil
+		}
+		if _, err := store.Delete(ctx, item.ID); err != nil {
+			b.status = err.Error()
+			return "", nil
+		}
+		b.mode, b.status = memoModeList, "Memo deleted"
+		b.refresh(ctx, store, u.view.redaction, "")
+	}
+
+	return "", nil
+}
+
+// browseKey returns true when the user closes the browser.
+func (b *memoBrowser) browseKey(ctx context.Context, u *UI, store memoStore, item memo.Memo, key string, width, visible int) bool {
+	switch key {
+	case "q", "Q", "\x1b", "\b", "\x7f":
+		if b.mode == memoModeDetail {
+			b.mode = memoModeList
+			return false
+		}
+		if key == "\x7f" || key == "\b" {
+			if item.ID != "" {
+				b.mode, b.back, b.choice = memoModeDeleteConfirm, memoModeList, 1
+			}
+			return false
+		}
+		if key == "\x1b" && b.query != "" {
+			b.query = ""
+			b.filter()
+			return false
+		}
+		return true
+	case "/":
+		if b.mode == memoModeList {
+			b.mode = memoModeSearch
+		}
+	case "r", "R":
+		if b.mode == memoModeList {
+			b.refresh(ctx, store, u.view.redaction, item.ID)
+		}
+	case "a", "A":
+		if b.mode == memoModeList {
+			b.editor = memoEditor{}
+			b.back, b.mode = b.mode, memoModeEdit
+		}
+	case "e", "E":
+		if item.ID != "" {
+			b.editor = newMemoEditor(item)
+			b.back, b.mode = b.mode, memoModeEdit
+		}
+	case "d", "D", "\x1b[3~":
+		if item.ID != "" {
+			b.back, b.mode, b.choice = b.mode, memoModeDeleteConfirm, 1
+		}
+	case "p", "P":
+		if item.ID != "" {
+			b.back, b.mode, b.choice = b.mode, memoModePutChoice, 0
+			if currentDraftHasText(u) {
+				b.mode, b.choice = memoModeReplaceConfirm, 1
+			}
+		}
+	case "\r", "\n", "v", "V":
+		if item.ID != "" {
+			b.mode, b.top = memoModeDetail, 0
+		}
+	default:
+		if b.mode == memoModeDetail {
+			pager := planPager{lines: memoLines(b.display[b.matches[b.selected]], width), top: b.top}
+			pager.navigate(key, visible)
+			b.top = pager.top
+		} else if n := len(b.matches); n > 0 {
+			switch key {
+			case arrowUpSequence:
+				b.selected = (b.selected + n - 1) % n
+			case arrowDownSequence:
+				b.selected = (b.selected + 1) % n
+			case selectorPageUp:
+				b.selected = max(0, b.selected-visible)
+			case selectorPageDown:
+				b.selected = min(n-1, b.selected+visible)
+			case "g", "\x1b[H":
+				b.selected = 0
+			case "G", "\x1b[F":
+				b.selected = n - 1
+			}
+		}
+	}
+	return false
+}
+
 func currentDraftHasText(u *UI) bool {
 	u.view.mu.Lock()
-	active := u.activeAgent
-	inputText := u.view.inputText
+	active, inputText := u.activeAgent, u.view.inputText
 	u.view.mu.Unlock()
-	if strings.TrimSpace(u.inputController.Draft(active)) != "" {
-		return true
-	}
-	return strings.TrimSpace(inputText) != ""
+	return strings.TrimSpace(u.inputController.Draft(active)) != "" || strings.TrimSpace(inputText) != ""
 }
 
 func putMemoToPrompt(u *UI, text string) error {
 	u.view.mu.Lock()
 	agent := u.activeAgent
 	u.view.mu.Unlock()
-	u.inputController.SetDraft(agent, text)
-	// Show the memo directly instead of folding it into a
-	// "[head ... (hide N characters) ... tail]" placeholder.
+	u.inputController.setMemoDraft(agent, text)
 	if term := u.inputController.Terminal(); term != nil {
 		term.SetExpandedDraft(text)
-		return nil
+		// Populate the fixed frame before EndRawSelector restores it.
+		u.termView().RenderInput(u.currentInputPrompt(), text, utf8.RuneCountInString(text))
+	} else {
+		u.inputController.InjectDraft(text)
 	}
-	u.inputController.InjectDraft(text)
+	u.signalPresentation()
 	return nil
 }
 
@@ -254,224 +321,99 @@ func putMemoMessage(remove bool) string {
 	return "Memo put to prompt and retained."
 }
 
-func renderMemoBrowser(out io.Writer, b *memoBrowser, width, height int, color, unicodeEnabled bool) {
+func memoLines(text string, width int) []string {
+	return panelLines(strings.ReplaceAll(text, "\t", "    "), width)
+}
+
+func (b *memoBrowser) render(out io.Writer, width, height int, color, unicodeEnabled bool, policy *redaction.Policy) int {
 	lines := make([]string, height)
-	lines[0] = fmt.Sprintf("Memos | Position: %d/%d | Newest first", min(b.selected+1, len(b.memos)), len(b.memos))
-	listRows := height - 1
-	if b.mode == memoModeList {
-		if len(b.memos) == 0 {
-			lines[0] = "Memos"
-			setListFooter(out, "a: add", selectorLeaveHint)
-		} else {
-			setListFooter(out, "Enter: view | a: add | e: edit | d: delete | p: put", selectorLeaveHint)
-		}
-	} else {
-		setListFooter(out, "Enter: choose | Up/Down: move", "Esc/Ctrl+C: back")
-		switch b.mode {
-		case memoModeDeleteConfirm:
-			lines[0] = "Delete selected memo?"
-		case memoModeReplaceConfirm:
-			lines[0] = "Replace the current draft with this memo?"
-		case memoModePutChoice:
-			lines[0] = "Put memo in prompt"
-		}
-		listRows--
+	if b.status != "" && height > 1 {
+		height--
+		lines[height] = panelStyle(memoPreview(policy.Text(redaction.Terminal, b.status)), yellow, color)
 	}
-	lines[0] = viewHeading(lines[0], color)
-	if len(b.memos) == 0 {
-		if listRows > 0 {
-			lines[1] = "  No memos yet. Use /memo {text} to save an idea."
-		}
-	} else {
-		if b.start > max(0, len(b.memos)-listRows) {
-			b.start = max(0, len(b.memos)-listRows)
-		}
-		for row := 0; row < listRows && b.start+row < len(b.memos); row++ {
-			idx := b.start + row
-			m := b.memos[idx]
-			marker := "  "
-			if idx == b.selected {
-				marker = "> "
-			}
-			stamp := m.CreatedAt.Local().Format("2006-01-02 15:04")
-			line := marker + stamp + "  " + memoPreview(m.Text)
-			if color && idx == b.selected {
-				line = cyan + bold + line + reset
-			}
-			lines[row+1] = line
-		}
+	if b.mode == memoModeEdit {
+		return b.editor.render(out, lines, width, height, color, unicodeEnabled, policy)
 	}
-	// Choice rows overlay the footer area for confirm/put modes.
-	if b.mode != memoModeList {
-		var options []string
-		switch b.mode {
-		case memoModeDeleteConfirm:
-			options = []string{"Delete", "Cancel"}
-		case memoModeReplaceConfirm:
-			options = []string{"Replace draft", "Cancel"}
-		case memoModePutChoice:
-			options = []string{"Put and remove", "Put and retain", "Cancel"}
+	var item memo.Memo
+	text := ""
+	if len(b.matches) > 0 {
+		idx := b.matches[b.selected]
+		item, text = b.memos[idx], b.display[idx]
+	}
+	visible := 1
+	switch b.mode {
+	case memoModeList, memoModeSearch:
+		actions := "/: search | a: add | Enter: view | e: edit | d: delete | p: put | r: reload"
+		lines[0] = viewHeading(matchSummary("Memos", len(b.matches), len(b.memos)), color)
+		first := 1
+		if b.mode == memoModeSearch || b.query != "" {
+			if b.mode == memoModeSearch {
+				actions = "Enter: apply | Ctrl+U: clear"
+			}
+			lines[min(first, height-1)] = filterLine(policy.Text(redaction.Terminal, b.query), width)
+			first++
 		}
-		optLine := ""
-		for i, opt := range options {
-			marker := "  "
-			label := opt
-			if i == b.choice {
-				marker = "> "
-				if color {
-					label = cyan + bold + opt + reset
+		setListFooter(out, actions, selectorLeaveHint)
+		if len(b.matches) == 0 {
+			if height > first {
+				lines[first] = "No matches."
+				if len(b.memos) == 0 {
+					lines[first] = "No memos yet. Press a to add one."
 				}
 			}
-			if i > 0 {
-				optLine += "   "
+			break
+		}
+		visible = max(1, height-first)
+		if visible >= 4 {
+			visible = min(10, visible/2)
+		}
+		b.start = selectorStart(b.selected, len(b.matches), visible, b.start)
+		for row := 0; row < visible && first+row < height && b.start+row < len(b.matches); row++ {
+			idx := b.matches[b.start+row]
+			stamp := ""
+			if width >= 36 {
+				stamp = b.memos[idx].CreatedAt.Local().Format("2006-01-02 15:04  ")
 			}
-			optLine += marker + label
+			label := stamp + memoPreview(b.display[idx])
+			lines[first+row] = "  " + label
+			if b.start+row == b.selected {
+				lines[first+row] = panelStyle("> "+label, cyan+bold, color)
+			}
 		}
-		lines[height-1] = optLine
-	}
-	renderMemoRows(out, lines, width, unicodeEnabled)
-}
-
-func renderMemoRows(out io.Writer, lines []string, width int, unicodeEnabled bool) {
-	var output strings.Builder
-	for row, line := range lines {
-		fmt.Fprintf(&output, "\x1b[%d;1H\x1b[2K%s\x1b[0m", row+selectorFirstOutputRow(out), truncateDiffLine(line, width, unicodeEnabled))
-	}
-	_, _ = io.WriteString(out, output.String())
-}
-
-type memoDetailResult int
-
-const (
-	memoDetailBack memoDetailResult = iota
-	memoDetailClose
-)
-
-func showMemoDetail(in io.Reader, out io.Writer, m memo.Memo, position, total, width, height int, color, unicodeEnabled bool) (memoDetailResult, error) {
-	pager := newPlanPager(m.Text, width)
-	for {
-		renderMemoDetail(out, pager, position, total, width, height, color, unicodeEnabled)
-		key, err := readSelectorKey(in)
-		if err != nil {
-			return memoDetailBack, err
+		if next := first + visible; next+1 < height {
+			lines[next] = viewHeading("Preview", color)
+			copy(lines[next+1:height], memoLines(text, width))
 		}
-		visible := max(1, height-2)
-		switch key {
-		case string([]byte{ctrlC}), "q", "Q":
-			return memoDetailClose, nil
-		case "\x1b", string([]byte{8}), string([]byte{127}):
-			return memoDetailBack, nil
-		case selectorPageUp:
-			pager.page(-1, visible)
-		case selectorPageDown:
-			pager.page(1, visible)
-		case arrowUpSequence:
-			pager.move(-1, visible)
-		case arrowDownSequence:
-			pager.move(1, visible)
-		case "\x1b[H", "g":
-			pager.home()
-		case "\x1b[F", "G":
-			pager.end(visible)
+	case memoModeDetail:
+		setListFooter(out, "e: edit | d: delete | p: put | PgUp/PgDn: page | q: back", selectorLeaveHint)
+		lines[0] = viewHeading(fmt.Sprintf("Memo %d/%d  Created %s  Updated %s", b.selected+1, len(b.matches), item.CreatedAt.Local().Format("2006-01-02 15:04"), item.UpdatedAt.Local().Format("2006-01-02 15:04")), color)
+		body := memoLines(text, width)
+		visible = max(1, height-1)
+		b.top = min(b.top, max(0, len(body)-visible))
+		copy(lines[1:height], body[b.top:])
+	default:
+		setListFooter(out, "Enter: choose | Up/Down: move", selectorLeaveHint)
+		title, options := "Delete selected memo?", []string{"Delete", "Cancel"}
+		switch b.mode {
+		case memoModeReplaceConfirm:
+			title, options = "Replace current draft?", []string{"Replace draft", "Cancel"}
+		case memoModePutChoice:
+			title, options = "Put memo in prompt", []string{"Put and remove", "Put and retain", "Cancel"}
+		}
+		lines[0] = viewHeading(title, color)
+		first := min(2, max(0, height-len(options)))
+		if first > 1 {
+			lines[1] = memoPreview(text)
+		}
+		offset := max(0, b.choice-(height-first)+1)
+		for i := offset; i < len(options) && first+i-offset < height; i++ {
+			row := first + i - offset
+			lines[row] = "  " + options[i]
+			if b.choice == i {
+				lines[row] = panelStyle("> "+options[i], cyan+bold, color)
+			}
 		}
 	}
-}
-
-func renderMemoDetail(out io.Writer, pager planPager, position, total, width, height int, color, unicodeEnabled bool) {
-	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
-	header := fmt.Sprintf("Memo %d/%d", position, total)
-	visible := max(1, height-2)
-	if pager.maxTop(visible) > 0 {
-		header += fmt.Sprintf(" | Lines %d-%d/%d", pager.top+1, min(len(pager.lines), pager.top+visible), len(pager.lines))
-	}
-	if color {
-		header = viewHeading(header, color)
-	}
-	lines := make([]string, height)
-	if height > 1 {
-		lines[1] = header
-	}
-	for row := 2; row < height; row++ {
-		idx := pager.top + row - 2
-		if idx < len(pager.lines) {
-			lines[row] = pager.lines[idx]
-		}
-	}
-	renderMemoRows(out, lines, width, unicodeEnabled)
-}
-
-// memoAddFlow and memoEditFlow temporarily leave raw-selector mode to reuse
-// the normal line editor (with bracketed-paste multiline support), then
-// re-enter the browser. Empty input cancels.
-func memoAddFlow(ctx context.Context, u *UI, store memoStore, b *memoBrowser) error {
-	text, ok, err := memoPromptForText(u, "", "New memo (empty cancels): ")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-	if _, _, err := store.Add(ctx, text); err != nil {
-		return err
-	}
-	fresh, err := store.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	b.memos = redactMemos(u, fresh)
-	b.selected = 0
-	b.start = 0
-	return nil
-}
-
-func memoEditFlow(ctx context.Context, u *UI, store memoStore, b *memoBrowser) error {
-	if len(b.memos) == 0 {
-		return nil
-	}
-	current := b.memos[b.selected].Text
-	text, ok, err := memoPromptForText(u, current, "Edit memo (empty cancels): ")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-	updated, err := store.Update(ctx, b.memos[b.selected].ID, text)
-	if err != nil {
-		return err
-	}
-	if u.view.redaction != nil {
-		updated.Text = u.view.redaction.Text(redaction.Terminal, updated.Text)
-	}
-	b.memos[b.selected] = updated
-	return nil
-}
-
-func memoPromptForText(u *UI, prefill, prompt string) (string, bool, error) {
-	if u.inputController.Reader() == nil || u.inputController.Terminal() == nil {
-		return "", false, fmt.Errorf("memo editing requires an interactive terminal")
-	}
-	// Leave the modal screen region so the composer is visible for editing.
-	u.inputController.Reader().setRaw(false)
-	u.termView().EndRawSelector()
-	defer func() {
-		u.inputController.Reader().setRaw(true)
-		u.termView().BeginRawSelector()
-	}()
-	if prefill != "" {
-		u.inputController.InjectDraft(prefill)
-	}
-	u.inputController.SetPrompt(yellow + prompt + reset)
-	line, err := u.inputController.ReadLine()
-	u.inputController.SetPrompt(u.currentInputPrompt())
-	if u.inputController.SubmissionKey() == 27 {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if strings.TrimSpace(line) == "" {
-		return "", false, nil
-	}
-	return line, true, nil
+	paintSessionRows(out, lines, width, unicodeEnabled)
+	return visible
 }

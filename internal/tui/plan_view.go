@@ -75,56 +75,62 @@ func (p *planPager) end(visible int) {
 // owns the terminal's raw-mode and screen-region setup.
 func showPlanPager(in io.Reader, out io.Writer, plan string, width, height int, color bool) error {
 	height = max(1, height)
-	pager := newPlanPager(plan, width)
-	return runPlanPager(in, out, pager, width, height, color)
+	return runPlanPager(in, out, func(width int) planPager { return newPlanPager(plan, width) }, width, height, color)
 }
 
 // showTodoPager renders a todo checklist without touching the history writer.
 // The caller owns the terminal's raw-mode and screen-region setup.
 func showTodoPager(in io.Reader, out io.Writer, todo string, width, height int, color bool) error {
 	height = max(1, height)
-	pager := newTodoPager(todo, width)
-	return runPlanPager(in, out, pager, width, height, color)
+	return runPlanPager(in, out, func(width int) planPager { return newTodoPager(todo, width) }, width, height, color)
 }
 
 func showSkillPlanPager(in io.Reader, out io.Writer, draft string, width, height int, color, unicodeEnabled bool) error {
 	height = max(1, height)
-	pager := newSkillPlanPager(draft, width, unicodeEnabled)
-	return runPlanPager(in, out, pager, width, height, color)
+	return runPlanPager(in, out, func(width int) planPager { return newSkillPlanPager(draft, width, unicodeEnabled) }, width, height, color)
 }
 
-func runPlanPager(in io.Reader, out io.Writer, pager planPager, width, height int, color bool) error {
-	render := func() {
-		renderPlanPager(out, pager, width, height, color)
+func (pager *planPager) navigate(key string, visible int) bool {
+	switch key {
+	case selectorPageUp:
+		pager.page(-1, visible)
+	case selectorPageDown:
+		pager.page(1, visible)
+	case arrowUpSequence:
+		pager.move(-1, visible)
+	case arrowDownSequence:
+		pager.move(1, visible)
+	case "\x1b[H", "g", "\x01":
+		pager.home()
+	case "\x1b[F", "G", "\x05":
+		pager.end(visible)
+	default:
+		return false
 	}
-	render()
+	return true
+}
 
+func runPlanPager(in io.Reader, out io.Writer, reflow func(int) planPager, width, height int, color bool) error {
+	var pager planPager
 	for {
+		w, h := commandSize(out, width, height)
+		if width != w || pager.lines == nil {
+			top := pager.top
+			pager = reflow(w)
+			pager.top = top
+		}
+		width, height = w, h
+		pager.top = min(pager.top, pager.maxTop(height-1))
+		renderPlanPager(out, pager, width, height, color)
 		key, err := readSelectorKey(in)
 		if err != nil {
 			return err
 		}
 		switch key {
-		case string([]byte{ctrlC}), "q", "Q", "\x1b":
+		case string(ctrlC), "q", "Q", "\x1b", "\b", "\x7f":
 			return nil
-		case selectorPageUp:
-			pager.page(-1, height-1)
-			render()
-		case selectorPageDown:
-			pager.page(1, height-1)
-			render()
-		case arrowUpSequence:
-			pager.move(-1, height-1)
-			render()
-		case arrowDownSequence:
-			pager.move(1, height-1)
-			render()
-		case "\x1b[H", "g":
-			pager.home()
-			render()
-		case "\x1b[F", "G":
-			pager.end(height - 1)
-			render()
+		default:
+			pager.navigate(key, height-1)
 		}
 	}
 }
@@ -133,7 +139,7 @@ func renderPlanPager(out io.Writer, pager planPager, width, height int, color bo
 	if width < 1 {
 		width = 1
 	}
-	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | q: close", selectorLeaveHint)
+	setListFooter(out, "Up/Down: scroll | PgUp/PgDn: page | Home/End", selectorLeaveHint)
 	header := pager.hint
 	if pager.maxTop(height-1) > 0 {
 		first := pager.top + 1
@@ -178,7 +184,7 @@ func (w planViewWriter) commandView() *TerminalView { return w.ui.termView() }
 func (w planViewWriter) firstOutputRow() int { return max(2, w.start) }
 
 func (w planViewWriter) paintRow(line string) string {
-	return (themeWriter{palette: w.ui.view.OutputTheme(), color: true, width: w.ui.view.width}).paintRow(line)
+	return sessionPickerWriter{w.ui}.paintRow(line)
 }
 
 func (w planViewWriter) Write(data []byte) (int, error) {

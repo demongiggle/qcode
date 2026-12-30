@@ -27,46 +27,81 @@ func selectAgent(in io.Reader, out io.Writer, entries []agentSelectorEntry, curr
 			break
 		}
 	}
-	visible = selectorVisible(len(entries), visible)
-	start := selectorInitialStart(selected, len(entries), visible)
-	rows := renderAgentSelector(out, entries, selected, start, visible, width, color)
+	all := entries
+	query := ""
+	visible = selectorVisible(len(all), visible)
 	for {
+		start := selectorStart(selected, len(entries), visible, 0)
+		rows := renderAgentSelector(out, entries, selected, start, visible, width, color, query)
 		key, err := readSelectorKey(in)
 		if err != nil {
 			return "", false, err
 		}
+		if key == selectorResize {
+			w, h := resetSelector(out)
+			width, visible = w, max(1, (h-4)/(maxAgentKnowledgeLines+1))
+			continue
+		}
+		clearSelector(out, rows)
 		switch key {
 		case "\r", "\n":
-			clearSelector(out, rows)
-			return entries[selected].summary.ID, true, nil
-		case string([]byte{ctrlC}), "\x1b":
-			clearSelector(out, rows)
+			if len(entries) > 0 {
+				return entries[selected].summary.ID, true, nil
+			}
+		case string(ctrlC):
 			return "", false, nil
+		case "\x1b":
+			if query == "" {
+				return "", false, nil
+			}
+			query = ""
 		case arrowUpSequence, arrowDownSequence, selectorPageUp, selectorPageDown:
-			if key == arrowUpSequence {
-				selected = (selected - 1 + len(entries)) % len(entries)
-			} else if key == arrowDownSequence {
+			if len(entries) == 0 {
+				continue
+			}
+			switch key {
+			case arrowUpSequence:
+				selected = (selected + len(entries) - 1) % len(entries)
+			case arrowDownSequence:
 				selected = (selected + 1) % len(entries)
-			} else if key == selectorPageUp {
-				selected, start = selectorPage(selected, start, len(entries), visible, -1)
-			} else {
-				selected, start = selectorPage(selected, start, len(entries), visible, 1)
+			case selectorPageUp:
+				selected = max(0, selected-visible)
+			case selectorPageDown:
+				selected = min(len(entries)-1, selected+visible)
 			}
-			newStart := selectorStart(selected, len(entries), visible, start)
-			if newStart != start {
-				start = newStart
+			continue
+		case "\b", "\x7f":
+			query = dropLastRune(query)
+		case string(ctrlU):
+			query = ""
+		default:
+			if !printableSelectorKey(key) {
+				continue
 			}
-			clearSelector(out, rows)
-			rows = renderAgentSelector(out, entries, selected, start, visible, width, color)
+			query += key
 		}
+		entries = nil
+		needle := strings.ToLower(query)
+		for _, entry := range all {
+			a := entry.summary
+			if strings.Contains(strings.ToLower(a.ID+" "+a.Name+" "+a.Provider+"/"+a.Model+" "+entry.knowledge), needle) {
+				entries = append(entries, entry)
+			}
+		}
+		selected = 0
 	}
 }
 
-func renderAgentSelector(out io.Writer, entries []agentSelectorEntry, selected, start, visible, width int, color bool) int {
-	setListFooter(out, "Enter: switch | Up/Down: move | PgUp/PgDn: page", selectorLeaveHint)
-	printSelectorRow(out, viewHeading(truncateDiffLine(fmt.Sprintf("Agents | Position: %d/%d", selected+1, len(entries)), width, false), color))
+func renderAgentSelector(out io.Writer, entries []agentSelectorEntry, selected, start, visible, width int, color bool, query string) int {
+	setListFooter(out, "Enter: switch | Up/Down: move | PgUp/PgDn: page", filterLeaveHint(query))
+	printSelectorRow(out, viewHeading(truncateDiffLine(fmt.Sprintf("Agents | Position: %d/%d", min(selected+1, len(entries)), len(entries)), width, false), color))
 	printSelectorRow(out, viewHeading(truncateDiffLine(fmt.Sprintf("  %-9s %-18s %-20s %s", "ID", "Name", "Provider/model", "Status"), width, false), color))
-	rows := 2
+	printSelectorRow(out, filterLine(query, width))
+	rows := 3
+	if len(entries) == 0 {
+		printSelectorRow(out, truncateDiffLine("No matching agents", width, false))
+		return rows + 1
+	}
 	end := min(len(entries), start+visible)
 	for index := start; index < end; index++ {
 		block := renderAgentEntry(entries[index], index == selected, width, color)

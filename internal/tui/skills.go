@@ -458,6 +458,12 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 			return nil, nil, nil, false, err
 		}
 		switch key {
+		case selectorResize:
+			width, visible = resizeList(out, len(skills), filterHeaderRows+skillFooterLines)
+			rows = skillSelectorRows(visible)
+			start = selectorStart(current, len(matches), visible, start)
+			renderSkillSelector(out, skills, matches, selected, current, start, visible, width, query, color, unicode, src)
+			continue
 		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, nil, nil, false, nil
@@ -528,7 +534,7 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 			if query == "" {
 				continue
 			}
-			query = query[:len(query)-1]
+			query = dropLastRune(query)
 			matches = matchingSkillIndices(skills, query)
 			current, start = 0, 0
 		case string([]byte{ctrlU}):
@@ -536,7 +542,7 @@ func selectSkills(in io.Reader, out io.Writer, skills []prompt.SkillSummary, ini
 			matches = matchingSkillIndices(skills, query)
 			current, start = 0, 0
 		default:
-			if len(key) != 1 || key[0] < 32 || key[0] > 126 {
+			if !printableSelectorKey(key) {
 				continue
 			}
 			query += key

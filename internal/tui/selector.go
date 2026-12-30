@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"qcode/internal/lineedit"
 )
 
 const (
+	selectorResize    = "<resize>"
 	selectorPageUp    = "\x1b[5~"
 	selectorPageDown  = "\x1b[6~"
 	selectorLeaveHint = "Esc: back | Ctrl+C: close"
@@ -37,9 +39,15 @@ func readSelectorKey(in io.Reader) (string, error) {
 				case lineedit.EnhancedEscape:
 					return "\x1b", nil
 				case lineedit.EnhancedBytes:
-					return string(decoded.Bytes), nil
+					key = string(decoded.Bytes)
 				}
 			}
+		}
+		switch key {
+		case "\x1bOH", "\x1b[1~", "\x1b[7~":
+			return "\x1b[H", nil
+		case "\x1bOF", "\x1b[4~", "\x1b[8~":
+			return "\x1b[F", nil
 		}
 		return key, nil
 	}
@@ -47,7 +55,15 @@ func readSelectorKey(in io.Reader) (string, error) {
 
 func readRawSelectorKey(in io.Reader) (string, error) {
 	var first [1]byte
-	if _, err := io.ReadFull(in, first[:]); err != nil {
+	if r, ok := in.(*interruptReader); ok {
+		n, err := r.read(first[:], r.resize)
+		if err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return selectorResize, nil
+		}
+	} else if _, err := io.ReadFull(in, first[:]); err != nil {
 		return "", err
 	}
 	if first[0] != 27 {
@@ -202,4 +218,49 @@ func clearSelector(out io.Writer, rows int) {
 	for range rows {
 		fmt.Fprint(out, "\x1b[1A\r\x1b[2K")
 	}
+}
+
+func printableSelectorKey(key string) bool {
+	r, size := utf8.DecodeRuneInString(key)
+	return key != "" && size == len(key) && utf8.ValidString(key) && unicode.IsPrint(r)
+}
+
+func dropLastRune(s string) string {
+	_, size := utf8.DecodeLastRuneInString(s)
+	return s[:len(s)-size]
+}
+
+func commandSize(out io.Writer, width, height int) (int, int) {
+	if w, ok := out.(commandViewOutput); ok {
+		v := w.commandView()
+		v.mu.Lock()
+		width, height = v.width, v.CommandViewHeightLocked()
+		v.mu.Unlock()
+	}
+	return max(1, width), max(1, height)
+}
+
+// Relative selectors leave the cursor just below the last row. Re-anchor
+// after terminal reflow instead of moving up by the previous frame height.
+func resetSelector(out io.Writer) (int, int) {
+	width, height := commandSize(out, 80, 24)
+	for i := 0; i < height; i++ {
+		fmt.Fprintf(out, "\x1b[%d;1H\x1b[2K", i+2)
+	}
+	fmt.Fprint(out, "\x1b[2;1H")
+	return width, height
+}
+
+func resizeList(out io.Writer, total, headers int) (width, visible int) {
+	width, height := resetSelector(out)
+	return width, min(total, min(12, max(1, height-headers-1)))
+}
+
+func (w selectorWriter) paintRow(line string) string {
+	if w.view != nil {
+		w.view.mu.Lock()
+		w.width = w.view.width
+		w.view.mu.Unlock()
+	}
+	return w.themeWriter.paintRow(line)
 }

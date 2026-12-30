@@ -81,6 +81,7 @@ type InputController struct {
 
 	stateMu             sync.RWMutex
 	drafts              map[string]string
+	memoDrafts          map[string]bool // Mask drafts placed by /memo until cleared or submitted.
 	images              map[string][]llm.Image
 	questionnaireActive bool
 	panel               *temporaryPanel
@@ -438,11 +439,33 @@ func (c *InputController) SetDraft(id, text string) bool {
 	if c.drafts == nil {
 		c.drafts = make(map[string]string)
 	}
+	if text == "" {
+		delete(c.memoDrafts, id)
+	}
 	if c.drafts[id] == text {
 		return false
 	}
 	c.drafts[id] = text
 	return true
+}
+
+func (c *InputController) setMemoDraft(id, text string) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	if c.memoDrafts == nil {
+		c.memoDrafts = make(map[string]bool)
+	}
+	if c.drafts == nil {
+		c.drafts = make(map[string]string)
+	}
+	c.memoDrafts[id] = true
+	c.drafts[id] = text
+}
+
+func (c *InputController) isMemoDraft(id string) bool {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+	return c.memoDrafts[id]
 }
 
 func (c *InputController) ClearDraft(id string) {
@@ -452,6 +475,7 @@ func (c *InputController) ClearDraft(id string) {
 func (c *InputController) DeleteDraft(id string) {
 	c.stateMu.Lock()
 	delete(c.drafts, id)
+	delete(c.memoDrafts, id)
 	delete(c.images, id)
 	c.stateMu.Unlock()
 }
@@ -469,6 +493,7 @@ func (c *InputController) DraftsSnapshot() map[string]string {
 func (c *InputController) ReplaceDrafts(drafts map[string]string) {
 	c.stateMu.Lock()
 	c.images = nil
+	c.memoDrafts = nil
 	if drafts == nil {
 		c.drafts = make(map[string]string)
 	} else {
@@ -600,9 +625,7 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 	}
 	color := host != nil && host.ColorEnabled()
 	directory := sanitizeDiffLine(policy.Text(redaction.Terminal, proposed), "<ESC>")
-	c.SetPrompt(panelStyle("Directory to grant (", yellow, color) + panelStyle("Enter", bold+cyan, color) + panelStyle(" for "+directory+"): ", yellow, color))
-	line, err := c.ReadLine()
-	c.SetPrompt(inputPrompt)
+	line, err := c.readLocalPrompt(panelStyle("Directory to grant (", yellow, color) + panelStyle("Enter", bold+cyan, color) + panelStyle(" for "+directory+"): ", yellow, color))
 	if c.SubmissionKey() == 27 {
 		return "", false, errQuestionDeferred
 	}
@@ -626,9 +649,7 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 			host.PrintSystemMessage(yellow + bold + "Warning: this grant exposes your home directory or an ancestor containing it." + reset)
 		}
 	}
-	c.SetPrompt(confirmationPrompt("Grant read/write access to "+sanitizeDiffLine(selected, "<ESC>")+" for this session?", color))
-	answer, err := c.ReadLine()
-	c.SetPrompt(inputPrompt)
+	answer, err := c.readLocalPrompt(confirmationPrompt("Grant read/write access to "+sanitizeDiffLine(selected, "<ESC>")+" for this session?", color))
 	if c.SubmissionKey() == 27 {
 		return "", false, errQuestionDeferred
 	}
@@ -640,9 +661,7 @@ func (c *InputController) ApproveDirectory(ctx context.Context, requested, propo
 	}
 	approved := strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
 	if approved && sensitive {
-		c.SetPrompt(panelStyle("Confirm broad home access by typing YES: ", yellow+bold, color))
-		confirmation, confirmErr := c.ReadLine()
-		c.SetPrompt(inputPrompt)
+		confirmation, confirmErr := c.readLocalPrompt(panelStyle("Confirm broad home access by typing YES: ", yellow+bold, color))
 		if c.SubmissionKey() == 27 {
 			return "", false, errQuestionDeferred
 		}
@@ -869,7 +888,11 @@ func (c *InputController) HandlePendingTabSwitch() {
 	host.SwitchRelative(direction)
 	activeID := host.ActiveAgentID()
 	if draft := c.Draft(activeID); draft != "" && !c.HasPendingQuestion(activeID) {
-		c.InjectDraft(draft)
+		if c.terminal != nil && c.isMemoDraft(activeID) {
+			c.terminal.SetExpandedDraft(draft)
+		} else {
+			c.InjectDraft(draft)
+		}
 	}
 }
 

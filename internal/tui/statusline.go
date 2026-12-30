@@ -769,6 +769,12 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 			return nil, false, err
 		}
 		switch key {
+		case selectorResize:
+			width, visible = resizeList(out, len(options), filterHeaderRows)
+			rows = visible + filterHeaderRows
+			start = selectorStart(current, len(matches), visible, start)
+			renderStatuslineSelector(out, statuses, matches, current, start, visible, width, query, color)
+			continue
 		case string([]byte{ctrlC}):
 			clearSelector(out, rows)
 			return nil, false, nil
@@ -826,7 +832,7 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 			if query == "" {
 				continue
 			}
-			query = query[:len(query)-1]
+			query = dropLastRune(query)
 			matches = matchingStatuslineIndices(statuses, query)
 			current, start = 0, 0
 		case string([]byte{ctrlU}):
@@ -834,7 +840,7 @@ func selectStatusline(in io.Reader, out io.Writer, options []statuslineOption, i
 			matches = matchingStatuslineIndices(statuses, query)
 			current, start = 0, 0
 		default:
-			if len(key) != 1 || key[0] < 32 || key[0] > 126 {
+			if !printableSelectorKey(key) {
 				continue
 			}
 			query += key

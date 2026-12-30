@@ -25,6 +25,7 @@ type slashCommand struct {
 }
 
 type helpArgument struct {
+	literal     bool // First token is a subcommand, not an argument placeholder.
 	name        string
 	description string
 }
@@ -38,8 +39,8 @@ func init() {
 		{
 			name: "/autoreview", usage: "/autoreview [on|off|runs [n]]", description: "Toggle automatic code review after main finishes",
 			arguments: []helpArgument{
-				{name: "on|off", description: "Enable or disable autoreview; omit to open the reviewer provider/model picker."},
-				{name: "runs [n]", description: "Show or set the maximum reviewer passes per change (1-10, default 3)."},
+				{literal: true, name: "on|off", description: "Enable or disable autoreview; omit to open the reviewer provider/model picker."},
+				{literal: true, name: "runs [n]", description: "Show or set the maximum reviewer passes per change (1-10, default 3)."},
 			},
 			examples: []string{"/autoreview", "/autoreview on", "/autoreview off", "/autoreview runs 3"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
@@ -50,13 +51,13 @@ func init() {
 		{
 			name: "/agent", usage: "/agent [new [model]|list|switch <id>|rename <id> <name>|cancel <id>|close <id> [--yes]|allow-models [list [provider]|clear [provider|--all]]]", description: "Create and manage extra agents",
 			arguments: []helpArgument{
-				{name: "new [model]", description: "Create an agent with a model ID, or open the model picker when omitted. Use rename to set its display name."},
-				{name: "list", description: "Show agents and their current status."},
-				{name: "switch <id>", description: "Make another agent active."},
-				{name: "rename <id> <name>", description: "Give an agent a new display name."},
-				{name: "cancel <id>", description: "Stop the agent's current work."},
-				{name: "close <id> [--yes]", description: "Close an agent; --yes skips confirmation."},
-				{name: "allow-models [list [provider]|clear [provider|--all]]", description: "Curate which models main may use for sub-agents (role only: smart|balanced|cheap); no thinking picker. Main decides thinking_level at create_agent time."},
+				{literal: true, name: "new [model]", description: "Create an agent with a model ID, or open the model picker when omitted. Use rename to set its display name."},
+				{literal: true, name: "list", description: "Show agents and their current status."},
+				{literal: true, name: "switch <id>", description: "Make another agent active."},
+				{literal: true, name: "rename <id> <name>", description: "Give an agent a new display name."},
+				{literal: true, name: "cancel <id>", description: "Stop the agent's current work."},
+				{literal: true, name: "close <id> [--yes]", description: "Close an agent; --yes skips confirmation."},
+				{literal: true, name: "allow-models [list [provider]|clear [provider|--all]]", description: "Curate which models main may use for sub-agents (role only: smart|balanced|cheap); no thinking picker. Main decides thinking_level at create_agent time."},
 			},
 			examples: []string{"/agent new qwen2.5-coder:7b", "/agent rename agent-1 review", "/agent switch agent-1", "/agent allow-models"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
@@ -92,7 +93,7 @@ func init() {
 		},
 		{
 			name: "/compact", usage: "/compact [show]", description: "Summarize old context to make room for new work",
-			arguments: []helpArgument{{name: "show", description: "Show the compacted context (system + summary + recent tail) in a history-style view for debugging compaction quality."}},
+			arguments: []helpArgument{{literal: true, name: "show", description: "Show the compacted context (system + summary + recent tail) in a history-style view for debugging compaction quality."}},
 			examples:  []string{"/compact", "/compact show"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
 				switch {
@@ -119,9 +120,9 @@ func init() {
 			name: "/dirs", usage: "/dirs [add <path or pattern>|remove <number>|clear]", description: "List or manage this agent's working directories",
 			localOnly: true,
 			arguments: []helpArgument{
-				{name: "add <path or pattern>", description: "Register a directory relative to the active folder or by absolute path. Bare paths and wildcard matches open a preview."},
-				{name: "remove <number> [number...]", description: "Remove one or more numbered directories. The active directory stays registered."},
-				{name: "clear", description: "Keep only the active directory. Sandbox grants stay in effect."},
+				{literal: true, name: "add <path or pattern>", description: "Register a directory relative to the active folder or by absolute path. Bare paths and wildcard matches open a preview."},
+				{literal: true, name: "remove <number> [number...]", description: "Remove one or more numbered directories. The active directory stays registered."},
+				{literal: true, name: "clear", description: "Keep only the active directory. Sandbox grants stay in effect."},
 			},
 			examples: []string{"/dirs", "/dirs add ~/api", "/dirs add ~/abc/de*", "/dirs remove 2", "/dirs remove 2 3", "/dirs clear"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
@@ -137,9 +138,9 @@ func init() {
 		{
 			name: "/export", usage: "/export [pretty|raw|debug]", description: "Export conversation HTML or a JSON debug trace",
 			arguments: []helpArgument{
-				{name: "pretty", description: "Default: agent tabs with completed prompt/response pairs, oldest first."},
-				{name: "raw", description: "Full styled transcript, including tool activity and thinking."},
-				{name: "debug", description: "JSON of model requests, responses and tool results. Review sensitive data before sharing."},
+				{literal: true, name: "pretty", description: "Default: agent tabs with completed prompt/response pairs, oldest first."},
+				{literal: true, name: "raw", description: "Full styled transcript, including tool activity and thinking."},
+				{literal: true, name: "debug", description: "JSON of model requests, responses and tool results. Review sensitive data before sharing."},
 			},
 			examples: []string{"/export", "/export pretty", "/export raw", "/export debug"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
@@ -176,7 +177,7 @@ func init() {
 		},
 		{
 			name: "/interactive", usage: "/interactive [on|off]", description: "Toggle questions during normal agent work",
-			arguments: []helpArgument{{name: "on|off", description: "Enable or disable questions for this agent and save the default for future sessions; omit to show the current setting."}},
+			arguments: []helpArgument{{literal: true, name: "on|off", description: "Enable or disable questions for this agent and save the default for future sessions; omit to show the current setting."}},
 			examples:  []string{"/interactive", "/interactive on", "/interactive off"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
 				u.handleInteractiveCommand(cmd.fields)
@@ -194,7 +195,8 @@ func init() {
 			},
 		},
 		{
-			name: "/memo", usage: "/memo [text]", description: "Save a scratchpad memo or manage saved memos",
+			localOnly: true,
+			name:      "/memo", usage: "/memo [text]", description: "Save a scratchpad memo or manage saved memos",
 			arguments: []helpArgument{
 				{name: "text", description: "Save one memo without disturbing agent work; omit it to open the manage view."},
 			},
@@ -340,8 +342,8 @@ func init() {
 			name: "/statusline", usage: "/statusline [<name> on|off] [hide|show a,b] [show|reset]", description: "Choose status bar segments",
 			arguments: []helpArgument{
 				{name: "name on|off", description: "Show or hide one segment: remote, mode, model, think, ws, ctx, step, tok."},
-				{name: "hide|show a,b", description: "Hide or show several comma-separated segments."},
-				{name: "show|reset", description: "List the current choice or show every segment again."},
+				{literal: true, name: "hide|show a,b", description: "Hide or show several comma-separated segments."},
+				{literal: true, name: "show|reset", description: "List the current choice or show every segment again."},
 			},
 			examples: []string{"/statusline", "/statusline tok off", "/statusline show"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
@@ -350,7 +352,8 @@ func init() {
 			},
 		},
 		{
-			name: "/theme", usage: "/theme", description: "Choose a terminal color theme with a live preview",
+			localOnly: true,
+			name:      "/theme", usage: "/theme", description: "Choose a terminal color theme with a live preview",
 			examples: []string{"/theme"},
 			run: func(u *UI, _ context.Context, cmd commandInvocation) commandResult {
 				if len(cmd.fields) != 1 {
@@ -364,7 +367,7 @@ func init() {
 		{
 			name: "/todo", usage: "/todo show", description: "Review the agent's execution checklist",
 			arguments: []helpArgument{
-				{name: "show", description: "Open the latest todo checklist."},
+				{literal: true, name: "show", description: "Open the latest todo checklist."},
 			},
 			examples: []string{"/todo show"},
 			run: func(u *UI, ctx context.Context, cmd commandInvocation) commandResult {
@@ -454,6 +457,9 @@ func slashSubcommandHints(command slashCommand) []slashSubcommandHint {
 	var hints []slashSubcommandHint
 	seen := make(map[string]struct{})
 	for _, arg := range command.arguments {
+		if !arg.literal {
+			continue
+		}
 		name := strings.TrimSpace(arg.name)
 		if name == "" {
 			continue

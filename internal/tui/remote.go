@@ -576,7 +576,14 @@ func (u *UI) SubmitRemote(actor, line string) error {
 	if remoteCommandRestricted(line) {
 		return fmt.Errorf("that command is restricted to the local terminal")
 	}
-	if parseSlashCommand(line).spec == nil {
+	cmd := parseSlashCommand(line)
+	if len(cmd.fields) == 2 && cmd.fields[0] == "/autoreview" && cmd.fields[1] == "on" {
+		provider, model := u.AutoreviewReviewer()
+		if strings.TrimSpace(provider) == "" || strings.TrimSpace(model) == "" {
+			return fmt.Errorf("choose an autoreview model in the local terminal first")
+		}
+	}
+	if cmd.spec == nil {
 		id := u.inputCtrl().currentHost().ActiveAgentID()
 		_, err := u.SubmitRemotePrompt(actor, session.PromptSubmission{AgentID: id, Prompt: line, Intent: session.IntentQueue})
 		return err
