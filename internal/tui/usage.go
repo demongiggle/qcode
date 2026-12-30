@@ -69,59 +69,6 @@ func compactTokenCount(tokens int) string {
 	return compactTokenUnit(tokens, 1_000_000, "M")
 }
 
-// formatReportedSum renders a session sum with its request coverage. A fully
-// reported sum prints as a bare number; a partially reported sum appends its
-// coverage as "500 (reported for 2/3 requests)". Zero coverage prints as
-// "unavailable" so unreported sides (for example Ollama cache reads, which
-// are never reported) are never shown as a reported zero. An empty session
-// with no requests prints "0".
-func formatReportedSum(sum, reported, requests int) string {
-	if requests == 0 {
-		return "0"
-	}
-	if reported <= 0 {
-		return "unavailable"
-	}
-	if reported < requests {
-		return fmt.Sprintf("%d (reported for %d/%d requests)", sum, reported, requests)
-	}
-	return fmt.Sprintf("%d", sum)
-}
-
-// formatTotalTokens renders the session total, which is the sum of known
-// input and known output components. Coverage names both sides because the
-// total is a partial subtotal when either side is missing.
-func formatTotalTokens(s llm.SessionUsage) string {
-	if s.Requests == 0 {
-		return "0"
-	}
-	if s.InputReported == 0 && s.OutputReported == 0 {
-		return "unavailable"
-	}
-	if s.InputReported == s.Requests && s.OutputReported == s.Requests {
-		return fmt.Sprintf("%d", s.TotalTokens)
-	}
-	return fmt.Sprintf("%d (input reported for %d/%d requests, output reported for %d/%d requests)",
-		s.TotalTokens, s.InputReported, s.Requests, s.OutputReported, s.Requests)
-}
-
-// formatCachedShare renders the paired-sum ratio as a cached input share over
-// the reported subset. It uses only CacheRatio sums (requests with both known
-// input and known cache-read counts) and keeps the reported-subset wording.
-// Zero eligible input or zero eligible requests prints as "unavailable".
-func formatCachedShare(s llm.SessionUsage) string {
-	ratio, ok := s.CacheHitRatio()
-	if !ok {
-		return "unavailable"
-	}
-	percent := fmt.Sprintf("%.1f%%", ratio*100)
-	if s.CacheRatioReadTokens > 0 && percent == "0.0%" {
-		percent = "<0.1%"
-	}
-	return fmt.Sprintf("%s (based on %d/%d requests), %d of %d input tokens cached",
-		percent, s.CacheRatioRequests, s.Requests, s.CacheRatioReadTokens, s.CacheRatioInputTokens)
-}
-
 type usageContextInfo struct {
 	available bool
 	used      int
@@ -199,15 +146,65 @@ func formatGroupedInt(n int) string {
 	return b.String()
 }
 
+const (
+	usageIndent     = "  "
+	usageLabelWidth = 16
+	usageMaxWidth   = 72
+	usageBarWidth   = 10
+)
+
+func usageRow(prefix, name, value string, color bool) string {
+	labelText := prefix + panelStyle(name, bold, color)
+	pad := max(1, usageLabelWidth-visibleWidth(labelText))
+	return usageIndent + labelText + strings.Repeat(" ", pad) + value
+}
+
+func usageCont(value string) string {
+	return strings.Repeat(" ", len(usageIndent)+usageLabelWidth) + value
+}
+
+func wrapPlainWords(text string, limit int) []string {
+	if limit < 8 || visibleWidth(text) <= limit {
+		return []string{text}
+	}
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
+	cur := words[0]
+	for _, w := range words[1:] {
+		if visibleWidth(cur)+1+visibleWidth(w) <= limit {
+			cur += " " + w
+		} else {
+			lines = append(lines, cur)
+			cur = w
+		}
+	}
+	lines = append(lines, cur)
+	return lines
+}
+
+func usageWrappedRows(name, text, style string, color bool) []string {
+	wrapped := wrapPlainWords(text, usageMaxWidth-len(usageIndent)-usageLabelWidth)
+	rows := make([]string, 0, len(wrapped))
+	for i, part := range wrapped {
+		styled := panelStyle(part, style, color)
+		if i == 0 {
+			rows = append(rows, usageRow("", name, styled, color))
+		} else {
+			rows = append(rows, usageCont(styled))
+		}
+	}
+	return rows
+}
+
 func formatUsageBar(pct float64, width int, style string, unicode, color bool) string {
 	if width < 1 {
-		width = 20
+		width = usageBarWidth
 	}
 	clamped := max(0.0, min(100.0, pct))
 	filled := int((clamped*float64(width) + 50.0) / 100.0)
-	if clamped > 0 && filled == 0 {
-		filled = 1
-	}
 	filled = max(0, min(width, filled))
 	on := strings.Repeat(interfaceGlyph(unicode, "▰", "#"), filled)
 	off := strings.Repeat(interfaceGlyph(unicode, "▱", "-"), width-filled)
@@ -271,90 +268,67 @@ func usageSectionHeading(title string, unicode, color bool) string {
 }
 
 func styleReportedSum(sum, reported, requests int, valueStyle string, color bool) string {
-	raw := formatReportedSum(sum, reported, requests)
-	if raw == "unavailable" {
-		return panelStyle(raw, gray, color)
+	if requests == 0 {
+		return panelStyle("0", valueStyle, color)
 	}
-	if requests > 0 && reported < requests {
-		num, rest, _ := strings.Cut(raw, " ")
-		return panelStyle(num, valueStyle, color) + " " + panelStyle(rest, yellow, color)
+	if reported <= 0 {
+		return panelStyle("unavailable", gray, color)
 	}
-	styled := panelStyle(raw, valueStyle, color)
+	num := formatGroupedInt(sum)
+	if reported < requests {
+		return panelStyle(num, valueStyle, color) + " " + panelStyle(fmt.Sprintf("(reported for %d/%d requests)", reported, requests), yellow, color)
+	}
+	styled := panelStyle(num, valueStyle, color)
 	if sum >= 1000 {
 		styled += " " + panelStyle("("+compactTokenCount(sum)+")", gray, color)
 	}
 	return styled
 }
 
-func styleTotalTokens(s llm.SessionUsage, color bool) string {
-	raw := formatTotalTokens(s)
-	if raw == "unavailable" {
-		return panelStyle(raw, gray, color)
+func styleTotalTokenLines(s llm.SessionUsage, color bool) (first, detail string) {
+	if s.Requests == 0 {
+		return panelStyle("0", bold, color), ""
 	}
-	if s.Requests > 0 && (s.InputReported < s.Requests || s.OutputReported < s.Requests) {
-		num, rest, _ := strings.Cut(raw, " ")
-		return panelStyle(num, bold, color) + " " + panelStyle(rest, yellow, color)
+	if s.InputReported == 0 && s.OutputReported == 0 {
+		return panelStyle("unavailable", gray, color), ""
 	}
-	styled := panelStyle(raw, bold, color)
-	if s.TotalTokens >= 1000 {
-		styled += " " + panelStyle("("+compactTokenCount(s.TotalTokens)+")", gray, color)
+	num := formatGroupedInt(s.TotalTokens)
+	if s.InputReported == s.Requests && s.OutputReported == s.Requests {
+		styled := panelStyle(num, bold, color)
+		if s.TotalTokens >= 1000 {
+			styled += " " + panelStyle("("+compactTokenCount(s.TotalTokens)+")", gray, color)
+		}
+		return styled, ""
 	}
-	return styled
+	cov := fmt.Sprintf("input reported for %d/%d, output for %d/%d requests",
+		s.InputReported, s.Requests, s.OutputReported, s.Requests)
+	return panelStyle(num, bold, color), panelStyle(cov, yellow, color)
 }
 
-func styleCachedShare(s llm.SessionUsage, color bool) string {
-	raw := formatCachedShare(s)
-	ratio, ok := s.CacheHitRatio()
-	if !ok {
-		return panelStyle(raw, gray, color)
-	}
-	percent, rest, okCut := strings.Cut(raw, " ")
-	style := cacheShareStyle(ratio)
-	if !okCut {
-		return panelStyle(percent, bold+style, color)
-	}
-	return panelStyle(percent, bold+style, color) + " " + panelStyle(rest, gray, color)
-}
-
-func formatCurrentCacheValue(recent []llm.RequestUsage, s llm.SessionUsage, unicode, color bool) string {
+func formatCurrentCacheLines(recent []llm.RequestUsage, s llm.SessionUsage, unicode, color bool) []string {
 	if len(recent) == 0 {
 		if s.Requests == 0 {
-			return panelStyle("no requests yet", gray, color)
+			return []string{usageRow("", "Current cache", panelStyle("no requests yet", gray, color), color)}
 		}
-		return panelStyle("no recent request in memory", gray, color)
+		return []string{usageRow("", "Current cache", panelStyle("no recent request in memory", gray, color), color)}
 	}
 	sep := panelStyle(interfaceGlyph(unicode, " · ", " | "), gray, color)
 	latest := recent[len(recent)-1]
-	label := panelStyle(fmt.Sprintf("#%d", latest.Index), bold+cyan, color)
+	headParts := []string{panelStyle(fmt.Sprintf("#%d", latest.Index), bold+cyan, color)}
 	if latest.Model != "" {
-		label += " " + panelStyle(sanitizeDiffLine(latest.Model, "<ESC>"), magenta, color)
+		headParts[0] += " " + panelStyle(sanitizeDiffLine(latest.Model, "<ESC>"), magenta, color)
 	}
 	if latest.Failed && latest.Usage.IsAbsent() {
-		return label + sep + panelStyle("failed (no usage)", red+bold, color)
+		headParts = append(headParts, panelStyle("failed (no usage)", red+bold, color))
+		return []string{usageRow("", "Current cache", strings.Join(headParts, sep), color)}
 	}
-	parts := []string{label}
 	in, okIn := latest.Usage.KnownInput()
 	cr, okCr := latest.Usage.KnownCacheRead()
 	cw, okCw := latest.Usage.KnownCacheWrite()
 	if okIn && okCr && in > 0 {
 		ratio := float64(cr) / float64(in)
 		pct := formatPercentOneDecimal(cr, in)
-		parts = append(parts, panelStyle(pct+" cached", bold+cacheShareStyle(ratio), color))
-	}
-	readStyle := gray
-	if okCr && cr > 0 {
-		readStyle = green
-	}
-	writeStyle := gray
-	if okCw && cw > 0 {
-		writeStyle = yellow
-	}
-	parts = append(parts,
-		panelStyle("read=", gray, color)+panelStyle(formatOptionalTokenCount(cr, okCr), readStyle, color),
-		panelStyle("write=", gray, color)+panelStyle(formatOptionalTokenCount(cw, okCw), writeStyle, color),
-	)
-	if uc, okUc := latest.Usage.KnownUncached(); okUc {
-		parts = append(parts, panelStyle("uncached=", gray, color)+panelStyle(fmt.Sprintf("%d", uc), cyan, color))
+		headParts = append(headParts, panelStyle(pct+" cached", bold+cacheShareStyle(ratio), color))
 	}
 	if latest.CacheDiagnostics != nil && latest.CacheDiagnostics.Type != "" {
 		diagStyle := yellow
@@ -364,39 +338,57 @@ func formatCurrentCacheValue(recent []llm.RequestUsage, s llm.SessionUsage, unic
 		case "cache_miss":
 			diagStyle = bold + red
 		}
-		diagText := panelStyle(latest.CacheDiagnostics.Type, diagStyle, color)
-		if latest.CacheDiagnostics.Reason != "" {
-			diagText += " " + panelStyle("("+latest.CacheDiagnostics.Reason+")", yellow, color)
-		}
-		if latest.CacheDiagnostics.ComparisonReusableTokens != nil {
-			diagText += " " + panelStyle(fmt.Sprintf("reusable=%d", *latest.CacheDiagnostics.ComparisonReusableTokens), gray, color)
-		}
-		if latest.CacheDiagnostics.CacheMissedTokens != nil {
-			diagText += " " + panelStyle(fmt.Sprintf("missed=%d", *latest.CacheDiagnostics.CacheMissedTokens), yellow, color)
-		}
-		parts = append(parts, diagText)
+		headParts = append(headParts, panelStyle(latest.CacheDiagnostics.Type, diagStyle, color))
 	}
 	if latest.Failed {
-		parts = append(parts, panelStyle("[failed]", bold+red, color))
+		headParts = append(headParts, panelStyle("[failed]", bold+red, color))
 	}
-	return strings.Join(parts, sep)
+	rows := []string{usageRow("", "Current cache", strings.Join(headParts, sep), color)}
+
+	readStyle, writeStyle := gray, gray
+	if okCr && cr > 0 {
+		readStyle = green
+	}
+	if okCw && cw > 0 {
+		writeStyle = yellow
+	}
+	readVal := formatOptionalGroupedTokenCount(cr, okCr)
+	writeVal := formatOptionalGroupedTokenCount(cw, okCw)
+	counts := []string{
+		panelStyle("read ", gray, color) + panelStyle(readVal, readStyle, color),
+		panelStyle("write ", gray, color) + panelStyle(writeVal, writeStyle, color),
+	}
+	if uc, okUc := latest.Usage.KnownUncached(); okUc {
+		counts = append(counts, panelStyle("uncached ", gray, color)+panelStyle(formatGroupedInt(uc), cyan, color))
+	}
+	rows = append(rows, usageCont(strings.Join(counts, sep)))
+
+	if d := latest.CacheDiagnostics; d != nil {
+		var diagParts []string
+		if d.Reason != "" {
+			diagParts = append(diagParts, panelStyle("reason: ", gray, color)+panelStyle(d.Reason, yellow, color))
+		}
+		if d.ComparisonReusableTokens != nil {
+			diagParts = append(diagParts, panelStyle("reusable ", gray, color)+panelStyle(formatGroupedInt(*d.ComparisonReusableTokens), cyan, color))
+		}
+		if d.CacheMissedTokens != nil {
+			diagParts = append(diagParts, panelStyle("missed ", gray, color)+panelStyle(formatGroupedInt(*d.CacheMissedTokens), yellow, color))
+		}
+		if len(diagParts) > 0 {
+			rows = append(rows, usageCont(strings.Join(diagParts, sep)))
+		}
+	}
+	return rows
 }
 
-func styleComparisonSummary(status llm.CacheComparisonStatus, diag *llm.ResponsesCacheDiagnostics, color bool) string {
-	summary := status.Summary(diag)
-	if summary == "" {
-		return ""
-	}
-	if !color {
-		return summary
-	}
+func comparisonStyle(diag *llm.ResponsesCacheDiagnostics) string {
 	switch {
 	case diag != nil && diag.Type == "cache_hit":
-		return panelStyle(summary, green, true)
+		return green
 	case diag != nil && diag.Type == "cache_miss":
-		return panelStyle(summary, red, true)
+		return red
 	default:
-		return panelStyle(summary, yellow, true)
+		return yellow
 	}
 }
 
@@ -419,13 +411,13 @@ func renderUsageReport(data usageReportData, unicode, color bool) string {
 		reqLabel = fmt.Sprintf("%d requests", s.Requests)
 	}
 	sep := panelStyle(interfaceGlyph(unicode, " · ", " | "), gray, color)
-	header := fmt.Sprintf("Usage for active agent (%s):", reqLabel)
+	header := fmt.Sprintf("Usage for active agent (%s)", reqLabel)
 	if color {
 		icon := ""
 		if unicode {
 			icon = panelStyle("◆ ", cyan, true)
 		}
-		header = icon + panelStyle("Usage for active agent", bold+magenta, true) + " " + panelStyle("("+reqLabel+")", cyan, true) + panelStyle(":", gray, true)
+		header = icon + panelStyle("Usage for active agent", bold+magenta, true) + " " + panelStyle("("+reqLabel+")", cyan, true)
 	} else if unicode {
 		header = "◆ " + header
 	}
@@ -433,43 +425,45 @@ func renderUsageReport(data usageReportData, unicode, color bool) string {
 		header += sep + panelStyle(backend, cyan, color)
 	}
 
-	label := func(name string) string { return panelStyle(name, bold, color) }
 	lines := []string{header}
 
-	// Context section
+	// Context section — solid bar represents remaining context, matching CTX in the status line.
+	lines = append(lines, usageSectionHeading("Context", unicode, color))
 	ctx := data.context
 	if ctx.known && ctx.capacity > 0 {
 		clampedUsed := min(ctx.capacity, max(0, ctx.used))
-		usedPct := float64(clampedUsed) * 100 / float64(ctx.capacity)
 		left := max(0, ctx.capacity-clampedUsed)
-		leftPct := max(0.0, 100.0-usedPct)
+		leftPct := float64(left) * 100 / float64(ctx.capacity)
+		usedPct := max(0.0, 100.0-leftPct)
 		health := contextHealthStyle(leftPct)
 		tilde := ""
 		if ctx.estimated {
 			tilde = "~"
 		}
-		usedPctStr := formatPercentOneDecimal(clampedUsed, ctx.capacity)
 		leftPctStr := fmt.Sprintf("%.1f%%", leftPct)
+		usedPctStr := formatPercentOneDecimal(clampedUsed, ctx.capacity)
+		if clampedUsed == 0 {
+			usedPctStr = "0.0%"
+		} else if usedPct >= 99.95 && clampedUsed < ctx.capacity {
+			usedPctStr = "99.9%"
+		}
+		barValue := formatUsageBar(leftPct, usageBarWidth, health, unicode, color) + "  " +
+			panelStyle(tilde+leftPctStr+" left", bold+health, color) + " " +
+			panelStyle("("+tilde+usedPctStr+" used)", gray, color)
 		lines = append(lines,
-			usageSectionHeading("Context", unicode, color)+"  "+
-				formatUsageBar(usedPct, 16, health, unicode, color)+"  "+
-				panelStyle(tilde+usedPctStr+" used", bold+health, color)+sep+
-				panelStyle(tilde+leftPctStr+" left", gray, color),
-			"  "+label("Used context:")+" "+formatContextTokenAmount(ctx.used, ctx.estimated, health, color)+sep+
-				label("Total context:")+" "+formatContextTokenAmount(ctx.capacity, false, cyan, color)+sep+
-				label("Remaining:")+" "+formatContextTokenAmount(left, ctx.estimated, health, color),
+			usageRow("", "Remaining", barValue, color),
+			usageRow("", "Used context", formatContextTokenAmount(ctx.used, ctx.estimated, health, color), color),
+			usageRow("", "Total context", formatContextTokenAmount(ctx.capacity, false, cyan, color), color),
+			usageRow("", "Left context", formatContextTokenAmount(left, ctx.estimated, health, color), color),
 		)
 	} else if ctx.available {
 		lines = append(lines,
-			usageSectionHeading("Context", unicode, color)+"  "+
-				label("Used context:")+" "+formatContextTokenAmount(ctx.used, ctx.estimated, cyan, color)+sep+
-				label("Total context:")+" "+panelStyle("unavailable", gray, color),
+			usageRow("", "Used context", formatContextTokenAmount(ctx.used, ctx.estimated, cyan, color), color),
+			usageRow("", "Total context", panelStyle("unavailable", gray, color), color),
 		)
 	} else {
 		lines = append(lines,
-			usageSectionHeading("Context", unicode, color)+"  "+
-				label("Used context:")+" "+panelStyle("unavailable", gray, color)+sep+
-				label("Total context:")+" "+panelStyle("unavailable", gray, color),
+			usageRow("", "Used / Total", panelStyle("unavailable", gray, color), color),
 		)
 	}
 
@@ -480,94 +474,98 @@ func renderUsageReport(data usageReportData, unicode, color bool) string {
 		outGlyph = panelStyle("↓ ", green, color)
 		totGlyph = panelStyle("Σ ", magenta, color)
 	}
-	inLine := inGlyph + label("Input tokens:") + " " + styleReportedSum(s.InputTokens, s.InputReported, s.Requests, cyan, color)
-	outLine := outGlyph + label("Output tokens:") + " " + styleReportedSum(s.OutputTokens, s.OutputReported, s.Requests, green, color)
-	totLine := totGlyph + label("Total tokens:") + " " + styleTotalTokens(s, color)
-	partialTokens := s.Requests > 0 && (s.InputReported < s.Requests || s.OutputReported < s.Requests)
-	lines = append(lines, usageSectionHeading("Tokens", unicode, color))
-	if partialTokens {
-		lines = append(lines, "  "+inLine, "  "+outLine, "  "+totLine)
-	} else {
-		lines = append(lines, "  "+inLine+sep+outLine+sep+totLine)
+	totFirst, totDetail := styleTotalTokenLines(s, color)
+	lines = append(lines,
+		usageSectionHeading("Tokens", unicode, color),
+		usageRow(inGlyph, "Input tokens", styleReportedSum(s.InputTokens, s.InputReported, s.Requests, cyan, color), color),
+		usageRow(outGlyph, "Output tokens", styleReportedSum(s.OutputTokens, s.OutputReported, s.Requests, green, color), color),
+		usageRow(totGlyph, "Total tokens", totFirst, color),
+	)
+	if totDetail != "" {
+		lines = append(lines, usageCont(totDetail))
 	}
 
-	// Cache section (current + session)
-	cacheHeading := usageSectionHeading("Cache", unicode, color)
+	// Cache section (session share + current request cache + totals + comparison)
+	lines = append(lines, usageSectionHeading("Cache", unicode, color))
 	if ratio, ok := s.CacheHitRatio(); ok {
 		pct := formatPercentOneDecimal(s.CacheRatioReadTokens, s.CacheRatioInputTokens)
 		style := cacheShareStyle(ratio)
-		cacheHeading += "    " + formatUsageBar(ratio*100, 16, style, unicode, color) + "  " + panelStyle(pct+" cached", bold+style, color)
-	}
-	crLine := label("Cache-read tokens:") + " " + styleReportedSum(s.CacheReadTokens, s.CacheReadReported, s.Requests, green, color)
-	cwLine := label("Cache-write tokens:") + " " + styleReportedSum(s.CacheWriteTokens, s.CacheWriteReported, s.Requests, yellow, color)
-	partialCache := s.Requests > 0 && ((s.CacheReadReported > 0 && s.CacheReadReported < s.Requests) || (s.CacheWriteReported > 0 && s.CacheWriteReported < s.Requests))
-	lines = append(lines,
-		cacheHeading,
-		"  "+label("Current cache:")+" "+formatCurrentCacheValue(data.recent, s, unicode, color),
-		"  "+label("Cached input share (reported subset):")+" "+styleCachedShare(s, color),
-	)
-	if partialCache {
-		lines = append(lines, "  "+crLine, "  "+cwLine)
+		bar := formatUsageBar(ratio*100, usageBarWidth, style, unicode, color)
+		lines = append(lines,
+			usageRow("", "Cached share", bar+"  "+panelStyle(pct, bold+style, color)+" "+panelStyle("(reported subset)", gray, color), color),
+			usageCont(panelStyle(fmt.Sprintf("based on %d/%d requests", s.CacheRatioRequests, s.Requests), gray, color)+
+				sep+panelStyle(fmt.Sprintf("%s / %s input cached", formatGroupedInt(s.CacheRatioReadTokens), formatGroupedInt(s.CacheRatioInputTokens)), gray, color)),
+		)
 	} else {
-		lines = append(lines, "  "+crLine+sep+cwLine)
+		lines = append(lines,
+			usageRow("", "Cached share", panelStyle("unavailable", gray, color)+" "+panelStyle("(reported subset)", gray, color), color),
+		)
 	}
-	if comp := styleComparisonSummary(data.comparisonStatus, data.comparisonDiag, color); comp != "" {
-		lines = append(lines, "  "+label("Last cache comparison:")+" "+comp)
+	lines = append(lines, formatCurrentCacheLines(data.recent, s, unicode, color)...)
+	lines = append(lines,
+		usageRow("", "Cache-read", styleReportedSum(s.CacheReadTokens, s.CacheReadReported, s.Requests, green, color), color),
+		usageRow("", "Cache-write", styleReportedSum(s.CacheWriteTokens, s.CacheWriteReported, s.Requests, yellow, color), color),
+	)
+	if summary := data.comparisonStatus.Summary(data.comparisonDiag); summary != "" {
+		lines = append(lines, usageWrappedRows("Comparison", summary, comparisonStyle(data.comparisonDiag), color)...)
 		if fix := data.comparisonDiag.SuggestedFix(); fix != "" {
-			lines = append(lines, "  "+panelStyle("Cache tip: "+fix, yellow, color))
+			lines = append(lines, usageWrappedRows("Cache tip", fix, yellow, color)...)
 		}
 	}
 
 	// Recent requests section
 	if len(data.recent) > 0 {
-		lines = append(lines, usageSectionHeading(fmt.Sprintf("Recent requests (last %d):", len(data.recent)), unicode, color))
+		lines = append(lines, usageSectionHeading(fmt.Sprintf("Recent requests (last %d)", len(data.recent)), unicode, color))
 		for _, rec := range data.recent {
-			lines = append(lines, "  "+formatRecentRequestRow(rec, color))
+			lines = append(lines, formatRecentRequestLines(rec, unicode, color)...)
 		}
 	}
 
-	// Status & notes
-	missingStyle := gray
+	// Status section
+	missingStyle, failedStyle, legacyStyle := gray, gray, gray
 	if s.Missing > 0 {
 		missingStyle = yellow
 	}
-	failedStyle := gray
 	if s.FailedWithoutUsage > 0 {
 		failedStyle = red
 	}
 	legacy := "no"
-	legacyStyle := gray
 	if s.LegacyUncertain {
 		legacy = "yes (restored totals may mix pre-schema-2 zeros with reported counts)"
 		legacyStyle = yellow
 	}
-	missingField := label("Missing completions:") + " " + panelStyle(fmt.Sprintf("%d", s.Missing), missingStyle, color)
-	failedField := label("Failed requests without usage:") + " " + panelStyle(fmt.Sprintf("%d", s.FailedWithoutUsage), failedStyle, color)
-	legacyField := label("Legacy uncertain totals:") + " " + panelStyle(legacy, legacyStyle, color)
-	lines = append(lines, usageSectionHeading("Status", unicode, color))
-	if s.LegacyUncertain {
-		lines = append(lines, "  "+missingField+sep+failedField, "  "+legacyField)
-	} else {
-		lines = append(lines, "  "+missingField+sep+failedField+sep+legacyField)
-	}
 	lines = append(lines,
-		"  "+panelStyle("Notes: Cached tokens occupy context and are included in input totals.", dim, color),
-		"  "+panelStyle("Unknown means unreported, not zero. Partial subtotals are not bills. Mixed-provider totals are token sums only.", dim, color),
+		usageSectionHeading("Status", unicode, color),
+		usageRow("", "Missing", panelStyle(fmt.Sprintf("%d", s.Missing), missingStyle, color)+" "+panelStyle("completions", gray, color), color),
+		usageRow("", "Failed", panelStyle(fmt.Sprintf("%d", s.FailedWithoutUsage), failedStyle, color)+" "+panelStyle("requests without usage", gray, color), color),
+	)
+	lines = append(lines, usageWrappedRows("Legacy", legacy, legacyStyle, color)...)
+
+	// Notes section
+	lines = append(lines,
+		usageSectionHeading("Notes", unicode, color),
+		usageIndent+panelStyle("Cached tokens occupy context and are included in input totals.", dim, color),
+		usageIndent+panelStyle("Unknown means unreported, not zero. Partial subtotals are not bills.", dim, color),
+		usageIndent+panelStyle("Mixed-provider totals are token sums only.", dim, color),
 	)
 	return strings.Join(lines, "\n")
 }
 
-func formatOptionalTokenCount(value int, ok bool) string {
+func formatOptionalGroupedTokenCount(value int, ok bool) string {
 	if !ok {
 		return "unknown"
 	}
-	return fmt.Sprintf("%d", value)
+	return formatGroupedInt(value)
 }
 
-func formatRecentRequestRow(rec llm.RequestUsage, color bool) string {
-	label := panelStyle(fmt.Sprintf("#%d", rec.Index), bold+cyan, color)
+func formatRecentRequestLines(rec llm.RequestUsage, unicode, color bool) []string {
+	sep := panelStyle(interfaceGlyph(unicode, " · ", " | "), gray, color)
+	head := usageIndent + panelStyle(fmt.Sprintf("#%d", rec.Index), bold+cyan, color)
 	if rec.Model != "" {
-		label += " " + panelStyle(sanitizeDiffLine(rec.Model, "<ESC>"), magenta, color)
+		head += " " + panelStyle(sanitizeDiffLine(rec.Model, "<ESC>"), magenta, color)
+	}
+	if rec.Failed {
+		head += " " + panelStyle("[failed]", bold+red, color)
 	}
 	in, okIn := rec.Usage.KnownInput()
 	cr, okCr := rec.Usage.KnownCacheRead()
@@ -584,16 +582,17 @@ func formatRecentRequestRow(rec llm.RequestUsage, color bool) string {
 		cwStyle = yellow
 	}
 	kv := func(k, v, style string) string {
-		return panelStyle(k+"=", gray, color) + panelStyle(v, style, color)
+		return panelStyle(k+" ", gray, color) + panelStyle(v, style, color)
 	}
 	parts := []string{
-		kv("input", formatOptionalTokenCount(in, okIn), inStyle),
-		kv("cached", formatOptionalTokenCount(cr, okCr), crStyle),
-		kv("cache-write", formatOptionalTokenCount(cw, okCw), cwStyle),
+		kv("input", formatOptionalGroupedTokenCount(in, okIn), inStyle),
+		kv("cached", formatOptionalGroupedTokenCount(cr, okCr), crStyle),
+		kv("write", formatOptionalGroupedTokenCount(cw, okCw), cwStyle),
 	}
 	if uc, okUc := rec.Usage.KnownUncached(); okUc {
-		parts = append(parts, kv("uncached", fmt.Sprintf("%d", uc), cyan))
+		parts = append(parts, kv("uncached", formatGroupedInt(uc), cyan))
 	}
+	rows := []string{head, "      " + strings.Join(parts, sep)}
 	if rec.CacheDiagnostics != nil && rec.CacheDiagnostics.Type != "" {
 		diagStyle := yellow
 		switch rec.CacheDiagnostics.Type {
@@ -602,17 +601,13 @@ func formatRecentRequestRow(rec llm.RequestUsage, color bool) string {
 		case "cache_miss":
 			diagStyle = bold + red
 		}
-		diag := panelStyle(fmt.Sprintf("%q", rec.CacheDiagnostics.Type), diagStyle, color)
+		diag := panelStyle("diag ", gray, color) + panelStyle(fmt.Sprintf("%q", rec.CacheDiagnostics.Type), diagStyle, color)
 		if rec.CacheDiagnostics.Reason != "" {
 			diag += " " + panelStyle(fmt.Sprintf("(%q)", rec.CacheDiagnostics.Reason), yellow, color)
 		}
-		parts = append(parts, panelStyle("diag=", gray, color)+diag)
+		rows = append(rows, "      "+diag)
 	}
-	line := label + panelStyle(": ", gray, color) + strings.Join(parts, panelStyle(", ", gray, color))
-	if rec.Failed {
-		line += " " + panelStyle("[failed]", bold+red, color)
-	}
-	return line
+	return rows
 }
 
 // formatRecentUsage renders up to the last five requests alongside session
@@ -622,10 +617,10 @@ func formatRecentUsage(recent []llm.RequestUsage) string {
 	if len(recent) == 0 {
 		return ""
 	}
-	lines := make([]string, 0, len(recent)+1)
-	lines = append(lines, fmt.Sprintf("  Recent requests (last %d):", len(recent)))
+	lines := make([]string, 0, len(recent)*2+1)
+	lines = append(lines, fmt.Sprintf("Recent requests (last %d)", len(recent)))
 	for _, rec := range recent {
-		lines = append(lines, "    "+formatRecentRequestRow(rec, false))
+		lines = append(lines, formatRecentRequestLines(rec, false, false)...)
 	}
 	return strings.Join(lines, "\n")
 }

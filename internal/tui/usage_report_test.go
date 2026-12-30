@@ -20,15 +20,15 @@ func TestUsageReportExplicitZero(t *testing.T) {
 	}
 	report := formatUsageReport(s)
 	for _, want := range []string{
-		"Input tokens: 0",
-		"Output tokens: 0",
-		"Total tokens: 0",
+		"Input tokens    0",
+		"Output tokens   0",
+		"Total tokens    0",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("report missing %q:\n%s", want, report)
 		}
 	}
-	if strings.Contains(report, "unavailable") && strings.Contains(report, "Input tokens: unavailable") {
+	if strings.Contains(report, "Input tokens    unavailable") {
 		t.Fatalf("explicit zero shown as unavailable:\n%s", report)
 	}
 	label := usageLabelFor(tokenRunner{usage: s}, false)
@@ -45,12 +45,12 @@ func TestUsageReportAllMissing(t *testing.T) {
 	}
 	report := formatUsageReport(s)
 	for _, want := range []string{
-		"Input tokens: unavailable",
-		"Output tokens: unavailable",
-		"Total tokens: unavailable",
-		"Cache-read tokens: unavailable",
-		"Cache-write tokens: unavailable",
-		"Missing completions: 2",
+		"Input tokens    unavailable",
+		"Output tokens   unavailable",
+		"Total tokens    unavailable",
+		"Cache-read      unavailable",
+		"Cache-write     unavailable",
+		"Missing         2 completions",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("report missing %q:\n%s", want, report)
@@ -72,13 +72,14 @@ func TestUsageReportPartialCoverage(t *testing.T) {
 	}
 	report := formatUsageReport(s)
 	for _, want := range []string{
-		"Input tokens: 500 (reported for 2/3 requests)",
-		"Output tokens: 300 (reported for 1/3 requests)",
-		"input reported for 2/3 requests, output reported for 1/3 requests",
-		"Cache-read tokens: 400 (reported for 1/3 requests)",
-		"Cache-write tokens: unavailable",
-		"Cached input share (reported subset): 80.0% (based on 1/3 requests)",
-		"Missing completions: 1",
+		"Input tokens    500 (reported for 2/3 requests)",
+		"Output tokens   300 (reported for 1/3 requests)",
+		"input reported for 2/3, output for 1/3 requests",
+		"Cache-read      400 (reported for 1/3 requests)",
+		"Cache-write     unavailable",
+		"80.0% (reported subset)",
+		"based on 1/3 requests",
+		"Missing         1 completions",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("report missing %q:\n%s", want, report)
@@ -90,7 +91,7 @@ func TestUsageReportPartialCoverage(t *testing.T) {
 		t.Fatalf("partial label missing ?: %q", label)
 	}
 	// Cache-write with zero coverage is unavailable, never zero.
-	if strings.Contains(report, "Cache-write tokens: 0") {
+	if strings.Contains(report, "Cache-write     0") {
 		t.Fatalf("cache-write zero coverage shown as zero:\n%s", report)
 	}
 }
@@ -117,7 +118,7 @@ func TestUsageReportLegacyUncertain(t *testing.T) {
 		t.Fatalf("legacy label missing ?: %q", label)
 	}
 	report := formatUsageReport(s)
-	if !strings.Contains(report, "Legacy uncertain totals: yes") {
+	if !strings.Contains(report, "Legacy          yes") {
 		t.Fatalf("legacy line missing:\n%s", report)
 	}
 }
@@ -131,7 +132,7 @@ func TestUsageReportMixedProvidersAreTokenSums(t *testing.T) {
 		t.Fatalf("mixed sums = %+v", s)
 	}
 	report := formatUsageReport(s)
-	if !strings.Contains(report, "Input tokens: 300") || !strings.Contains(report, "Total tokens: 330") {
+	if !strings.Contains(report, "Input tokens    300") || !strings.Contains(report, "Total tokens    330") {
 		t.Fatalf("mixed report:\n%s", report)
 	}
 }
@@ -142,14 +143,14 @@ func TestUsageReportNoRequests(t *testing.T) {
 	if !strings.Contains(report, "no requests yet") {
 		t.Fatalf("empty header:\n%s", report)
 	}
-	if !strings.Contains(report, "Input tokens: 0") {
+	if !strings.Contains(report, "Input tokens    0") {
 		t.Fatalf("empty input:\n%s", report)
 	}
 	if got := usageLabelFor(tokenRunner{usage: llm.SessionUsage{}}, false); got != "I:0 O:0 T:0" {
 		t.Fatalf("empty label = %q", got)
 	}
 	// Paired ratio with no eligible input is unavailable.
-	if !strings.Contains(report, "Cached input share (reported subset): unavailable") {
+	if !strings.Contains(report, "Cached share    unavailable (reported subset)") {
 		t.Fatalf("empty ratio:\n%s", report)
 	}
 }
@@ -201,7 +202,7 @@ func TestUsageCommandActiveTabSwitching(t *testing.T) {
 	u.runner = tokenRunner{usage: llm.SessionUsage{Requests: 1, InputReported: 1, InputTokens: 900, OutputReported: 1, OutputTokens: 90, TotalTokens: 990}}
 	u.handleUsageCommand([]string{"/usage"})
 	second := output.String()
-	if !strings.Contains(first, "Input tokens: 100") || !strings.Contains(second, "Input tokens: 900") {
+	if !strings.Contains(first, "Input tokens    100") || !strings.Contains(second, "Input tokens    900") {
 		t.Fatalf("tab switch did not change view:\n%s\n---\n%s", first, second)
 	}
 }
@@ -217,7 +218,7 @@ func TestUsageCommandSafeWhileRunning(t *testing.T) {
 		view:        TerminalView{display: newHistoryWriter(&output)},
 	}
 	u.handleUsageCommand([]string{"/usage"})
-	if !strings.Contains(output.String(), "Input tokens: 500") {
+	if !strings.Contains(output.String(), "Input tokens    500") {
 		t.Fatalf("running agent usage missing:\n%s", output.String())
 	}
 	// Read-only: the snapshot is unchanged and no usage error is printed.
@@ -234,14 +235,14 @@ func TestUsageCommandSafeWhileRunning(t *testing.T) {
 func TestUsageReportCachedShareRounding(t *testing.T) {
 	s := llm.SessionUsage{Requests: 3, CacheRatioInputTokens: 3, CacheRatioReadTokens: 1, CacheRatioRequests: 2}
 	report := formatUsageReport(s)
-	if !strings.Contains(report, "Cached input share (reported subset): 33.3% (based on 2/3 requests)") {
+	if !strings.Contains(report, "33.3% (reported subset)") || !strings.Contains(report, "based on 2/3 requests") {
 		t.Fatalf("rounding:\n%s", report)
 	}
 	if strings.Contains(strings.ToLower(report), "hit rate") {
 		t.Fatalf("ratio uses forbidden rate language:\n%s", report)
 	}
 	empty := formatUsageReport(llm.SessionUsage{Requests: 2})
-	if !strings.Contains(empty, "Cached input share (reported subset): unavailable") {
+	if !strings.Contains(empty, "Cached share    unavailable (reported subset)") {
 		t.Fatalf("zero denominator:\n%s", empty)
 	}
 }
@@ -270,9 +271,12 @@ func TestUsageCommandShowsReportedShareAndOutcomes(t *testing.T) {
 	u := UI{runner: diagnosticRunner{tokenRunner: tokenRunner{usage: s}, status: llm.CacheComparisonRequested, diag: &llm.ResponsesCacheDiagnostics{Type: "cache_miss", Reason: "tools_changed"}}, view: TerminalView{display: newHistoryWriter(&out)}}
 	u.handleUsageCommand([]string{"/usage"})
 	for _, want := range []string{
-		"<0.1% (based on 1/3 requests), 1 of 10000 input tokens cached",
-		"Missing completions: 1", "Failed requests without usage: 1",
-		`Last cache comparison: "cache_miss" ("tools_changed")`,
+		"<0.1% (reported subset)",
+		"based on 1/3 requests",
+		"1 / 10,000 input cached",
+		"Missing         1 completions",
+		"Failed          1 requests without usage",
+		`Comparison      "cache_miss" ("tools_changed")`,
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in report:\n%s", want, out.String())
@@ -313,12 +317,19 @@ func TestUsageCommandShowsRollingRecentRequests(t *testing.T) {
 	u.handleUsageCommand([]string{"/usage"})
 	report := out.String()
 	for _, want := range []string{
-		"Recent requests (last 5):",
-		`#3 gpt-6.2-sol: input=4000, cached=0, cache-write=3800, diag="cache_miss" ("tools_changed")`,
-		`#4 gpt-6.2-sol: input=4200, cached=3800, cache-write=unknown, diag="cache_hit"`,
-		`#5 qwen3.6-plus: input=1000, cached=700, cache-write=100, uncached=200`,
-		`#6 gpt-6.2-sol: input=0, cached=0, cache-write=0, uncached=0`,
-		`#7 llama3: input=unknown, cached=unknown, cache-write=unknown [failed]`,
+		"Recent requests (last 5)",
+		"#3 gpt-6.2-sol",
+		"input 4,000 | cached 0 | write 3,800",
+		`diag "cache_miss" ("tools_changed")`,
+		"#4 gpt-6.2-sol",
+		"input 4,200 | cached 3,800 | write unknown",
+		`diag "cache_hit"`,
+		"#5 qwen3.6-plus",
+		"input 1,000 | cached 700 | write 100 | uncached 200",
+		"#6 gpt-6.2-sol",
+		"input 0 | cached 0 | write 0 | uncached 0",
+		"#7 llama3 [failed]",
+		"input unknown | cached unknown | write unknown",
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("missing %q in report:\n%s", want, report)
@@ -345,9 +356,15 @@ func TestUsageCommandComparisonWithNoProviderReport(t *testing.T) {
 		var out bytes.Buffer
 		u := UI{runner: diagnosticRunner{status: tc.status}, view: TerminalView{display: newHistoryWriter(&out)}}
 		u.handleUsageCommand([]string{"/usage"})
-		_, line, found := strings.Cut(out.String(), "Last cache comparison: ")
-		if found != (tc.want != "") || !strings.HasPrefix(line, tc.want) {
-			t.Errorf("status %q: report=%s", tc.status, out.String())
+		hasComp := strings.Contains(out.String(), "Comparison")
+		if hasComp != (tc.want != "") {
+			t.Errorf("status %q: comparison presence=%v want=%v\n%s", tc.status, hasComp, tc.want != "", out.String())
+		}
+		if tc.want != "" {
+			collapsed := strings.Join(strings.Fields(out.String()), " ")
+			if !strings.Contains(collapsed, tc.want) {
+				t.Errorf("status %q: missing %q in report:\n%s", tc.status, tc.want, out.String())
+			}
 		}
 	}
 }
@@ -359,10 +376,10 @@ func TestUsageReportOllamaCacheReadUnavailable(t *testing.T) {
 		OutputReported: 2, OutputTokens: 80, TotalTokens: 480,
 	}
 	report := formatUsageReport(s)
-	if !strings.Contains(report, "Cache-read tokens: unavailable") {
+	if !strings.Contains(report, "Cache-read      unavailable") {
 		t.Fatalf("ollama cache-read:\n%s", report)
 	}
-	if strings.Contains(report, "Cache-read tokens: 0") {
+	if strings.Contains(report, "Cache-read      0") {
 		t.Fatalf("ollama cache-read shown as zero:\n%s", report)
 	}
 }
@@ -440,26 +457,33 @@ func TestUsageReportShowsContextAndCurrentCacheWithColor(t *testing.T) {
 		t.Fatalf("styled and plain text differ:\nstyled=%q\nplain=%q", stripSessionEscapes(styled), plain)
 	}
 	for _, want := range []string{
-		"◆ Usage for active agent (1 request):",
-		"OpenAI / gpt-5.6-luna",
+		"◆ Usage for active agent (1 request) · OpenAI / gpt-5.6-luna",
 		"▸ Context",
-		"~20.0% used · ~80.0% left",
-		"Used context: ~25,600 tokens (25.6K)",
-		"Total context: 128,000 tokens (128K)",
-		"Remaining: ~102,400 tokens (102.4K)",
+		"Remaining       ▰▰▰▰▰▰▰▰▱▱  ~80.0% left (~20.0% used)",
+		"Used context    ~25,600 tokens (25.6K)",
+		"Total context   128,000 tokens (128K)",
+		"Left context    ~102,400 tokens (102.4K)",
 		"▸ Tokens",
-		"Input tokens: 10000 (10K)",
-		"Output tokens: 1200 (1.2K)",
-		"Total tokens: 11200 (11.2K)",
+		"↑ Input tokens  10,000 (10K)",
+		"↓ Output tokens 1,200 (1.2K)",
+		"Σ Total tokens  11,200 (11.2K)",
 		"▸ Cache",
-		"80.0% cached",
-		"Current cache: #1 gpt-5.6-luna · 80.0% cached · read=8000 · write=500 · uncached=1500 · cache_hit reusable=8000",
-		"Cache-read tokens: 8000 (8K)",
-		"Cache-write tokens: 500",
-		`Last cache comparison: "cache_hit"`,
+		"Cached share    ▰▰▰▰▰▰▰▰▱▱  80.0% (reported subset)",
+		"based on 1/1 requests · 8,000 / 10,000 input cached",
+		"Current cache   #1 gpt-5.6-luna · 80.0% cached · cache_hit",
+		"read 8,000 · write 500 · uncached 1,500",
+		"reusable 8,000",
+		"Cache-read      8,000 (8K)",
+		"Cache-write     500",
+		`Comparison      "cache_hit"`,
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("plain report missing %q:\n%s", want, plain)
+		}
+	}
+	for i, line := range strings.Split(plain, "\n") {
+		if visibleWidth(line) > usageMaxWidth {
+			t.Errorf("plain line %d exceeds %d cols (%d): %q", i, usageMaxWidth, visibleWidth(line), line)
 		}
 	}
 	if !strings.Contains(styled, bold+magenta) || !strings.Contains(styled, green) || !strings.Contains(styled, cyan) {
@@ -469,11 +493,31 @@ func TestUsageReportShowsContextAndCurrentCacheWithColor(t *testing.T) {
 		t.Fatalf("report uses forbidden rate language:\n%s", plain)
 	}
 
+	// Verify low remaining context (15% left = 85% used) fills only 2 of 10 cells in red, matching CTX in the status line.
+	lowData := data
+	lowData.context = usageContextInfo{available: true, used: 108800, capacity: 128000, known: true, estimated: true}
+	lowStyled := renderUsageReport(lowData, true, true)
+	lowPlain := stripSessionEscapes(lowStyled)
+	if !strings.Contains(lowPlain, "Remaining       ▰▰▱▱▱▱▱▱▱▱  ~15.0% left (~85.0% used)") {
+		t.Fatalf("low remaining context bar wrong:\n%s", lowPlain)
+	}
+	if !strings.Contains(lowStyled, red+"▰▰"+reset) {
+		t.Fatalf("low remaining context bar should be red: %q", lowStyled)
+	}
+
 	ascii := renderUsageReport(data, false, false)
 	if strings.ContainsAny(ascii, "◆▸▰▱↑↓Σ·") {
 		t.Fatalf("ASCII usage report contained Unicode glyphs:\n%s", ascii)
 	}
-	if !strings.Contains(ascii, "Used context: ~25,600 tokens (25.6K)") || !strings.Contains(ascii, "Total context: 128,000 tokens (128K)") {
+	if !strings.Contains(ascii, "Remaining       ########--  ~80.0% left (~20.0% used)") {
+		t.Fatalf("ASCII context bar wrong:\n%s", ascii)
+	}
+	if !strings.Contains(ascii, "Used context    ~25,600 tokens (25.6K)") || !strings.Contains(ascii, "Total context   128,000 tokens (128K)") {
 		t.Fatalf("ASCII usage report missing context sizes:\n%s", ascii)
+	}
+	for i, line := range strings.Split(ascii, "\n") {
+		if visibleWidth(line) > usageMaxWidth {
+			t.Errorf("ASCII line %d exceeds %d cols (%d): %q", i, usageMaxWidth, visibleWidth(line), line)
+		}
 	}
 }
