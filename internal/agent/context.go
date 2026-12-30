@@ -245,6 +245,7 @@ func (a *Agent) compactWithNotice(ctx context.Context) bool {
 }
 
 type contextStatus struct {
+	used, capacity   int
 	remaining        int
 	known, estimated bool
 }
@@ -255,6 +256,17 @@ func (a *contextBudget) ContextRemaining() (int, bool, bool) {
 		return s.remaining, s.known, s.estimated
 	}
 	return 0, false, false
+}
+
+// ContextUsage reports current used context tokens, total context capacity,
+// whether capacity is known, and whether used tokens are approximate. Safe to
+// read concurrently while the agent is running.
+func (a *contextBudget) ContextUsage() (used, capacity int, known, estimated bool) {
+	if s := a.contextStatus.Load(); s != nil {
+		return s.used, s.capacity, s.known, s.estimated
+	}
+	limit, known := a.ContextCapacity()
+	return 0, limit, known, true
 }
 
 // ContextCapacity reports the model context window in tokens for display
@@ -326,7 +338,7 @@ func (a *contextBudget) publishMeter(messages []llm.Message, used int) {
 	// Every remaining value is approximate: provider output can include
 	// non-replayed reasoning, images have provider-specific costs, and
 	// calibration baselines mix exact input counts with local estimates.
-	state := &contextStatus{known: known, estimated: true}
+	state := &contextStatus{capacity: limit, known: known, estimated: true}
 	if a.contextUsage != nil && !a.prepared.valid && !a.calibration.valid {
 		// Presence-safe: unknown components contribute nothing to the
 		// measured total. Context usage includes cached input already;
@@ -336,8 +348,9 @@ func (a *contextBudget) publishMeter(messages []llm.Message, used int) {
 			used += estimateTokens(messages[a.contextMessages:])
 		}
 	}
+	state.used = max(0, used)
 	if known {
-		remaining := limit - min(limit, max(0, used))
+		remaining := limit - min(limit, state.used)
 		state.remaining = int(float64(remaining) * 100 / float64(limit))
 	}
 	state.remaining = max(0, min(100, state.remaining))

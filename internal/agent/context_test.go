@@ -357,3 +357,19 @@ func TestCompactSendsReducedPayload(t *testing.T) {
 		t.Fatal("retained tail was lost")
 	}
 }
+
+func TestContextUsageReportsUsedAndCapacity(t *testing.T) {
+	a := New(&compactingProvider{}, "test", &skillToolset{}, trace.New(io.Discard, false), io.Discard, 1)
+	a.SetContextWindow(128000)
+	a.contextUsage = &llm.Usage{InputTokens: llm.IntPtr(24000), OutputTokens: llm.IntPtr(1600)}
+	a.contextMessages = len(a.messages)
+	a.publishContext()
+	used, capacity, known, estimated := a.ContextUsage()
+	if !known || !estimated || capacity != 128000 || used != 25600 {
+		t.Fatalf("ContextUsage = (%d, %d, %v, %v), want (25600, 128000, true, true)", used, capacity, known, estimated)
+	}
+	remaining, remKnown, _ := a.ContextRemaining()
+	if !remKnown || remaining != 80 {
+		t.Fatalf("ContextRemaining = (%d, %v), want (80, true)", remaining, remKnown)
+	}
+}

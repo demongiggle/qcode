@@ -10,6 +10,7 @@ import (
 	"qcode/internal/lineedit"
 	"qcode/internal/llm"
 	"qcode/internal/question"
+	"qcode/internal/redaction"
 	"qcode/internal/tools"
 )
 
@@ -256,5 +257,42 @@ func TestQuestionSelectionStaysVisibleWhilePaging(t *testing.T) {
 	c.input.route([]byte("\r"))
 	if got := <-done; got.err != nil || got.answers[0] != "Postgres" {
 		t.Fatalf("selected answer: %+v", got)
+	}
+}
+
+func TestStyledReportPreservesColorsAndRedactsSecrets(t *testing.T) {
+	policy, err := redaction.New(redaction.Config{}, []string{"super-secret-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	styledInput := bold + magenta + "Usage" + reset + "\n" + green + "ok super-secret-token" + reset + "\x1b[2J"
+	redacted := redactStyledText(styledInput, policy)
+	if strings.Contains(redacted, "super-secret-token") || strings.Contains(redacted, "\x1b[2J") {
+		t.Fatalf("redacted report leaked secret or unsafe escape: %q", redacted)
+	}
+	if !strings.Contains(redacted, "[REDACTED]") || !strings.Contains(redacted, magenta) || !strings.Contains(redacted, green) {
+		t.Fatalf("redacted report lost redaction or safe colors: %q", redacted)
+	}
+	c := new(InputController)
+	c.setPanel(&temporaryPanel{mode: reportPanel, title: "Usage", body: redacted, styled: true, hints: "Esc Close"})
+	coloredRows, _, _ := c.panelRows(80, 24, true, true)
+	plainRows, _, _ := c.panelRows(80, 24, true, false)
+	if len(coloredRows) != len(plainRows) {
+		t.Fatalf("row count mismatch: %d vs %d", len(coloredRows), len(plainRows))
+	}
+	hasColor := false
+	for i := range coloredRows {
+		if strings.Contains(plainRows[i], "\x1b") {
+			t.Fatalf("plain report row %d contained escape: %q", i, plainRows[i])
+		}
+		if stripSessionEscapes(coloredRows[i]) != plainRows[i] {
+			t.Fatalf("row %d text mismatch: %q vs %q", i, stripSessionEscapes(coloredRows[i]), plainRows[i])
+		}
+		if strings.Contains(coloredRows[i], green) {
+			hasColor = true
+		}
+	}
+	if !hasColor {
+		t.Fatalf("colored report panel dropped SGR colors: %q", coloredRows)
 	}
 }

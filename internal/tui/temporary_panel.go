@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -32,6 +33,7 @@ type temporaryPanel struct {
 	nav                          int
 	cancelled                    bool
 	localPrompt                  bool
+	styled                       bool
 }
 
 func (c *InputController) setPanel(p *temporaryPanel) {
@@ -54,11 +56,30 @@ func (c *InputController) setPanel(p *temporaryPanel) {
 	}
 }
 
+// redactStyledText runs redaction on plain text so ANSI styles cannot split a
+// secret, strips non-SGR escapes, and restores safe SGR colors on unchanged text.
+func redactStyledText(text string, policy *redaction.Policy) string {
+	history := newHistoryWriter(io.Discard)
+	_, _ = history.Write([]byte(sanitizeSessionText(text, true)))
+	styled := append(history.archive, renderHistoryCells(history.current))
+	plain := make([]string, len(styled))
+	for i, line := range styled {
+		plain[i] = stripSessionEscapes(line)
+	}
+	filtered := strings.Split(policy.Text(redaction.Terminal, strings.Join(plain, "\n")), "\n")
+	for i, line := range filtered {
+		if i < len(styled) {
+			filtered[i] = colorSessionPreviewLine(styled[i], plain[i], line)
+		}
+	}
+	return strings.Join(filtered, "\n")
+}
+
 func (c *InputController) showReport(title, body string) {
 	host := c.currentHost()
 	browsing, anchor := host.SavedViewportState()
-	body = host.Redaction().Text(redaction.Terminal, plainHistoryText(body))
-	c.setPanel(&temporaryPanel{title: title, body: body, hints: "Up/Down Scroll   PgUp/PgDn Page   Home/End   Esc Close"})
+	body = redactStyledText(body, host.Redaction())
+	c.setPanel(&temporaryPanel{title: title, body: body, styled: true, hints: "Up/Down Scroll   PgUp/PgDn Page   Home/End   Esc Close"})
 	defer func() {
 		c.setPanel(nil)
 		host.RestoreViewportState(browsing, anchor)
@@ -185,6 +206,13 @@ func panelLines(text string, width int) []string {
 	return strings.Split(wrapANSI(strings.Join(lines, "\n"), width, ""), "\n")
 }
 
+func styledPanelLines(text string, width int, color bool) []string {
+	if !color {
+		return panelLines(stripSessionEscapes(text), width)
+	}
+	return strings.Split(wrapANSI(sanitizeSessionText(text, true), width, ""), "\n")
+}
+
 func (c *InputController) panelRows(width, height int, unicode, color bool) (rows []string, cy, cx int) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
@@ -200,7 +228,12 @@ func (c *InputController) panelRows(width, height int, unicode, color bool) (row
 		inner -= 4
 		margin = 2
 	}
-	content := panelLines(p.body, inner)
+	var content []string
+	if p.styled {
+		content = styledPanelLines(p.body, inner, color)
+	} else {
+		content = panelLines(p.body, inner)
+	}
 	focus := -1
 	for i, label := range p.choices {
 		marker := "  "
@@ -284,9 +317,12 @@ func (c *InputController) panelRows(width, height int, unicode, color bool) (row
 			hints = selection + " | " + hints
 		}
 	}
-	edge := interfaceGlyph(unicode, "│", "|")
+	edge := panelStyle(interfaceGlyph(unicode, "│", "|"), cyan, color)
 	add := func(text string) {
 		text = truncateDiffLine(text, inner, unicode)
+		if color && strings.Contains(text, "\x1b[") {
+			text += reset
+		}
 		if boxed {
 			text = edge + " " + text + strings.Repeat(" ", max(0, inner-visibleWidth(text))) + " " + edge
 		}

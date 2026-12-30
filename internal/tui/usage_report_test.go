@@ -387,3 +387,93 @@ func TestUsageHelpListsCommand(t *testing.T) {
 		t.Fatalf("help detail missing /usage:\n%s", output.String())
 	}
 }
+
+type contextUsageRunner struct {
+	diagnosticRunner
+	used, capacity   int
+	known, estimated bool
+}
+
+func (r contextUsageRunner) ContextUsage() (int, int, bool, bool) {
+	return r.used, r.capacity, r.known, r.estimated
+}
+
+func TestUsageReportShowsContextAndCurrentCacheWithColor(t *testing.T) {
+	var s llm.SessionUsage
+	u1 := llm.NewUsage(llm.IntPtr(10000), llm.IntPtr(1200), llm.IntPtr(8000), llm.IntPtr(500), llm.IntPtr(1500), nil)
+	s.Add(u1)
+	recent := []llm.RequestUsage{
+		{
+			Index: 1,
+			Model: "gpt-5.6-luna",
+			Usage: u1,
+			CacheDiagnostics: &llm.ResponsesCacheDiagnostics{
+				Type:                     "cache_hit",
+				ComparisonReusableTokens: llm.IntPtr(8000),
+			},
+		},
+	}
+	runner := contextUsageRunner{
+		diagnosticRunner: diagnosticRunner{
+			tokenRunner: tokenRunner{usage: s},
+			status:      llm.CacheComparisonRequested,
+			diag:        &llm.ResponsesCacheDiagnostics{Type: "cache_hit"},
+			recent:      recent,
+		},
+		used:      25600,
+		capacity:  128000,
+		known:     true,
+		estimated: true,
+	}
+	data := usageReportData{
+		session:          runner.SessionUsage(),
+		context:          usageContextFromRunner(runner),
+		comparisonStatus: runner.status,
+		comparisonDiag:   runner.diag,
+		recent:           runner.recent,
+		provider:         "openai",
+		model:            "gpt-5.6-luna",
+	}
+	plain := renderUsageReport(data, true, false)
+	styled := renderUsageReport(data, true, true)
+	if stripSessionEscapes(styled) != plain {
+		t.Fatalf("styled and plain text differ:\nstyled=%q\nplain=%q", stripSessionEscapes(styled), plain)
+	}
+	for _, want := range []string{
+		"◆ Usage for active agent (1 request):",
+		"OpenAI / gpt-5.6-luna",
+		"▸ Context",
+		"~20.0% used · ~80.0% left",
+		"Used context: ~25,600 tokens (25.6K)",
+		"Total context: 128,000 tokens (128K)",
+		"Remaining: ~102,400 tokens (102.4K)",
+		"▸ Tokens",
+		"Input tokens: 10000 (10K)",
+		"Output tokens: 1200 (1.2K)",
+		"Total tokens: 11200 (11.2K)",
+		"▸ Cache",
+		"80.0% cached",
+		"Current cache: #1 gpt-5.6-luna · 80.0% cached · read=8000 · write=500 · uncached=1500 · cache_hit reusable=8000",
+		"Cache-read tokens: 8000 (8K)",
+		"Cache-write tokens: 500",
+		`Last cache comparison: "cache_hit"`,
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("plain report missing %q:\n%s", want, plain)
+		}
+	}
+	if !strings.Contains(styled, bold+magenta) || !strings.Contains(styled, green) || !strings.Contains(styled, cyan) {
+		t.Fatalf("styled report missing semantic colors: %q", styled)
+	}
+	if strings.Contains(strings.ToLower(plain), "hit rate") {
+		t.Fatalf("report uses forbidden rate language:\n%s", plain)
+	}
+
+	ascii := renderUsageReport(data, false, false)
+	if strings.ContainsAny(ascii, "◆▸▰▱↑↓Σ·") {
+		t.Fatalf("ASCII usage report contained Unicode glyphs:\n%s", ascii)
+	}
+	if !strings.Contains(ascii, "Used context: ~25,600 tokens (25.6K)") || !strings.Contains(ascii, "Total context: 128,000 tokens (128K)") {
+		t.Fatalf("ASCII usage report missing context sizes:\n%s", ascii)
+	}
+}
