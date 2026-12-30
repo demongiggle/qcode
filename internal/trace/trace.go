@@ -314,6 +314,12 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 			label = "Shell"
 		}
 		action.StartAction(activity.Action, label, "", activity.SubAction && activity.LastSubAction)
+		// The compact shell label omits the command. Keep it available to
+		// expanded views until EndAction replaces the preview. Verbose
+		// tool spans already publish their own preview.
+		if animated && activity.Action == "shell" {
+			action.SetPreview(l.policy.Text(redaction.Terminal, activity.Start), false)
+		}
 		return s
 	}
 	if animated {

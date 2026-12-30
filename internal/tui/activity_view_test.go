@@ -442,6 +442,33 @@ func TestLiveActionAnimationAndWarnings(t *testing.T) {
 	}
 }
 
+func TestRunningShellDetails(t *testing.T) {
+	u, frame := layoutFixture(t)
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	logger := trace.NewAnimated(u.view.display, false)
+	logger.SetVerbose(false)
+	activity := trace.Activity{
+		Action: "shell", Start: "Running shell command: sleep 30",
+		Completed: "Ran shell command: sleep 30", CompactCompleted: "Shell · sleep",
+	}
+	span := logger.StartActivity(activity)
+	tool := logger.Start("tool", "shell", nil)
+	u.termView().ToggleActivityDetails()
+	if got := plainHistoryText(frame()); !strings.Contains(got, activity.Start) {
+		t.Fatalf("missing command while running: %q", got)
+	}
+	u.termView().ToggleActivityDetails()
+	if got := plainHistoryText(frame()); strings.Contains(got, "sleep 30") {
+		t.Fatalf("command visible after collapse: %q", got)
+	}
+	u.termView().ToggleActivityDetails()
+	tool.End(nil)
+	span.End(nil)
+	if got := activityText(u); strings.Contains(got, activity.Start) || !strings.Contains(got, activity.Completed) {
+		t.Fatalf("completed command should replace preview: %q", got)
+	}
+}
+
 func TestShellGroupAndInlineHint(t *testing.T) {
 	u, frame := layoutFixture(t)
 	u.view.unicode = true
