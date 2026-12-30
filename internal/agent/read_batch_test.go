@@ -125,7 +125,8 @@ func TestReadBatchFieldNotes(t *testing.T) {
 			t.Errorf("unexpected repeated Parallel prefix at %d: %q", i+1, event.Summary)
 		}
 	}
-	for i, want := range []string{"Read alpha.txt", "List .", `Search workspace for "NEEDS_REVIEW"`, "View Image north.png", "View Image south.png", "Read missing.txt"} {
+	rootBase := filepath.Base(root)
+	for i, want := range []string{"Read alpha.txt", "List " + rootBase, `Search ` + rootBase + ` for "NEEDS_REVIEW"`, "View Image north.png", "View Image south.png", "Read missing.txt"} {
 		if got := activities[i+1]; got.Action != calls[i].Name || got.Summary != want {
 			t.Errorf("activity %d = %+v, want %q", i+1, got, want)
 		}
@@ -134,8 +135,8 @@ func TestReadBatchFieldNotes(t *testing.T) {
 	for _, want := range []string{
 		"✓ Parallel (6 calls)",
 		"\n  ├─ Read alpha.txt",
-		"\n  ├─ List .",
-		"\n  ├─ Search workspace for \"NEEDS_REVIEW\"",
+		"\n  ├─ List " + rootBase,
+		"\n  ├─ Search " + rootBase + " for \"NEEDS_REVIEW\"",
 		"\n  ├─ View Image north.png",
 		"\n  ├─ View Image south.png",
 		"\n  └─ ✗ Read missing.txt",

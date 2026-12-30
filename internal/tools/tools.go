@@ -216,6 +216,15 @@ func (r *Registry) Schemas() []llm.Tool {
 	return result
 }
 
+// ToolDisplayName returns a human-readable display name for dynamic tools
+// such as MCP tools whose registered names are hashed.
+func (r *Registry) ToolDisplayName(name string) string {
+	if r.mcp != nil {
+		return r.mcp.DisplayName(name)
+	}
+	return ""
+}
+
 // LoadSkill loads a selected skill body from the configured skill loader.
 // Used during session resume to refresh always-loaded skill bodies from disk.
 func (r *Registry) LoadSkill(name string) (string, error) {

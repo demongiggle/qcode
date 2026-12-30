@@ -64,7 +64,7 @@ func (r *promptRun) tryWriteBatch(ctx context.Context, calls []llm.ToolCall) (to
 		r.identicalToolCalls[fingerprints[i]]++
 		details, activity, span := a.startToolActivity(slot.call, true, i == lastStarted, slot.duration)
 		a.debug.tool(slot.call, slot.result, slot.err)
-		a.endToolActivity(details, activity, span, slot.result, slot.err)
+		a.endToolActivity(slot.call, details, activity, span, slot.result, slot.err, slot.duration)
 		r.finishTool(slot.call, fingerprints[i], slot.result, slot.err, &turn)
 	}
 	if !slots[len(slots)-1].started {

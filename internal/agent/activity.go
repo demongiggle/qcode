@@ -23,6 +23,14 @@ const (
 // telemetry. It intentionally never returns arbitrary arguments or tool
 // content: activities are output-only and may be visible in scrollback.
 func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
+	return toolActivityWithContext(call, parallel, "", activityScope{})
+}
+
+func toolActivityWithDisplayName(call llm.ToolCall, parallel bool, displayName string) trace.Activity {
+	return toolActivityWithContext(call, parallel, displayName, activityScope{})
+}
+
+func toolActivityWithContext(call llm.ToolCall, parallel bool, displayName string, scope activityScope) trace.Activity {
 	path := activityArgument(call.Arguments, "path")
 	name := activityArgument(call.Arguments, "name")
 	agentID := activityArgument(call.Arguments, "agent_id")
@@ -56,13 +64,30 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 	case "edit":
 		return localTool(trace.ActivityWrite, "Editing", "Edited", target(path, "file"))
 	case "list":
+		detail := target(path, ".")
+		if path == "" && len(scope.dirs) >= 2 {
+			detail = activityTarget(formatSearchLocation("", scope))
+		} else if path != "" && (scope.cwd != "" || len(scope.dirs) > 0) {
+			detail = activityTarget(formatSearchLocation(path, scope))
+		}
+		if include := activityArgument(call.Arguments, "include"); include != "" {
+			detail += " " + activityTarget(include)
+		}
 		var opts struct{ Recursive bool }
 		if json.Unmarshal(call.Arguments, &opts) == nil && opts.Recursive {
-			return localTool(trace.ActivityRead, "Listing", "Listed", target(path, "directory")+" recursively")
+			detail += " recursively"
 		}
-		return localTool(trace.ActivityRead, "Listing", "Listed", target(path, "directory"))
+		return localTool(trace.ActivityRead, "Listing", "Listed", detail)
 	case "search":
 		detail := "workspace"
+		if scope.cwd != "" || len(scope.dirs) > 0 {
+			detail = activityTarget(formatSearchLocation(path, scope))
+		} else if path != "" {
+			detail = activityTarget(path)
+		}
+		if include := activityArgument(call.Arguments, "include"); include != "" {
+			detail += " " + quoteActivity(activityTarget(include))
+		}
 		if pattern != "" {
 			detail += " for " + quoteActivity(activityTarget(pattern))
 		}
@@ -81,8 +106,10 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 		if command == "" {
 			return activity("shell", "Running shell command", "Ran shell command", trace.ActivityWrite)
 		}
+		summary := transcript.ShellSummary(source)
 		result := activity("shell", "Running shell command: "+command, "Ran shell command: "+command, trace.ActivityWrite)
-		result.CompactCompleted = transcript.ShellSummary(source)
+		result.CompactStart = summary
+		result.CompactCompleted = summary
 		return result
 	case "view_image":
 		return localTool(trace.ActivityRead, "Viewing", "Viewed", target(path, "image"))
@@ -95,33 +122,93 @@ func toolActivity(call llm.ToolCall, parallel bool) trace.Activity {
 			return activity("ask_questions", fmt.Sprintf("Asking the user (%d questions)", count), fmt.Sprintf("Received %d user answers", count), trace.ActivityAgent)
 		}
 		return activity("ask_questions", "Asking the user", "Received user answers", trace.ActivityAgent)
+	case "propose_plan":
+		title := activityTarget(activityArgument(call.Arguments, "title"))
+		if title != "" {
+			quoted := quoteActivity(title)
+			return activity("propose_plan", "Drafting plan "+quoted, "Proposed plan "+quoted, trace.ActivityAgent)
+		}
+		return activity("propose_plan", "Drafting plan", "Proposed plan", trace.ActivityAgent)
 	case "propose_skill":
-		return activity("propose_skill", "Preparing skill draft", "Saved skill draft for review", trace.ActivityAgent)
+		skillName := activityTarget(name)
+		location := activityTarget(activityArgument(call.Arguments, "location"))
+		start := "Preparing skill draft"
+		completed := "Saved skill draft for review"
+		if skillName != "" {
+			start = "Drafting skill " + skillName
+			completed = "Saved skill draft " + skillName
+			if location != "" {
+				completed += " → " + location
+			}
+		} else if location != "" {
+			completed = "Saved skill draft → " + location
+		}
+		return activity("propose_skill", start, completed, trace.ActivityAgent)
 	case "todo_add":
 		return activity("todo_add", "Adding todo "+target(activityArgument(call.Arguments, "title"), "item"), "Added todo "+target(activityArgument(call.Arguments, "title"), "item"), trace.ActivityAgent)
 	case "todo_update":
-		return activity("todo_update", "Updating todo "+target(activityArgument(call.Arguments, "id"), "item"), "Updated todo "+target(activityArgument(call.Arguments, "id"), "item"), trace.ActivityAgent)
+		id := target(activityArgument(call.Arguments, "id"), "item")
+		status := activityTarget(activityArgument(call.Arguments, "status"))
+		completed := "Updated todo " + id
+		if status != "" {
+			completed += " → " + status
+		}
+		return activity("todo_update", "Updating todo "+id, completed, trace.ActivityAgent)
 	case "todo_done":
 		return activity("todo_done", "Completing todo "+target(activityArgument(call.Arguments, "id"), "item"), "Completed todo "+target(activityArgument(call.Arguments, "id"), "item"), trace.ActivityAgent)
 	case "request_directory_access":
-		return activity("request_directory_access", "Requesting access to "+target(path, "directory"), "Requested access to "+target(path, "directory"), trace.ActivityWrite)
+		dir := target(path, "directory")
+		return activity("request_directory_access", "Requesting access to "+dir, "Granted access to "+dir, trace.ActivityWrite)
 	case "change_directory":
 		return activity("change_directory", "Switching directory to "+target(path, "directory"), "Switched directory to "+target(path, "directory"), trace.ActivityAgent)
 	case "add_working_directory":
-		return activity(call.Name, "Requesting registration of "+target(path, "directory"), "Registered working directory "+target(path, "directory"), trace.ActivityAgent)
+		dir := target(path, "directory")
+		return activity(call.Name, "Registering dir "+dir, "Added working dir "+dir, trace.ActivityAgent)
 	case "list_agents":
 		return activity("list_agents", "Listing agents", "Listed agents", trace.ActivityAgent)
+	case "list_allow_agent_models":
+		role := activityTarget(activityArgument(call.Arguments, "role"))
+		if role != "" {
+			suffix := " (" + role + ")"
+			return activity(call.Name, "Listing agent models"+suffix, "Listed agent models"+suffix, trace.ActivityAgent)
+		}
+		return activity(call.Name, "Listing agent models", "Listed agent models", trace.ActivityAgent)
 	case "search_agent_work":
+		scope := "work"
+		if agentID != "" {
+			scope = activityTarget(agentID) + " work"
+		}
+		if query != "" {
+			detail := scope + " for " + quoteActivity(activityTarget(query))
+			return activity("search_agent_work", "Searching "+detail, "Searched "+detail, trace.ActivityAgent)
+		}
 		return activity("search_agent_work", "Searching agent work history", "Searched agent work history", trace.ActivityAgent)
 	case "consult_agents":
+		ids := consultAgentIDs(call.Arguments)
+		if len(ids) > 0 {
+			label := formatCompactList(ids, 4)
+			return activity("consult_agents", "Consulting "+label, "Consulted "+label, trace.ActivityAgent)
+		}
 		return activity("consult_agents", "Waiting for agent consultations", "Collected agent consultation outcomes", trace.ActivityAgent)
 	case "create_agent":
+		if meta := createAgentMeta(call.Arguments); meta != "" {
+			return activity("create_agent", "Creating agent "+meta, "Created agent "+meta, trace.ActivityAgent)
+		}
 		return activity("create_agent", "Creating agent", "Created agent", trace.ActivityAgent)
 	case "delegate_task":
-		return activity("delegate_task", "Starting background task for "+target(agentID, "agent"), "Background task accepted by "+target(agentID, "agent"), trace.ActivityAgent)
+		id := target(agentID, "agent")
+		return activity("delegate_task", "Delegating to "+id, "Delegated to "+id, trace.ActivityAgent)
 	case "close_agent":
-		return activity("close_agent", "Closing agent "+target(agentID, "agent"), "Closure accepted for "+target(agentID, "agent"), trace.ActivityAgent)
+		id := target(agentID, "agent")
+		return activity("close_agent", "Closing "+id, "Closed "+id, trace.ActivityAgent)
 	default:
+		if displayName != "" {
+			safe := activityTarget(displayName)
+			if strings.HasPrefix(call.Name, "mcp_") {
+				safe = "mcp:" + safe
+			}
+			return activity(call.Name, "Calling "+safe, "Called "+safe, trace.ActivityOther)
+		}
 		return activity(call.Name, "Using "+activityTarget(call.Name), "Used "+activityTarget(call.Name), trace.ActivityOther)
 	}
 }

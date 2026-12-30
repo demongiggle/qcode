@@ -104,7 +104,9 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 		r.recoveryInstruction = fmt.Sprintf(repeatedToolRecoveryTemplate, call.Name, r.identicalToolCalls[fingerprint])
 	}
 	activityDetails, activity, toolSpan := a.startToolActivity(call, false, false, 0)
+	started := time.Now()
 	execution, toolErr := r.invokeTool(ctx, call, fingerprint, turn)
+	elapsed := time.Since(started)
 	// Missing options have their own bounded retry budget. An identical
 	// third attempt must reach the free-text fallback.
 	if errors.Is(toolErr, errQuestionOptions) {
@@ -114,7 +116,7 @@ func (r *promptRun) executeTool(ctx context.Context, call llm.ToolCall, turn *to
 	if toolErr == nil {
 		execution = r.deduplicateSkillResult(call, execution)
 	}
-	a.endToolActivity(activityDetails, activity, toolSpan, execution, toolErr)
+	a.endToolActivity(call, activityDetails, activity, toolSpan, execution, toolErr, elapsed)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -278,7 +280,7 @@ func trustEnvelopeContents(content, origin string) []string {
 func (a *Agent) startToolActivity(call llm.ToolCall, parallel, lastSubAction bool, duration time.Duration) (trace.Activity, *trace.ActivitySpan, *trace.Span) {
 	displayCall := call
 	displayCall.Arguments = a.trace.RedactArguments(call.Arguments)
-	activityDetails := toolActivity(displayCall, parallel)
+	activityDetails := toolActivityWithContext(displayCall, parallel, a.toolDisplayName(call.Name), a.activityScope())
 	activityDetails.LastSubAction = lastSubAction
 	activityDetails.Duration = duration
 	a.progressTask.Suspend()
@@ -328,8 +330,13 @@ func (r *promptRun) recordToolResult(call llm.ToolCall, execution llm.ToolResult
 	r.input.setToolCall("")
 }
 
-func (a *Agent) endToolActivity(activityDetails trace.Activity, activity *trace.ActivitySpan, toolSpan *trace.Span, execution llm.ToolResult, toolErr error) {
+func (a *Agent) endToolActivity(call llm.ToolCall, activityDetails trace.Activity, activity *trace.ActivitySpan, toolSpan *trace.Span, execution llm.ToolResult, toolErr error, duration time.Duration) {
 	toolSpan.End(toolErr)
+	displayCall := call
+	displayCall.Arguments = a.trace.RedactArguments(call.Arguments)
+	if compact := completeToolActivity(activityDetails, displayCall, execution, toolErr, duration); compact != "" {
+		activity.SetCompactCompleted(compact)
+	}
 	if trust.Suspicious(execution.Output) {
 		activity.EndWithUntrustedOutput(toolErr, execution.Output)
 	} else {

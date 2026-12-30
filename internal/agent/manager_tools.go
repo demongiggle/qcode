@@ -42,6 +42,13 @@ func (t *managedToolset) ToolEnabled(name string) bool {
 	return toolEnabled(t.base, name)
 }
 
+func (t *managedToolset) ToolDisplayName(name string) string {
+	if namer, ok := t.base.(interface{ ToolDisplayName(string) string }); ok {
+		return namer.ToolDisplayName(name)
+	}
+	return ""
+}
+
 func (t *managedToolset) LoadSkill(name string) (string, error) {
 	if loader, ok := t.base.(skillBodyLoader); ok {
 		return loader.LoadSkill(name)

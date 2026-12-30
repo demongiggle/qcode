@@ -43,6 +43,17 @@ func (a *Agent) WorkingDirectories() (string, []string) {
 	return "", nil
 }
 
+func (a *Agent) RegisteredDirectories() []string {
+	base := a.tools
+	if managed, ok := base.(*managedToolset); ok {
+		base = managed.base
+	}
+	if reg, ok := base.(interface{ RegisteredDirectories() []string }); ok {
+		return reg.RegisteredDirectories()
+	}
+	return nil
+}
+
 func (a *Agent) ExpandWorkingDirectories(pattern string) ([]string, error) {
 	if settings := a.directorySettings(); settings != nil {
 		return settings.ExpandWorkingDirectories(pattern)

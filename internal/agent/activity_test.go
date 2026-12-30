@@ -29,7 +29,7 @@ func TestToolActivityUsesAllowlistedSummaries(t *testing.T) {
 		{"web search", activityCall("web_search", `{"query":"Go context compaction"}`), `Searching web for "Go context compaction"`, `Searched web for "Go context compaction"`, trace.ActivityRead},
 		{"fetch", activityCall("web_fetch", `{"url":"https://example.test/path?token=secret#fragment"}`), "Fetching example.test", "Fetched example.test", trace.ActivityRead},
 		{"create agent", activityCall("create_agent", `{}`), "Creating agent", "Created agent", trace.ActivityAgent},
-		{"delegate", activityCall("delegate_task", `{"agent_id":"agent-2","prompt":"secret task"}`), "Starting background task for agent-2", "Background task accepted by agent-2", trace.ActivityAgent},
+		{"delegate", activityCall("delegate_task", `{"agent_id":"agent-2","prompt":"secret task"}`), "Delegating to agent-2", "Delegated to agent-2", trace.ActivityAgent},
 		{"shell", activityCall("shell", `{"command":"echo secret"}`), "Running shell command: echo secret", "Ran shell command: echo secret", trace.ActivityWrite},
 	}
 	for _, tc := range tests {

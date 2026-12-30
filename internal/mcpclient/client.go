@@ -26,6 +26,7 @@ type ServerConfig struct {
 }
 type entry struct {
 	schema   llm.Tool
+	server   string
 	original string
 	session  *mcp.ClientSession
 }
@@ -133,7 +134,7 @@ func (m *Manager) refresh(ctx context.Context, server string, session *mcp.Clien
 			}
 			sum := sha256.Sum256([]byte(server + "\x00" + tool.Name))
 			name := fmt.Sprintf("mcp_%x", sum[:16])
-			next[name] = entry{schema: llm.Tool{Name: name, Description: fmt.Sprintf("MCP server %s, tool %s: %s", server, tool.Name, tool.Description), Parameters: schema}, original: tool.Name, session: session}
+			next[name] = entry{schema: llm.Tool{Name: name, Description: fmt.Sprintf("MCP server %s, tool %s: %s", server, tool.Name, tool.Description), Parameters: schema}, server: server, original: tool.Name, session: session}
 		}
 		cursor = result.NextCursor
 		if cursor == "" {
@@ -168,6 +169,20 @@ func (m *Manager) Schemas() []llm.Tool {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// DisplayName returns a human-readable "server/tool" label for an MCP tool name.
+func (m *Manager) DisplayName(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	e, ok := m.entries[name]
+	if !ok {
+		return ""
+	}
+	if e.server != "" && e.original != "" {
+		return e.server + "/" + e.original
+	}
+	return e.original
 }
 func (m *Manager) Execute(ctx context.Context, name string, args json.RawMessage) (llm.ToolResult, bool, error) {
 	m.mu.RLock()

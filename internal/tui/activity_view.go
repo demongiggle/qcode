@@ -268,16 +268,23 @@ func (d *agentDisplay) projectLocked(raw historySnapshot, details bool, width in
 				commands = nil
 			}
 			if list, ok := strings.CutPrefix(label, "Shell · "); ok {
-				for _, name := range strings.Split(list, ", ") {
-					if !slices.Contains(commands, name) && len(commands) < 5 {
+				cmdList, meta, hasMeta := strings.Cut(list, " · ")
+				hadCommands := len(commands)
+				for _, name := range strings.Split(cmdList, ", ") {
+					if name != "" && !slices.Contains(commands, name) && len(commands) < 5 {
 						commands = append(commands, name)
 					}
 				}
-			}
-			if len(commands) == 5 {
-				commands[4] = "…"
-			}
-			if len(commands) > 0 {
+				if len(commands) == 5 {
+					commands[4] = "…"
+				}
+				if len(commands) > 0 {
+					label = "Shell · " + strings.Join(commands, ", ")
+					if hasMeta && meta != "" && hadCommands == 0 {
+						label += " · " + meta
+					}
+				}
+			} else if len(commands) > 0 {
 				label = "Shell · " + strings.Join(commands, ", ")
 			}
 		}
@@ -496,16 +503,39 @@ func parallelActivityTarget(operation, label string) (string, string) {
 // Prefer complete targets. Only clip a target if even the first one cannot fit.
 func parallelActivityLabel(prefix string, targets []string, width int, unicode bool) string {
 	ellipsis := interfaceGlyph(unicode, "…", "...")
-	for n := min(len(targets), maxParallelTargets); n > 0; n-- {
-		label := prefix + strings.Join(targets[:n], ", ")
-		if n < len(targets) {
+	display := targets
+	if len(targets) > 1 {
+		display = make([]string, 0, len(targets))
+		for _, target := range targets {
+			name := stripTargetMetadata(target)
+			if !slices.Contains(display, name) {
+				display = append(display, name)
+			}
+		}
+	}
+	for n := min(len(display), maxParallelTargets); n > 0; n-- {
+		label := prefix + strings.Join(display[:n], ", ")
+		if n < len(display) {
 			label += ", " + ellipsis
 		}
 		if width <= 0 || visibleWidth(label) <= width {
 			return label
 		}
 	}
-	return truncateDiffLine(prefix+targets[0]+ellipsis, width, unicode)
+	return truncateDiffLine(prefix+display[0]+ellipsis, width, unicode)
+}
+
+func stripTargetMetadata(target string) string {
+	if head, _, ok := strings.Cut(target, " · "); ok {
+		target = head
+	}
+	if idx := strings.Index(target, " (+"); idx > 0 && strings.HasSuffix(target, ")") {
+		target = target[:idx]
+	}
+	if strings.HasSuffix(target, " [anchors]") {
+		target = strings.TrimSuffix(target, " [anchors]")
+	}
+	return target
 }
 
 // Keep the marker distinct from the assistant's filled Markdown bullet.

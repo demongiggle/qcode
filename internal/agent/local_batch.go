@@ -116,21 +116,28 @@ func (slots batchSlots) dispatch(ctx context.Context, input *taskInput, turn *to
 
 func (a *Agent) recordBatch(slots batchSlots, batchDuration time.Duration, category trace.ActivityCategory) {
 	batchLabel := fmt.Sprintf("Parallel (%d calls)", len(slots))
-	a.progressTask.Suspend()
-	parent := a.trace.StartActivity(trace.Activity{
-		Action:    "parallel",
-		Start:     batchLabel,
-		Completed: batchLabel,
-		Category:  category,
-		Duration:  batchDuration,
-	})
-	parent.End(nil)
-	batchOK := true
+	failed := 0
 	for _, slot := range slots {
 		if !slot.started || slot.err != nil {
-			batchOK = false
-			break
+			failed++
 		}
 	}
-	a.recordActivity(session.WorkActivity{Action: "parallel", Summary: batchLabel, Success: batchOK})
+	compact := batchLabel
+	if batchDuration >= 100*time.Millisecond {
+		compact += " · " + formatCompactDuration(batchDuration)
+	}
+	if failed > 0 {
+		compact += fmt.Sprintf(" · %d failed", failed)
+	}
+	a.progressTask.Suspend()
+	parent := a.trace.StartActivity(trace.Activity{
+		Action:           "parallel",
+		Start:            batchLabel,
+		Completed:        batchLabel,
+		CompactCompleted: compact,
+		Category:         category,
+		Duration:         batchDuration,
+	})
+	parent.End(nil)
+	a.recordActivity(session.WorkActivity{Action: "parallel", Summary: batchLabel, Success: failed == 0})
 }

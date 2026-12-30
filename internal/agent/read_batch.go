@@ -169,6 +169,11 @@ func (r *promptRun) executeReadBatch(ctx context.Context, b *readBatch) (toolTur
 		a.debug.tool(slot.call, slot.result, slot.err)
 		details, activity, span := a.startToolActivity(slot.call, true, i == len(b.slots)-1, slot.duration)
 		span.End(slot.err)
+		displayCall := slot.call
+		displayCall.Arguments = a.trace.RedactArguments(slot.call.Arguments)
+		if compact := completeToolActivity(details, displayCall, slot.result, slot.err, slot.duration); compact != "" {
+			activity.SetCompactCompleted(compact)
+		}
 		if slot.suspicious {
 			a.noteSuspicious("tool:"+slot.call.Name, slot.text)
 			activity.EndWithUntrustedOutput(slot.err, slot.result.Output)

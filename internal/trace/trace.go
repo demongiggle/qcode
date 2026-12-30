@@ -87,6 +87,7 @@ const (
 type Activity struct {
 	Action           string
 	Start            string
+	CompactStart     string
 	Completed        string
 	CompactCompleted string
 	Category         ActivityCategory
@@ -310,7 +311,9 @@ func (l *Logger) StartActivity(activity Activity) *ActivitySpan {
 	}
 	if action, ok := out.(transcript.ActionWriter); ok {
 		label := activity.Start
-		if activity.Action == "shell" {
+		if activity.CompactStart != "" {
+			label = activity.CompactStart
+		} else if activity.Action == "shell" {
 			label = "Shell"
 		}
 		action.StartAction(activity.Action, label, "", activity.SubAction && activity.LastSubAction)
@@ -404,6 +407,17 @@ func (s *Span) stopAnimation() {
 	<-s.done
 }
 
+// SetCompactCompleted updates the compact clean-view label used when the
+// activity ends. It must be called before End / EndWithOutput.
+func (s *ActivitySpan) SetCompactCompleted(label string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.activity.CompactCompleted = label
+	s.mu.Unlock()
+}
+
 // End finalizes an activity as a persistent terminal-history event without an
 // output preview.
 func (s *ActivitySpan) End(err error) {
@@ -457,11 +471,10 @@ func (s *ActivitySpan) endWithOutput(err error, output string, untrusted bool) {
 	}
 	if action, ok := s.out.(transcript.ActionWriter); ok {
 		label := s.activity.Completed
-		if s.activity.Action == "shell" {
+		if s.activity.CompactCompleted != "" {
 			label = s.activity.CompactCompleted
-			if label == "" {
-				label = "Shell"
-			}
+		} else if s.activity.Action == "shell" {
+			label = "Shell"
 		}
 		if err != nil || untrusted {
 			label = ""

@@ -735,3 +735,72 @@ func TestQuestionActivityOmitsPanelContent(t *testing.T) {
 		t.Fatalf("unexpected raw export: %v, %v", err, u.view.display.Lines())
 	}
 }
+
+func TestShellCompactStartAndMetadataMerging(t *testing.T) {
+	u, _ := layoutFixture(t)
+	u.view.unicode = true
+	u.termView().RenderInput(inputPrompt, "draft", 3)
+	d := u.view.display.(*agentDisplay)
+	logger := trace.NewAnimated(d, false)
+	logger.SetVerbose(false)
+
+	span := logger.StartActivity(trace.Activity{
+		Action:           "shell",
+		Start:            "Running shell command: go test ./internal/agent",
+		CompactStart:     "Shell · go test",
+		Completed:        "Ran shell command: go test ./internal/agent",
+		CompactCompleted: "Shell · go test · 3.4s · 1 file",
+	})
+	row := plainHistoryText(u.view.inputScreenRows[u.view.inputActivityRow])
+	if !strings.Contains(row, "▸ Shell · go test (") || strings.Contains(row, "./internal/agent") {
+		t.Fatalf("running shell row = %q", row)
+	}
+	span.End(nil)
+	if got := activityText(u); got != "  ▸ Shell · go test · 3.4s · 1 file" {
+		t.Fatalf("single shell row = %q", got)
+	}
+
+	second := logger.StartActivity(trace.Activity{
+		Action:           "shell",
+		Start:            "Running shell command: git diff",
+		CompactStart:     "Shell · git diff",
+		Completed:        "Ran shell command: git diff",
+		CompactCompleted: "Shell · git diff · 1.2s",
+	})
+	second.End(nil)
+	if got := activityText(u); got != "  ▸ Shell · go test, git diff" {
+		t.Fatalf("merged shell row = %q", got)
+	}
+}
+
+func TestParallelTargetMetadataSingleVsGrouped(t *testing.T) {
+	u, _ := persistenceUI(t)
+	u.view.fixedInput = true
+	u.view.unicode = true
+	u.view.width = 80
+	logger := trace.NewAnimated(u.views["main"].display, false)
+	logger.StartActivity(trace.Activity{
+		Action:           "parallel",
+		Start:            "Parallel (4 calls)",
+		Completed:        "Parallel (4 calls)",
+		CompactCompleted: "Parallel (4 calls) · 0.8s",
+	}).End(nil)
+	logger.StartActivity(trace.Activity{
+		Action: "list", Start: "List src/", Completed: "List src/", CompactCompleted: "List src/ · 11 entries", SubAction: true,
+	}).End(nil)
+	logger.StartActivity(trace.Activity{
+		Action: "read", Start: "Read a.go", Completed: "Read a.go", CompactCompleted: "Read a.go · 42 lines [anchors]", SubAction: true,
+	}).End(nil)
+	logger.StartActivity(trace.Activity{
+		Action: "read", Start: "Read b.go", Completed: "Read b.go", CompactCompleted: "Read b.go · 10 lines", SubAction: true,
+	}).End(nil)
+	logger.StartActivity(trace.Activity{
+		Action: "read", Start: "Read a.go", Completed: "Read a.go", CompactCompleted: "Read a.go · 8 lines", SubAction: true, LastSubAction: true,
+	}).End(nil)
+
+	got := activityText(u)
+	want := "  ▸ Parallel (4 calls) · 0.8s\n   ├─ List src/ · 11 entries\n   └─ Read a.go, b.go"
+	if got != want {
+		t.Fatalf("parallel view:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
