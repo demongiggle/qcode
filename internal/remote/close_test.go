@@ -40,6 +40,7 @@ const assert=require('assert').strict;
 function element(){return {dataset:{},children:[],value:'',textContent:'',innerHTML:'',hidden:false,className:'',classList:{contains(){return false}},replaceChildren(...nodes){this.children=nodes;this.firstChild=nodes[0]},setAttribute(name,value){this[name]=value},append(node){this.children.push(node)},querySelectorAll(){return [this]},focus(){},scrollHeight:0,scrollTop:0,clientHeight:0}}
 const tabs=element(),out=element(),status=element(),interaction=element(),command=element(),input=element(),send=element(),scroll=element(),queueSubmit=element(),waiting=element(),waitingText=element(),waitingCancel=element(),detailsToggle=element(),liveAction=element(),liveLabel=element(),liveFrame=element();
 const document={createElement:element,getElementById(){return queueSubmit}};
+const revokedURLs=[];URL.createObjectURL=()=>'blob:stub';URL.revokeObjectURL=url=>revokedURLs.push(url);
 let snapshot,active='agent-1',historyAtBeginning=false,promptNotice='',waitingSummary,waitingRunning=false,waitingQueued=0,waitingFrame=0;
 const drafts={'main':'main draft','agent-1':'worker draft'},cleared={'agent-1':5},queueExpanded={'agent-1':true},queueScroll={'agent-1':10},activityDetails={'agent-1':true},spinnerFrames=['x'];
 const ansiHTML=x=>x,escapeHTML=x=>x,waitingDetails=()=>'',renderLatestPrompt=()=>{},renderQueue=()=>{};
@@ -54,7 +55,7 @@ assert.equal(active,'agent-1');assert.equal(tabs.children.length,2);assert.match
 command.dataset.agent='agent-1';command.children=['pending dialog'];input.value='unsent worker text';
 snapshot.runtime.agents=[{id:'main'}];snapshot.runtime.interactions=[];
 render();
-assert.equal(active,'main');assert.equal(imagesByAgent.size,0);assert.equal(attachments.children.length,0);assert.equal(input.value,'main draft');assert.equal(tabs.children.length,1);assert.equal(out.innerHTML,'main transcript');assert.equal(command.children.length,0);assert.equal(shownInteraction,undefined);
+assert.equal(active,'main');assert.equal(imagesByAgent.size,0);assert.equal(attachments.children.length,0);assert.equal(input.value,'main draft');assert.equal(tabs.children.length,1);assert.equal(out.innerHTML,'main transcript');assert.equal(command.children.length,0);assert.equal(shownInteraction,undefined);assert.deepEqual(revokedURLs,['blob:test']);
 for(const cache of [drafts,cleared,queueExpanded,queueScroll,activityDetails])assert.equal('agent-1' in cache,false);
 main.lines=['first edit details','second edit details','answer'];
 main.compact_rows=[{index:1,label:'Edited b.go'},{index:2}];
