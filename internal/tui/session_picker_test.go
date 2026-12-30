@@ -391,11 +391,15 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 			t.Fatal("preview lacks space after the session list", lines)
 		}
 		divider := lines[3+visible]
-		if !strings.Contains(stripSessionEscapes(divider), "── Preview ─") || !strings.Contains(divider, bold+magenta+"Preview"+reset) || visibleWidth(divider) != 80 {
-			t.Fatal("preview divider is not a full-width labeled rule", divider)
+		if !strings.HasPrefix(stripSessionEscapes(divider), "╭─ PREVIEW ─") || !strings.HasSuffix(stripSessionEscapes(divider), "─╮") || !strings.Contains(divider, cyan+bold+"PREVIEW"+reset) || visibleWidth(divider) != 80 {
+			t.Fatal("preview top border is not a full-width framed PREVIEW box", divider)
 		}
 		count := 0
 		for _, line := range lines[4+visible : len(lines)-3] {
+			plain := stripSessionEscapes(line)
+			if !strings.HasPrefix(plain, "│ ") || !strings.HasSuffix(plain, " │") || visibleWidth(line) != 80 {
+				t.Fatal("preview body row lacks side borders", line)
+			}
 			if strings.Contains(line, "line ") {
 				count++
 				if !strings.Contains(line, green) {
@@ -407,10 +411,11 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 			t.Fatalf("height %d shows %d preview lines, want %d", test.height, count, test.wantLines)
 		}
 		first := fmt.Sprintf("line %02d", 81-test.wantLines)
-		if stripSessionEscapes(lines[4+visible]) != first || stripSessionEscapes(lines[len(lines)-4]) != "line 80" {
+		if strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stripSessionEscapes(lines[4+visible]), "│ "), " │")) != first || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stripSessionEscapes(lines[len(lines)-4]), "│ "), " │")) != "line 80" {
 			t.Fatal("preview did not fit the transcript tail above its bottom border", lines)
 		}
-		if stripSessionEscapes(lines[len(lines)-3]) != strings.Repeat("─", 80) || lines[len(lines)-2] != "" || !strings.Contains(stripSessionEscapes(lines[len(lines)-1]), "Ctrl+C: close") {
+		wantBottom := "╰" + strings.Repeat("─", 78) + "╯"
+		if stripSessionEscapes(lines[len(lines)-3]) != wantBottom || lines[len(lines)-2] != "" || !strings.Contains(stripSessionEscapes(lines[len(lines)-1]), "Ctrl+C: close") {
 			t.Fatal("preview lacks a bottom border and blank line before keyboard hints", lines)
 		}
 	}
@@ -419,14 +424,19 @@ func TestSessionPickerPreviewReservesHintSeparator(t *testing.T) {
 	p.matches = p.matches[:1]
 	p.message = "failed edit"
 	lines, visible := p.render(options, 80, 32)
-	if visible != 1 || stripSessionEscapes(lines[5]) != "line 58" || stripSessionEscapes(lines[27]) != "line 80" || stripSessionEscapes(lines[28]) != strings.Repeat("─", 80) || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(stripSessionEscapes(lines[31]), "Ctrl+C: close") {
+	wantBottom := "╰" + strings.Repeat("─", 78) + "╯"
+	if visible != 1 || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stripSessionEscapes(lines[5]), "│ "), " │")) != "line 58" || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stripSessionEscapes(lines[27]), "│ "), " │")) != "line 80" || stripSessionEscapes(lines[28]) != wantBottom || lines[29] != "" || lines[30] != "Error: failed edit" || !strings.Contains(stripSessionEscapes(lines[31]), "Ctrl+C: close") {
 		t.Fatal("filtered preview did not use the space remaining above the error and footer", lines)
 	}
-	if got := sectionRule("Preview", 25, false, false); !strings.HasPrefix(got, "-- Preview --") || visibleWidth(got) != 25 {
-		t.Fatal("ASCII preview divider", got)
+	asciiFrame := newPreviewFrame(25, false, false)
+	if !strings.HasPrefix(asciiFrame.top, "+- PREVIEW --") || !strings.HasSuffix(asciiFrame.top, "-+") || visibleWidth(asciiFrame.top) != 25 {
+		t.Fatal("ASCII preview top border", asciiFrame.top)
 	}
-	if got := sectionRule("", 25, false, false); got != strings.Repeat("-", 25) {
-		t.Fatal("ASCII preview bottom border", got)
+	if got := asciiFrame.row("hi"); got != "| hi"+strings.Repeat(" ", 19)+" |" || visibleWidth(got) != 25 {
+		t.Fatal("ASCII preview body row", got)
+	}
+	if asciiFrame.bottom != "+"+strings.Repeat("-", 23)+"+" {
+		t.Fatal("ASCII preview bottom border", asciiFrame.bottom)
 	}
 }
 
@@ -458,7 +468,7 @@ func TestSessionPickerFitsShortAndNarrowViewports(t *testing.T) {
 	p.mode, p.message = sessionPickerList, ""
 	full, _ := p.render(options, 120, 12)
 	short, _ := p.render(options, 120, 5)
-	if !strings.Contains(strings.Join(full, "\n"), "Preview") || strings.Contains(strings.Join(short, "\n"), "Preview") {
+	if !strings.Contains(strings.Join(full, "\n"), "PREVIEW") || strings.Contains(strings.Join(short, "\n"), "PREVIEW") {
 		t.Fatal("preview did not shrink first")
 	}
 	_, visible := p.render(options, 120, 4)
@@ -626,7 +636,7 @@ func TestSessionPickerDeleteFailureRefreshesPartialMetadataInline(t *testing.T) 
 	}
 	frames := strings.Split(output.String(), "\x1b[2;1H")
 	failedFrame := frames[len(frames)-2]
-	if strings.Contains(failedFrame, "before") || !strings.Contains(failedFrame, entries[0].Preview) || !strings.Contains(failedFrame, "◆") || !strings.Contains(failedFrame, "Preview") {
+	if strings.Contains(failedFrame, "before") || !strings.Contains(failedFrame, entries[0].Preview) || !strings.Contains(failedFrame, "◆") || !strings.Contains(failedFrame, "PREVIEW") {
 		t.Fatal("partial metadata removal was not refreshed", failedFrame)
 	}
 }
@@ -655,7 +665,7 @@ func TestSessionPickerNavigationRepaintsPreviewAndClearsEntireArea(t *testing.T)
 		t.Fatal("preview did not follow selection", frames)
 	}
 	last := frames[len(frames)-1]
-	if strings.Contains(last, "Preview") || strings.Count(last, "\x1b[2K") != options.height {
+	if strings.Contains(last, "PREVIEW") || strings.Count(last, "\x1b[2K") != options.height {
 		t.Fatal("exit did not clear entire rendered area", last)
 	}
 }

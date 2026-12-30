@@ -392,7 +392,7 @@ func TestInteractiveMemoBrowser(t *testing.T) {
 	term.expect("\x1b[2;17r")
 	term.expect("New memo")
 	term.send("\r")
-	term.expect("Preview")
+	term.expect("PREVIEW")
 	term.send("ve")
 	term.expect("Edit memo")
 	term.send("!\r")

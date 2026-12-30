@@ -85,7 +85,7 @@ func TestThemePickerNarrowLayoutFitsTerminalWidth(t *testing.T) {
 			t.Errorf("row %d width = %d: %q", index, width, line)
 		}
 	}
-	if !strings.Contains(output.String(), "Preview Output") {
+	if !strings.Contains(output.String(), "PREVIEW") {
 		t.Fatal("narrow layout omitted its preview")
 	}
 }
@@ -139,7 +139,7 @@ func TestThemePickerPreviewAnchoredAcrossPages(t *testing.T) {
 	lastLines := strings.Split(strings.TrimSuffix(lastOut.String(), "\n"), "\n")
 	previewIndex := func(lines []string) int {
 		for i, line := range lines {
-			if strings.Contains(line, "Preview Output") {
+			if strings.Contains(line, "PREVIEW") {
 				return i
 			}
 		}
@@ -182,7 +182,7 @@ func TestThemePickerPlacesPreviewBelowOptionsAndUsesStandardOptionColors(t *test
 		if strings.Contains(line, options[len(options)-1].Name+" · "+options[len(options)-1].Appearance) {
 			lastOption = index
 		}
-		if strings.Contains(line, "Preview Output") {
+		if strings.Contains(line, "PREVIEW") {
 			preview = index
 		}
 	}
@@ -205,7 +205,8 @@ func TestThemePickerPlacesPreviewBelowOptionsAndUsesStandardOptionColors(t *test
 	}
 }
 
-func TestThemePreviewHeadingUsesCandidateAccent(t *testing.T) {
+func TestThemePreviewBorderUsesCandidatePromptColor(t *testing.T) {
+	t.Setenv("QCODE_ASCII", "0")
 	palettes := []qtheme.Palette{qtheme.Default()}
 	for _, id := range []string{"catppuccin-mocha", "catppuccin-latte", "dracula"} {
 		palette, ok := qtheme.Lookup(id)
@@ -214,11 +215,28 @@ func TestThemePreviewHeadingUsesCandidateAccent(t *testing.T) {
 		}
 		palettes = append(palettes, palette)
 	}
-	want := bold + magenta + "Preview Output" + reset
+	frame := newPreviewFrame(80, true, true)
 	for _, palette := range palettes {
 		lines := renderThemePreview(palette, 80, true)
-		if expected := qtheme.PaintRow(want, 80, palette); lines[0] != expected {
-			t.Errorf("%s preview heading = %q, want %q", palette.ID, lines[0], expected)
+		if len(lines) != themePickerPreviewRows {
+			t.Fatalf("%s preview rows = %d, want %d", palette.ID, len(lines), themePickerPreviewRows)
+		}
+		if expected := qtheme.PaintRow(frame.top, 80, palette); lines[0] != expected {
+			t.Errorf("%s preview top = %q, want %q", palette.ID, lines[0], expected)
+		}
+		if expected := qtheme.PaintRow(frame.bottom, 80, palette); lines[len(lines)-1] != expected {
+			t.Errorf("%s preview bottom = %q, want %q", palette.ID, lines[len(lines)-1], expected)
+		}
+		for i, line := range lines {
+			if got := visibleWidth(line); got != 80 {
+				t.Errorf("%s preview row %d width = %d, want 80", palette.ID, i, got)
+			}
+			if i > 0 && i < len(lines)-1 {
+				plain := stripSessionEscapes(line)
+				if !strings.HasPrefix(plain, "│ ") || !strings.HasSuffix(plain, " │") {
+					t.Errorf("%s preview body row %d missing side borders: %q", palette.ID, i, plain)
+				}
+			}
 		}
 	}
 }

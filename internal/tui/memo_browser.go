@@ -363,9 +363,14 @@ func (b *memoBrowser) render(out io.Writer, width, height int, color, unicodeEna
 			}
 			break
 		}
-		visible = max(1, height-first)
-		if visible >= 4 {
-			visible = min(10, visible/2)
+		avail := height - first
+		visible = max(1, avail)
+		gap := 0
+		if avail >= 4 {
+			if avail >= 5 {
+				gap = 1
+			}
+			visible = min(10, min(avail/2, avail-3-gap))
 		}
 		b.start = selectorStart(b.selected, len(b.matches), visible, b.start)
 		for row := 0; row < visible && first+row < height && b.start+row < len(b.matches); row++ {
@@ -380,9 +385,18 @@ func (b *memoBrowser) render(out io.Writer, width, height int, color, unicodeEna
 				lines[first+row] = panelStyle("> "+label, cyan+bold, color)
 			}
 		}
-		if next := first + visible; next+1 < height {
-			lines[next] = viewHeading("Preview", color)
-			copy(lines[next+1:height], memoLines(text, width))
+		if top := first + visible + gap; top+2 < height {
+			frame := newPreviewFrame(width, unicodeEnabled, color)
+			lines[top] = frame.top
+			body := memoLines(text, max(1, frame.innerWidth))
+			for row := top + 1; row < height-1; row++ {
+				content := ""
+				if i := row - (top + 1); i < len(body) {
+					content = body[i]
+				}
+				lines[row] = frame.row(content)
+			}
+			lines[height-1] = frame.bottom
 		}
 	case memoModeDetail:
 		setListFooter(out, "e: edit | d: delete | p: put | PgUp/PgDn: page | q: back", selectorLeaveHint)

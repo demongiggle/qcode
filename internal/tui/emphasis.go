@@ -63,22 +63,79 @@ func panelHeading(line string, color bool) string {
 	return viewHeading(title, color) + " " + shortcutHints(rest, color)
 }
 
-func sectionRule(label string, width int, color, unicodeEnabled bool) string {
-	rule := interfaceGlyph(unicodeEnabled, "─", "-")
-	line := ""
-	if label != "" {
-		line = rule + rule + " " + label + " "
+type previewFrame struct {
+	top        string
+	bottom     string
+	side       string
+	width      int
+	innerWidth int
+	unicode    bool
+	color      bool
+}
+
+// newPreviewFrame builds a rounded (or ASCII) border matching the PROMPT box
+// with title "PREVIEW".
+func newPreviewFrame(width int, unicode, color bool) previewFrame {
+	if width < 1 {
+		width = 1
 	}
-	line += strings.Repeat(rule, max(0, width-visibleWidth(line)))
-	line = truncateDiffLine(line, width, unicodeEnabled)
-	if color {
-		if label != "" && strings.Contains(line, label) {
-			before, after, _ := strings.Cut(line, label)
-			return dim + before + reset + viewHeading(label, true) + dim + after + reset
+	line := interfaceGlyph(unicode, "─", "-")
+	border := func(s string) string { return panelStyle(s, cyan, color) }
+	side := border(interfaceGlyph(unicode, "│", "|"))
+	var top, bottom string
+	switch {
+	case width == 1:
+		top = border(line)
+		bottom = border(line)
+	case width < 7:
+		top = border(interfaceGlyph(unicode, "╭", "+") + strings.Repeat(line, width-2) + interfaceGlyph(unicode, "╮", "+"))
+		bottom = border(interfaceGlyph(unicode, "╰", "+") + strings.Repeat(line, width-2) + interfaceGlyph(unicode, "╯", "+"))
+	default:
+		title := truncateDiffLine("PREVIEW", width-6, unicode)
+		left := border(interfaceGlyph(unicode, "╭─ ", "+- ")) + panelStyle(title, cyan+bold, color) + " "
+		right := border(interfaceGlyph(unicode, "─╮", "-+"))
+		fill := max(0, width-visibleWidth(left)-2)
+		top = left + border(strings.Repeat(line, fill)) + right
+		bottom = border(interfaceGlyph(unicode, "╰", "+") + strings.Repeat(line, width-2) + interfaceGlyph(unicode, "╯", "+"))
+	}
+	innerWidth := 0
+	if width >= 5 {
+		innerWidth = width - 4
+	} else if width >= 3 {
+		innerWidth = width - 2
+	}
+	return previewFrame{
+		top:        top,
+		bottom:     bottom,
+		side:       side,
+		width:      width,
+		innerWidth: innerWidth,
+		unicode:    unicode,
+		color:      color,
+	}
+}
+
+func (f previewFrame) row(content string) string {
+	switch {
+	case f.width <= 1:
+		return f.side
+	case f.width == 2:
+		return f.side + f.side
+	case f.width < 5:
+		text := truncateDiffLine(content, f.innerWidth, f.unicode)
+		pad := max(0, f.innerWidth-visibleWidth(text))
+		if f.color && strings.Contains(text, "\x1b[") {
+			text += reset
 		}
-		return dim + line + reset
+		return f.side + text + strings.Repeat(" ", pad) + f.side
+	default:
+		text := truncateDiffLine(content, f.innerWidth, f.unicode)
+		pad := max(0, f.innerWidth-visibleWidth(text))
+		if f.color && strings.Contains(text, "\x1b[") {
+			text += reset
+		}
+		return f.side + " " + text + strings.Repeat(" ", pad) + " " + f.side
 	}
-	return line
 }
 
 func confirmationPrompt(question string, color bool) string {

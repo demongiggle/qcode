@@ -100,7 +100,7 @@ func TestMemoResizeWithoutKey(t *testing.T) {
 	c := u.inputCtrl()
 	done := make(chan struct{})
 	go func() { defer close(done); u.showMemoView(context.Background()) }()
-	waitCommandView(t, u, "Preview")
+	waitCommandView(t, u, "PREVIEW")
 	u.view.mu.Lock()
 	u.view.width, u.view.height = 18, 10
 	u.view.mu.Unlock()

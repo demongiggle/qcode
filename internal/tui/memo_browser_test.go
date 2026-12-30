@@ -60,7 +60,7 @@ func TestMemoRawEditorIsolatesCancellation(t *testing.T) {
 			c.SetCancel(func() { cancelled = true })
 			done := make(chan struct{})
 			go func() { defer close(done); u.handleSubmittedLine(context.Background(), "/memo") }()
-			waitCommandView(t, u, "Preview")
+			waitCommandView(t, u, "PREVIEW")
 			c.input.route([]byte(tc.keys))
 			waitCommandView(t, u, tc.marker)
 			c.InterruptLine() // An approval wakeup must never submit an edit or confirm a choice.
@@ -139,7 +139,7 @@ func TestMemoMultilinePasteSearchAndDetail(t *testing.T) {
 	if len(items) != 2 || items[1].Text != want {
 		t.Fatalf("unexpected result %v", items)
 	}
-	for _, part := range []string{"Preview", "Filter: 登入", "Created", "Updated", "登入    step", "/ 4096 bytes"} {
+	for _, part := range []string{"╭─ PREVIEW ─", "╰──", "Filter: 登入", "Created", "Updated", "登入    step", "/ 4096 bytes"} {
 		if !strings.Contains(out, part) {
 			t.Errorf("missing %q", part)
 		}
@@ -195,5 +195,30 @@ func TestMemoInlineStoreFailures(t *testing.T) {
 	_, err := showMemoBrowser(ctx, u, s, strings.NewReader("p"+arrowUpSequence+"\r\r\x03"), &screen, stale, 40, 8, false, false)
 	if err != nil || !strings.Contains(screen.String(), "unknown memo ID") || u.inputCtrl().Draft("main") != "keep" {
 		t.Fatalf("stale put failed: %v %q", err, screen.String())
+	}
+}
+
+func TestMemoPreviewBorderAcrossHeightsAndASCII(t *testing.T) {
+	for _, unicode := range []bool{true, false} {
+		for height := 1; height <= 14; height++ {
+			b := memoBrowser{}
+			b.load([]memo.Memo{{Text: "first line\nsecond line"}}, nil)
+			var screen strings.Builder
+			b.render(&screen, 40, height, true, unicode, nil)
+			plain := stripSessionEscapes(screen.String())
+			if height >= 5 {
+				wantTop := "╭─ PREVIEW "
+				wantBottom := "╰" + strings.Repeat("─", 38) + "╯"
+				if !unicode {
+					wantTop = "+- PREVIEW "
+					wantBottom = "+" + strings.Repeat("-", 38) + "+"
+				}
+				if !strings.Contains(plain, wantTop) || !strings.Contains(plain, wantBottom) {
+					t.Fatalf("height %d unicode=%v missing preview border: %q", height, unicode, plain)
+				}
+			} else if strings.Contains(plain, "PREVIEW") {
+				t.Fatalf("height %d unicode=%v should omit preview box: %q", height, unicode, plain)
+			}
+		}
 	}
 }

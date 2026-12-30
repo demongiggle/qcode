@@ -547,12 +547,20 @@ func (p *sessionPicker) render(options sessionPickerOptions, width, height int) 
 		}
 		previewRows := max(0, available-bodyRows-4)
 		if previewRows > 0 && len(p.matches) > 0 {
-			lines[headers+1+bodyRows] = sectionRule("Preview", width, options.color, options.unicode)
-			preview := sessionPreview(entry.Snapshot, options.policy, width, options.unicode, options.color)
+			frame := newPreviewFrame(width, options.unicode, options.color)
+			lines[headers+1+bodyRows] = frame.top
+			preview := sessionPreview(entry.Snapshot, options.policy, max(1, frame.innerWidth), options.unicode, options.color)
 			preview = preview[max(0, len(preview)-previewRows):]
-			previewEnd := headers + 2 + bodyRows + previewRows
-			copy(lines[headers+2+bodyRows:previewEnd], preview)
-			lines[previewEnd] = sectionRule("", width, options.color, options.unicode)
+			previewStart := headers + 2 + bodyRows
+			previewEnd := previewStart + previewRows
+			for i := 0; i < previewRows; i++ {
+				content := ""
+				if i < len(preview) {
+					content = preview[i]
+				}
+				lines[previewStart+i] = frame.row(content)
+			}
+			lines[previewEnd] = frame.bottom
 		}
 	} else if p.mode == sessionPickerActions {
 		lines[0] = "Session actions | " + sessionName(entry)

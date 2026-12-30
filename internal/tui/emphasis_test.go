@@ -61,3 +61,48 @@ func TestConfirmationPromptEmphasis(t *testing.T) {
 		t.Fatalf("styled prompt: %q", got)
 	}
 }
+
+func TestPreviewFrameWidthsAndStyles(t *testing.T) {
+	samples := []string{"", "hello", green + "styled 登入 text" + reset, yellow + "unclosed style"}
+	for _, unicode := range []bool{true, false} {
+		for width := 1; width <= 100; width++ {
+			plain := newPreviewFrame(width, unicode, false)
+			styled := newPreviewFrame(width, unicode, true)
+			if visibleWidth(plain.top) != width || visibleWidth(plain.bottom) != width {
+				t.Fatalf("width %d unicode=%v: border widths (%d, %d)", width, unicode, visibleWidth(plain.top), visibleWidth(plain.bottom))
+			}
+			if stripSessionEscapes(styled.top) != plain.top || stripSessionEscapes(styled.bottom) != plain.bottom {
+				t.Fatalf("width %d unicode=%v: styled/plain mismatch", width, unicode)
+			}
+			if width >= 13 {
+				wantPrefix := "╭─ PREVIEW "
+				wantSuffix := "─╮"
+				wantBottom := "╰" + strings.Repeat("─", width-2) + "╯"
+				if !unicode {
+					wantPrefix = "+- PREVIEW "
+					wantSuffix = "-+"
+					wantBottom = "+" + strings.Repeat("-", width-2) + "+"
+				}
+				if !strings.HasPrefix(plain.top, wantPrefix) || !strings.HasSuffix(plain.top, wantSuffix) {
+					t.Fatalf("width %d unicode=%v: top = %q", width, unicode, plain.top)
+				}
+				if !strings.Contains(styled.top, cyan+bold+"PREVIEW"+reset) {
+					t.Fatalf("width %d unicode=%v: styled top missing title style: %q", width, unicode, styled.top)
+				}
+				if plain.bottom != wantBottom {
+					t.Fatalf("width %d unicode=%v: bottom = %q", width, unicode, plain.bottom)
+				}
+			}
+			for _, sample := range samples {
+				gotPlain := plain.row(stripSessionEscapes(sample))
+				gotStyled := styled.row(sample)
+				if visibleWidth(gotPlain) != width || visibleWidth(gotStyled) != width {
+					t.Fatalf("width %d unicode=%v sample %q: row widths (%d, %d)", width, unicode, sample, visibleWidth(gotPlain), visibleWidth(gotStyled))
+				}
+				if stripSessionEscapes(gotStyled) != gotPlain {
+					t.Fatalf("width %d unicode=%v sample %q: %q vs %q", width, unicode, sample, gotStyled, gotPlain)
+				}
+			}
+		}
+	}
+}

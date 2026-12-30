@@ -65,7 +65,7 @@ func (u *UI) persistThemePreference(id string) {
 const (
 	themePickerHeaderRows  = 1
 	themePickerGapRows     = 3
-	themePickerPreviewRows = 7 // len(renderThemePreview)
+	themePickerPreviewRows = 8 // len(renderThemePreview)
 	themePickerOverhead    = themePickerHeaderRows + themePickerGapRows + themePickerPreviewRows
 )
 
@@ -175,8 +175,17 @@ func renderThemePicker(out io.Writer, options []qtheme.Palette, selected, start,
 			gap := min(themePickerGapRows, remaining)
 			previewKeep := remaining - gap
 			preview := fullPreview
-			if previewKeep < len(preview) {
-				preview = preview[:max(0, previewKeep)]
+			if previewKeep <= 0 {
+				preview = nil
+			} else if previewKeep < len(preview) {
+				if previewKeep >= 3 {
+					trimmed := make([]string, 0, previewKeep)
+					trimmed = append(trimmed, preview[:previewKeep-1]...)
+					trimmed = append(trimmed, preview[len(preview)-1])
+					preview = trimmed
+				} else {
+					preview = preview[:previewKeep]
+				}
 			}
 			lines := []string{header}
 			for index := start; index < end; index++ {
@@ -256,27 +265,26 @@ func renderThemePreview(palette qtheme.Palette, width int, color bool) []string 
 		}
 		return rgbSGR(38, hex) + text + reset
 	}
-	previewTitle := viewHeading(truncateDiffLine("Preview Output", width, false), color)
-	lines := []string{
-		previewTitle,
+	unicode := UnicodeEnabled()
+	frame := newPreviewFrame(width, unicode, color)
+	samples := []string{
 		"A response with " + roleColor(palette.Accent, magenta, "**bold text**") + " and " + roleColor(palette.Link, cyan, "a link") + ".",
 		roleColor(palette.Prompt, cyan, "> A quoted passage from the answer."),
 		roleColor(palette.Diff, yellow, "~ modified line"),
 		roleColor(palette.Success, green, "+ added line") + "  " + roleColor(palette.Error, red, "- removed line"),
 		roleColor(palette.Status, magenta, "[MODE PLAN]") + "  " + roleColor(palette.Prompt, cyan, "[CTX 73% left]"),
-		roleColor(palette.Success, green, interfaceGlyph(UnicodeEnabled(), "✓", "+")+" success") + "  " + roleColor(palette.Warning, yellow, "! warning") + "  " + roleColor(palette.Error, red, interfaceGlyph(UnicodeEnabled(), "×", "x")+" error"),
+		roleColor(palette.Success, green, interfaceGlyph(unicode, "✓", "+")+" success") + "  " + roleColor(palette.Warning, yellow, "! warning") + "  " + roleColor(palette.Error, red, interfaceGlyph(unicode, "×", "x")+" error"),
 	}
-	if palette.ID != "default" && color {
-		for index := 1; index < len(lines); index++ {
-			lines[index] = qtheme.PaintRow(truncateDiffLine(lines[index], width, false), width, palette)
-		}
-	} else {
-		for index := 1; index < len(lines); index++ {
-			lines[index] = truncateDiffLine(lines[index], width, false)
-		}
+	lines := make([]string, 0, len(samples)+2)
+	lines = append(lines, frame.top)
+	for _, sample := range samples {
+		lines = append(lines, frame.row(sample))
 	}
+	lines = append(lines, frame.bottom)
 	if color {
-		lines[0] = qtheme.PaintRow(lines[0], width, palette)
+		for index := range lines {
+			lines[index] = qtheme.PaintRow(lines[index], width, palette)
+		}
 	}
 	return lines
 }
