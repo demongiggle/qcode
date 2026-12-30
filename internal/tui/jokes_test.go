@@ -19,10 +19,10 @@ func TestStartupJokesAreVeryShortSingleLines(t *testing.T) {
 		if width := visibleWidth(joke); width > 79 {
 			t.Fatalf("joke is %d cells, want very short (<=79): %q", width, joke)
 		}
-		// Beside the 29-cell banner at 80 columns the joke column is
-		// 47 cells; every joke must wrap inside it, and inside the
+		// Beside the 30-cell indented banner at 80 columns the joke column is
+		// 46 cells; every joke must wrap inside it, and inside the
 		// narrowest column actually shown.
-		for _, column := range []int{47, minJokeColumnWidth} {
+		for _, column := range []int{80 - widestBannerLine(qcodeBanner) - jokeGutterCells, minJokeColumnWidth} {
 			lines := wrapStartupJoke(joke, column)
 			if len(lines) == 0 {
 				t.Fatalf("joke does not wrap at column %d: %q", column, joke)
@@ -194,6 +194,11 @@ func TestPrintHeaderShowsJokeRightOfBanner(t *testing.T) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("header missing %q right of the banner: %q", want, got)
+		}
+	}
+	for _, line := range strings.Split(strings.Trim(got, "\r\n"), "\r\n") {
+		if !strings.HasPrefix(line, " ") {
+			t.Fatalf("header row = %q, want 1-column left indent", line)
 		}
 	}
 }

@@ -539,6 +539,20 @@ func assertLowercaseBannerShape(t *testing.T, lines []string) {
 	if len(lines) != 5 {
 		t.Fatalf("banner lines = %d, want 5 (ascender, 3 x-height rows, descender)", len(lines))
 	}
+	// The banner is indented by one column from the left edge.
+	minLeadingSpaces := -1
+	for index, line := range lines {
+		leading := len(line) - len(strings.TrimLeft(line, " "))
+		if minLeadingSpaces < 0 || leading < minLeadingSpaces {
+			minLeadingSpaces = leading
+		}
+		if leading < 1 {
+			t.Fatalf("banner row %d = %q, want at least 1 leading space", index, line)
+		}
+	}
+	if minLeadingSpaces != 1 {
+		t.Fatalf("banner left indent = %d, want 1 column", minLeadingSpaces)
+	}
 	// The first row carries only d's ascending stem and the last row only
 	// q's descending tail, so both are non-empty but mostly spaces.
 	for _, index := range []int{0, len(lines) - 1} {
@@ -571,8 +585,11 @@ func TestHeaderLogoUsesASCIIBannerWithNarrowFallback(t *testing.T) {
 			t.Fatalf("banner contains non-ASCII character %q", character)
 		}
 	}
-	if got := headerLogo(width-1, false); len(got) != 1 || got[0] != "qcode" {
-		t.Fatalf("narrow logo = %v, want [qcode] fallback", got)
+	if got := headerLogo(width-1, false); len(got) != 1 || got[0] != " qcode" {
+		t.Fatalf("narrow logo = %v, want [ qcode] fallback", got)
+	}
+	if got := headerLogo(len("qcode"), false); len(got) != 1 || got[0] != "qcode" {
+		t.Fatalf("ultra-narrow logo = %v, want [qcode] fallback", got)
 	}
 }
 
@@ -615,7 +632,7 @@ func TestHeaderLogoUsesFancyBannerWhenUnicodeEnabled(t *testing.T) {
 			t.Fatalf("fancy line exceeds width: %q", line)
 		}
 	}
-	if got := headerLogo(width-1, true); len(got) != 1 || got[0] != "qcode" {
+	if got := headerLogo(width-1, true); len(got) != 1 || got[0] != " qcode" {
 		t.Fatalf("narrow fancy logo = %v, want fallback", got)
 	}
 	if got := headerLogo(width, true); len(got) != len(qcodeBannerFancy) {

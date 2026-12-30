@@ -46,13 +46,14 @@ const skillPlanInputPrompt = cyan + bold + "(Skill plan)> " + reset
 const maxStepsNoticePrefix = "Reached the maximum of "
 
 // qcodeBanner is the compact lowercase ASCII banner shown at launch:
-// 5 rows (d ascender, 3 x-height rows, q descender) in '#' block letters.
+// 5 rows (d ascender, 3 x-height rows, q descender) in '#' block letters,
+// indented one column from the left edge.
 var qcodeBanner = []string{
-	`                     ##`,
-	` ####  ####  ###   ####  ###`,
-	`#  ## #     #   # #  ## #####`,
-	` ####  ####  ###   ####  ###`,
-	`   ##`,
+	`                      ##`,
+	`  ####  ####  ###   ####  ###`,
+	` #  ## #     #   # #  ## #####`,
+	`  ####  ####  ###   ####  ###`,
+	`    ##`,
 }
 
 // qcodeBannerFancy is the Unicode banner used when Unicode is enabled
@@ -61,11 +62,11 @@ var qcodeBanner = []string{
 // the bowls and stems and half-blocks (▀, ▄) for e's top and bottom
 // curves so its horizontal bar stays distinct from the curves.
 var qcodeBannerFancy = []string{
-	`                     ██`,
-	` ████  ████  ███   ████  ▀▀▀`,
-	`█  ██ █     █   █ █  ██ █████`,
-	` ████  ████  ███   ████  ▄▄▄`,
-	`   ██`,
+	`                      ██`,
+	`  ████  ████  ███   ████  ▀▀▀`,
+	` █  ██ █     █   █ █  ██ █████`,
+	`  ████  ████  ███   ████  ▄▄▄`,
+	`    ██`,
 }
 
 // bannerColor is the fixed teal palette for the banner gradient, matching
@@ -2099,7 +2100,10 @@ func headerLogo(width int, unicodeEnabled bool) []string {
 	}
 	for _, line := range banner {
 		if width > 0 && visibleWidth(line) > width {
-			return []string{"qcode"}
+			if width < len(" qcode") {
+				return []string{"qcode"}
+			}
+			return []string{" qcode"}
 		}
 	}
 	return banner
