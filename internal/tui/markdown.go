@@ -111,10 +111,46 @@ func (w *MarkdownWriter) WriteDiff(diff string) {
 	defer func() { w.renderOut = previous }()
 	w.diffMu.Lock()
 	diff = w.policy.Text(redaction.Terminal, diff)
-	w.diffList = append(w.diffList, diff)
-	number := len(w.diffList)
+	number := w.appendStoredDiff(diff)
 	w.diffMu.Unlock()
 	w.writeDiffPreview(diff, number)
+}
+
+// appendStoredDiff stores diff under its file's entry, combining successive
+// edits to the same file into one diff instead of one entry per edit call.
+// Entries stay in first-edit order, so numbers printed in earlier previews
+// keep pointing at the same file. Caller holds diffMu.
+func (w *MarkdownWriter) appendStoredDiff(diff string) int {
+	path := parseDiffDetails(diff).path
+	for index, stored := range w.diffList {
+		if parseDiffDetails(stored).path == path {
+			w.diffList[index] = mergeDiffText(stored, diff)
+			return index + 1
+		}
+	}
+	w.diffList = append(w.diffList, diff)
+	return len(w.diffList)
+}
+
+// mergeDiffText appends incoming hunks to existing, dropping the incoming
+// ---/+++ header pair when existing already carries one.
+func mergeDiffText(existing, incoming string) string {
+	body := strings.TrimSuffix(incoming, "\n")
+	if lines := strings.Split(body, "\n"); hasDiffHeaders(lines) && hasDiffHeaders(diffLinesOf(existing)) {
+		body = strings.Join(lines[2:], "\n")
+	}
+	if strings.TrimSpace(body) == "" {
+		return existing
+	}
+	return strings.TrimSuffix(existing, "\n") + "\n" + body
+}
+
+func hasDiffHeaders(lines []string) bool {
+	return len(lines) >= 2 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ")
+}
+
+func diffLinesOf(diff string) []string {
+	return strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
 }
 
 func (w *MarkdownWriter) ResetDiffs() {
@@ -123,7 +159,8 @@ func (w *MarkdownWriter) ResetDiffs() {
 	w.diffMu.Unlock()
 }
 
-// StoredDiffs returns a snapshot of all saved diffs in chronological order.
+// StoredDiffs returns a snapshot of the saved diffs, one per file in
+// first-edit order; successive edits to a file are combined into its diff.
 func (w *MarkdownWriter) StoredDiffs() []string {
 	if w == nil {
 		return nil

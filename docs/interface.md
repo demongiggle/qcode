@@ -220,7 +220,7 @@ In the expanded view, provider-delimited thinking streams in subtle gray and ans
 
 ## Diff previews
 
-In the expanded view, `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` in either view to inspect stored diffs in the temporary report panel (starting at the latest diff or diff `N`, with Left/Right or Alt+Left/Alt+Right to switch between saved diffs; remote/non-fixed views expand the diff in the transcript); tool results sent back to the model remain plain text.
+In the expanded view, `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` in either view to inspect stored diffs in the temporary report panel (starting at the latest diff or diff `N`, with Left/Right or Alt+Left/Alt+Right to switch between saved diffs; successive edits to the same file are combined into that file's single diff, so navigation steps between files rather than individual one-line edits; remote/non-fixed views expand the diff in the transcript); tool results sent back to the model remain plain text.
 
 ## Run completion notice
 
