@@ -296,3 +296,129 @@ func TestStyledReportPreservesColorsAndRedactsSecrets(t *testing.T) {
 		t.Fatalf("colored report panel dropped SGR colors: %q", coloredRows)
 	}
 }
+
+func TestDiffReportPanel(t *testing.T) {
+	u, frames := panelFixture(t)
+	u.view.unicode = true
+	w := NewMarkdownWriter(io.Discard, true, 80)
+	w.EnableDiffs()
+	var lines strings.Builder
+	lines.WriteString("--- a/one.go\n+++ b/one.go\n@@ -1,20 +1,20 @@\n")
+	for i := 0; i < 20; i++ {
+		lines.WriteString("-old line\n+new line\n")
+	}
+	w.WriteDiff(lines.String())
+	w.WriteDiff("--- a/two.go\n+++ b/two.go\n@@ -1 +1 @@\n-before\n+after\n")
+	u.view.responseWriter = w
+
+	c := u.inputCtrl()
+	c.images = map[string][]llm.Image{"main": {{}}}
+	u.termView().RenderInput(inputPrompt, "draft", 2)
+	row, col := u.view.inputCursorRow, u.view.inputCursorColumn
+	cancelled := false
+	c.SetCancel(func() { cancelled = true })
+
+	// /diff selects the latest diff and supports Left/Right and Alt+Left/Alt+Right navigation.
+	done := make(chan struct{})
+	go func() { defer close(done); u.handleSubmittedLine(context.Background(), "/diff") }()
+	frame := waitQuestionnaireFrame(t, frames, "Diff 2/2")
+	if !strings.Contains(frame, "+after") || !strings.Contains(frame, "←→ Diff") {
+		t.Fatalf("unexpected latest diff panel frame:\n%s", frame)
+	}
+	// Right at the last diff stays on Diff 2/2; Left moves back to Diff 1/2.
+	c.input.route([]byte("\x1b[C\x1b[D"))
+	waitQuestionnaireFrame(t, frames, "Diff 1/2")
+	// Scroll down on Diff 1/2, then navigate with Alt+Right and verify offset resets with Alt+Left.
+	c.input.route([]byte(pageDownSequence + "\x1b[F"))
+	waitQuestionnaireFrame(t, frames, "+new line")
+	c.input.route([]byte("\x1b[1;3C"))
+	waitQuestionnaireFrame(t, frames, "Diff 2/2")
+	c.input.route([]byte("\x1b[1;3D"))
+	frame = waitQuestionnaireFrame(t, frames, "Edited one.go")
+	if !strings.Contains(frame, "Diff 1/2") {
+		t.Fatalf("expected Alt+Left to reset to top of Diff 1/2:\n%s", frame)
+	}
+	c.input.route([]byte("q"))
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("/diff report stayed open")
+	}
+
+	// /diff 1 opens diff 1 directly, scrolls, and can step forward to diff 2.
+	done = make(chan struct{})
+	go func() { defer close(done); u.handleSubmittedLine(context.Background(), "/diff 1") }()
+	frame = waitQuestionnaireFrame(t, frames, "Diff 1/2")
+	if !strings.Contains(frame, "Edited one.go") || !strings.Contains(frame, "diff 1") || strings.Contains(frame, "│ │") {
+		t.Fatalf("unexpected diff panel frame:\n%s", frame)
+	}
+	c.input.route([]byte("\x1b[C"))
+	waitQuestionnaireFrame(t, frames, "Diff 2/2")
+	c.input.route([]byte("\x1b[D" + pageDownSequence + "\x1b[F"))
+	waitQuestionnaireFrame(t, frames, "+new line")
+	c.input.route([]byte{ctrlC})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("/diff 1 report stayed open")
+	}
+	if cancelled || len(u.view.display.Lines()) != 0 || c.Draft("main") != "draft" || len(c.draftImages("main")) != 1 || row != u.view.inputCursorRow || col != u.view.inputCursorColumn {
+		t.Fatalf("/diff report altered composer, history or task: %q", questionnaireFrame(u))
+	}
+
+	// Single saved diff omits the Left/Right Diff hint.
+	w.ResetDiffs()
+	w.WriteDiff("--- a/solo.go\n+++ b/solo.go\n@@ -1 +1 @@\n-a\n+b\n")
+	done = make(chan struct{})
+	go func() { defer close(done); u.handleSubmittedLine(context.Background(), "/diff") }()
+	frame = waitQuestionnaireFrame(t, frames, "Diff 1/1")
+	if strings.Contains(frame, "Diff   ↑↓") || strings.Contains(frame, "Left/Right") {
+		t.Fatalf("single diff panel should omit navigation hint:\n%s", frame)
+	}
+	c.input.route([]byte("q"))
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("single /diff report stayed open")
+	}
+
+	// Restore two diffs for fallback checks below.
+	w.ResetDiffs()
+	w.WriteDiff(lines.String())
+	w.WriteDiff("--- a/two.go\n+++ b/two.go\n@@ -1 +1 @@\n-before\n+after\n")
+
+	// Colors are emitted when enabled and omitted when disabled.
+	colored := renderDiffReport("--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n", 1, true, true)
+	plain := renderDiffReport("--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n", 1, false, false)
+	for _, code := range []string{cyan, red, green} {
+		if !strings.Contains(colored, code) {
+			t.Fatalf("colored diff report missing escape %q: %q", code, colored)
+		}
+	}
+	if strings.Contains(plain, "\x1b") || !strings.Contains(plain, "* Edited a.go (+1 -1) - diff 1") {
+		t.Fatalf("unexpected plain ASCII diff report: %q", plain)
+	}
+
+	// Malformed and out-of-range invocations fall through to transcript messages.
+	for _, bad := range []string{"/diff abc", "/diff 0", "/diff 1 2", "/diff 9"} {
+		u.handleSubmittedLine(context.Background(), bad)
+	}
+	transcript := strings.Join(u.view.display.Lines(), "\n")
+	if !strings.Contains(transcript, "Usage: /diff [number]") || !strings.Contains(transcript, "Diff 9 not found; available diffs: 1-2.") {
+		t.Fatalf("expected fallback messages in transcript: %q", transcript)
+	}
+
+	// Remote /diff still expands into the transcript.
+	w.out = u.view.display
+	u.dispatchLine(context.Background(), "/diff 2", true)
+	if !strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "+after") {
+		t.Fatal("remote /diff did not expand into transcript")
+	}
+
+	// Empty diff list falls through to the transcript notice.
+	w.ResetDiffs()
+	u.handleSubmittedLine(context.Background(), "/diff")
+	if !strings.Contains(strings.Join(u.view.display.Lines(), "\n"), "No diffs are available") {
+		t.Fatal("missing empty diff notice")
+	}
+}

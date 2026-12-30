@@ -1307,6 +1307,8 @@ const (
 	KeyEnd    = keyEnd
 	KeyUp     = keyUp
 	KeyDown   = keyDown
+	KeyLeft   = keyLeft
+	KeyRight  = keyRight
 	KeyDelete = keyDelete
 	KeyEscape = keyEscape
 	// Word-movement keys are exposed so consumers can temporarily give them

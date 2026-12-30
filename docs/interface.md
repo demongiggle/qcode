@@ -55,10 +55,11 @@ row and metrics bar. The transcript keeps updating. The panel usually takes
 about a third of the screen and uses at most half. Closing it restores the
 draft, attachments, queue and todo views, and reading position.
 
-The local reports are `/usage`, `/help [command]`, `/dirs`, `/statusline show`,
+The local reports are `/usage`, `/diff [number]`, `/help [command]`, `/dirs`, `/statusline show`,
 `/interactive`, `/maxsteps`, `/parallel`, `/autoreview runs`,
 `/agent allow-models list [provider]`, and `/coffee`. Use Up/Down to scroll,
-PgUp/PgDn to page, or Home/End to jump to either end. Esc, Enter, `q`, and
+PgUp/PgDn to page, or Home/End to jump to either end. In `/diff`, Left/Right
+(or Alt+Left/Alt+Right) step through saved diffs. Esc, Enter, `q`, and
 Ctrl+C close the report. Ctrl+C here leaves running work alone. A blocking
 question takes priority over a report.
 
@@ -219,7 +220,7 @@ In the expanded view, provider-delimited thinking streams in subtle gray and ans
 
 ## Diff previews
 
-In the expanded view, `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` in either view to open the full stored diff; tool results sent back to the model remain plain text.
+In the expanded view, `write` and `edit` tool calls display numbered, 10-line Codex-style diff previews with a file summary, change counts, guided body, and colored additions, removals, and hunk headers. Use `/diff` or `/diff N` in either view to inspect stored diffs in the temporary report panel (starting at the latest diff or diff `N`, with Left/Right or Alt+Left/Alt+Right to switch between saved diffs; remote/non-fixed views expand the diff in the transcript); tool results sent back to the model remain plain text.
 
 ## Run completion notice
 

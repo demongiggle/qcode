@@ -123,6 +123,40 @@ func remoteCommandRestricted(line string) bool {
 	return false
 }
 
+// commandReportPages builds multi-page read-only local reports (such as /diff).
+func (u *UI) commandReportPages(cmd commandInvocation) ([]reportPage, int) {
+	if cmd.spec.name != "/diff" {
+		return nil, 0
+	}
+	number, ok := parseDiffArgs(cmd.fields)
+	if !ok {
+		return nil, 0
+	}
+	diffs := u.view.responseWriter.StoredDiffs()
+	total := len(diffs)
+	if total == 0 {
+		return nil, 0
+	}
+	if number == 0 {
+		number = total
+	}
+	if number < 1 || number > total {
+		return nil, 0
+	}
+	u.view.mu.Lock()
+	unicode := u.view.unicode
+	u.view.mu.Unlock()
+	color := u.view.ColorEnabled()
+	pages := make([]reportPage, total)
+	for i, diff := range diffs {
+		pages[i] = reportPage{
+			title: fmt.Sprintf("Diff %d/%d", i+1, total),
+			body:  renderDiffReport(diff, i+1, unicode, color),
+		}
+	}
+	return pages, number - 1
+}
+
 // commandReport handles successful read-only local queries only. Leave
 // malformed or unavailable requests to their regular command handlers.
 func (u *UI) commandReport(cmd commandInvocation) (string, string) {

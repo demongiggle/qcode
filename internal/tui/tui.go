@@ -835,6 +835,10 @@ func (u *UI) dispatchLine(ctx context.Context, line string, remote bool) bool {
 		return false
 	}
 	if !remote && u.view.fixedInput && command.spec != nil && u.inputController.terminal != nil {
+		if pages, start := u.commandReportPages(command); len(pages) > 0 {
+			u.inputCtrl().showReportPages(pages, start)
+			return false
+		}
 		if title, body := u.commandReport(command); title != "" {
 			u.inputCtrl().showReport(title, body)
 			return false
@@ -1214,19 +1218,25 @@ func (u *UI) selectThinkingLevelWithBack(ctx context.Context, runner modelRunner
 	return selected, true, false, nil
 }
 
-func (u *UI) expandDiff(fields []string) {
+func parseDiffArgs(fields []string) (int, bool) {
 	if len(fields) > 2 {
+		return 0, false
+	}
+	if len(fields) == 1 {
+		return 0, true
+	}
+	parsed, err := strconv.Atoi(fields[1])
+	if err != nil || parsed < 1 {
+		return 0, false
+	}
+	return parsed, true
+}
+
+func (u *UI) expandDiff(fields []string) {
+	number, ok := parseDiffArgs(fields)
+	if !ok {
 		u.view.PrintSystemMessage(yellow + "Usage: /diff [number]" + reset)
 		return
-	}
-	number := 0
-	if len(fields) == 2 {
-		parsed, err := strconv.Atoi(fields[1])
-		if err != nil || parsed < 1 {
-			u.view.PrintSystemMessage(yellow + "Usage: /diff [number]" + reset)
-			return
-		}
-		number = parsed
 	}
 	requested, total, ok := u.view.responseWriter.WriteStoredDiff(number)
 	if ok {
