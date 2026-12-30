@@ -398,6 +398,55 @@ func TestMarkdownWriterExpandsNumberedDiff(t *testing.T) {
 	}
 }
 
+func TestWriteDiffCoalescesSameFileDiffs(t *testing.T) {
+	var output bytes.Buffer
+	writer := NewMarkdownWriter(&output, false, 80)
+	writer.EnableDiffs()
+	writer.WriteDiff("--- a/one.go\n+++ b/one.go\n@@ -1 +1 @@\n-old\n+new")
+	writer.WriteDiff("--- a/two.go\n+++ b/two.go\n@@ -1 +1 @@\n-before\n+after")
+	// A later edit to one.go (after another file) joins diff 1 instead of
+	// becoming a separate one-line diff 3.
+	writer.WriteDiff("--- a/one.go\n+++ b/one.go\n@@ -2 +2 @@\n-older\n+newer")
+	if strings.Contains(output.String(), "diff 3") {
+		t.Fatalf("successive same-file edit created a new diff number: %q", output.String())
+	}
+	diffs := writer.StoredDiffs()
+	if len(diffs) != 2 {
+		t.Fatalf("stored diffs = %d, want 2 (one per file): %q", len(diffs), diffs)
+	}
+	if count := strings.Count(diffs[0], "--- a/one.go"); count != 1 {
+		t.Fatalf("merged diff repeats the file header %d times:\n%s", count, diffs[0])
+	}
+
+	output.Reset()
+	number, total, ok := writer.WriteStoredDiff(1)
+	if !ok || number != 1 || total != 2 {
+		t.Fatalf("expanded merged diff = number %d, total %d, ok %v", number, total, ok)
+	}
+	got := output.String()
+	for _, expected := range []string{"• Edited one.go (+2 -2) · diff 1 · expanded", "│ +new\n", "│ +newer\n"} {
+		if !strings.Contains(got, expected) {
+			t.Errorf("expanded merged diff missing %q: %q", expected, got)
+		}
+	}
+	if strings.Contains(got, "+after") {
+		t.Fatalf("merged diff leaked another file's hunks: %q", got)
+	}
+
+	// Creating a file and then editing it stays a single Added diff.
+	writer.ResetDiffs()
+	writer.WriteDiff("--- /dev/null\n+++ b/new.go\n@@ -0,0 +1 @@\n+package main")
+	writer.WriteDiff("--- a/new.go\n+++ b/new.go\n@@ -1 +1 @@\n-package main\n+package app")
+	if diffs := writer.StoredDiffs(); len(diffs) != 1 {
+		t.Fatalf("added-then-edited diffs = %d, want 1: %q", len(diffs), diffs)
+	}
+	output.Reset()
+	writer.WriteStoredDiff(1)
+	if got := output.String(); !strings.Contains(got, "• Added new.go") || !strings.Contains(got, "│ +package app") {
+		t.Fatalf("added-then-edited merged diff = %q", got)
+	}
+}
+
 func TestExpandedDiffWrapsWithGuide(t *testing.T) {
 	var output bytes.Buffer
 	writer := NewMarkdownWriter(&output, false, 12)

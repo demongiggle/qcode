@@ -111,10 +111,46 @@ func (w *MarkdownWriter) WriteDiff(diff string) {
 	defer func() { w.renderOut = previous }()
 	w.diffMu.Lock()
 	diff = w.policy.Text(redaction.Terminal, diff)
-	w.diffList = append(w.diffList, diff)
-	number := len(w.diffList)
+	number := w.appendStoredDiff(diff)
 	w.diffMu.Unlock()
 	w.writeDiffPreview(diff, number)
+}
+
+// appendStoredDiff stores diff under its file's entry, combining successive
+// edits to the same file into one diff instead of one entry per edit call.
+// Entries stay in first-edit order, so numbers printed in earlier previews
+// keep pointing at the same file. Caller holds diffMu.
+func (w *MarkdownWriter) appendStoredDiff(diff string) int {
+	path := parseDiffDetails(diff).path
+	for index, stored := range w.diffList {
+		if parseDiffDetails(stored).path == path {
+			w.diffList[index] = mergeDiffText(stored, diff)
+			return index + 1
+		}
+	}
+	w.diffList = append(w.diffList, diff)
+	return len(w.diffList)
+}
+
+// mergeDiffText appends incoming hunks to existing, dropping the incoming
+// ---/+++ header pair when existing already carries one.
+func mergeDiffText(existing, incoming string) string {
+	body := strings.TrimSuffix(incoming, "\n")
+	if lines := strings.Split(body, "\n"); hasDiffHeaders(lines) && hasDiffHeaders(diffLinesOf(existing)) {
+		body = strings.Join(lines[2:], "\n")
+	}
+	if strings.TrimSpace(body) == "" {
+		return existing
+	}
+	return strings.TrimSuffix(existing, "\n") + "\n" + body
+}
+
+func hasDiffHeaders(lines []string) bool {
+	return len(lines) >= 2 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ")
+}
+
+func diffLinesOf(diff string) []string {
+	return strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
 }
 
 func (w *MarkdownWriter) ResetDiffs() {
@@ -123,21 +159,46 @@ func (w *MarkdownWriter) ResetDiffs() {
 	w.diffMu.Unlock()
 }
 
-// WriteStoredDiff expands a numbered diff. Number zero selects the latest.
-func (w *MarkdownWriter) WriteStoredDiff(number int) (int, int, bool) {
-	w.stateMu.Lock()
-	defer w.stateMu.Unlock()
+// StoredDiffs returns a snapshot of the saved diffs, one per file in
+// first-edit order; successive edits to a file are combined into its diff.
+func (w *MarkdownWriter) StoredDiffs() []string {
+	if w == nil {
+		return nil
+	}
 	w.diffMu.Lock()
+	defer w.diffMu.Unlock()
+	if len(w.diffList) == 0 {
+		return nil
+	}
+	return append([]string(nil), w.diffList...)
+}
+
+// StoredDiff returns a saved diff by 1-based number. Number zero selects the latest.
+func (w *MarkdownWriter) StoredDiff(number int) (string, int, int, bool) {
+	if w == nil {
+		return "", number, 0, false
+	}
+	w.diffMu.Lock()
+	defer w.diffMu.Unlock()
 	total := len(w.diffList)
 	if number == 0 {
 		number = total
 	}
 	if number < 1 || number > total {
-		w.diffMu.Unlock()
-		return number, total, false
+		return "", number, total, false
 	}
-	diff := w.diffList[number-1]
-	w.diffMu.Unlock()
+	return w.diffList[number-1], number, total, true
+}
+
+// WriteStoredDiff expands a numbered diff. Number zero selects the latest.
+func (w *MarkdownWriter) WriteStoredDiff(number int) (int, int, bool) {
+	w.stateMu.Lock()
+	defer w.stateMu.Unlock()
+	diff, resolved, total, ok := w.StoredDiff(number)
+	if !ok {
+		return resolved, total, false
+	}
+	number = resolved
 	previous := w.renderOut
 	w.renderOut = transcript.NewGroup(w.out)
 	defer func() { w.renderOut = previous }()
@@ -322,6 +383,52 @@ func (w *MarkdownWriter) writeDiffLines(lines []string, truncate bool) {
 	}
 }
 
+func diffLineStyle(line string) string {
+	switch {
+	case strings.HasPrefix(line, "@@"):
+		return cyan
+	case strings.HasPrefix(line, "+"):
+		return green
+	case strings.HasPrefix(line, "-"):
+		return red
+	case strings.HasPrefix(line, "..."):
+		return yellow
+	default:
+		return dim
+	}
+}
+
+func renderDiffReport(diff string, number int, unicode, color bool) string {
+	details := parseDiffDetails(diff)
+	marker := "• "
+	separator := "·"
+	escapeLabel := "␛"
+	if !unicode {
+		marker = "* "
+		separator = "-"
+		escapeLabel = "<ESC>"
+	}
+	details.path = sanitizeDiffLine(details.path, escapeLabel)
+	var b strings.Builder
+	if color {
+		fmt.Fprintf(&b, "%s%s%s%s%s %s%s (%s+%d%s %s-%d%s) %s%s diff %d%s", cyan, marker, reset, bold, details.action, details.path, reset, green, details.additions, reset, red, details.deletions, reset, dim, separator, number, reset)
+	} else {
+		fmt.Fprintf(&b, "%s%s %s (+%d -%d) %s diff %d", marker, details.action, details.path, details.additions, details.deletions, separator, number)
+	}
+	for _, line := range details.lines {
+		line = sanitizeDiffLine(line, escapeLabel)
+		b.WriteByte('\n')
+		if color {
+			b.WriteString(diffLineStyle(line))
+			b.WriteString(line)
+			b.WriteString(reset)
+		} else {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
 func (w *MarkdownWriter) writeStyledDiffLine(line string, truncate bool) {
 	escapeLabel := "␛"
 	if !w.unicode {
@@ -349,24 +456,9 @@ func (w *MarkdownWriter) writeStyledDiffLine(line string, truncate bool) {
 	if w.enabled {
 		styledMarker = dim + marker + reset
 	}
-	style := ""
-	if w.enabled {
-		switch {
-		case strings.HasPrefix(line, "@@"):
-			style = cyan
-		case strings.HasPrefix(line, "+"):
-			style = green
-		case strings.HasPrefix(line, "-"):
-			style = red
-		case strings.HasPrefix(line, "..."):
-			style = yellow
-		default:
-			style = dim
-		}
-	}
 	rendered := line
-	if style != "" {
-		rendered = style + line + reset
+	if w.enabled {
+		rendered = diffLineStyle(line) + line + reset
 	}
 	fmt.Fprintln(w.output(), wrapANSI(styledMarker+rendered, w.width, styledMarker))
 }

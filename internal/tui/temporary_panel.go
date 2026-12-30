@@ -19,11 +19,18 @@ const (
 	reviewPanel
 )
 
+type reportPage struct {
+	title string
+	body  string
+}
+
 // All fields are guarded by InputController.stateMu. Only logical, display-safe
 // content lives here. Raw answers stay in the questionnaire and line editor.
 type temporaryPanel struct {
 	mode                         panelMode
 	title, body, hints, feedback string
+	pages                        []reportPage
+	pageIndex                    int
 	choices, descriptions        []string
 	selected, offset, page, last int
 	custom, follow, navigable    bool
@@ -76,10 +83,37 @@ func redactStyledText(text string, policy *redaction.Policy) string {
 }
 
 func (c *InputController) showReport(title, body string) {
+	c.showReportPages([]reportPage{{title: title, body: body}}, 0)
+}
+
+func (c *InputController) showReportPages(pages []reportPage, start int) {
+	if len(pages) == 0 {
+		return
+	}
 	host := c.currentHost()
 	browsing, anchor := host.SavedViewportState()
-	body = redactStyledText(body, host.Redaction())
-	c.setPanel(&temporaryPanel{title: title, body: body, styled: true, hints: "Up/Down Scroll   PgUp/PgDn Page   Home/End   Esc Close"})
+	policy := host.Redaction()
+	redacted := make([]reportPage, len(pages))
+	for i, page := range pages {
+		redacted[i] = reportPage{
+			title: page.title,
+			body:  redactStyledText(page.body, policy),
+		}
+	}
+	start = max(0, min(len(redacted)-1, start))
+	hints := "Up/Down Scroll   PgUp/PgDn Page   Home/End   Esc Close"
+	if len(redacted) > 1 {
+		hints = "Left/Right Diff   " + hints
+	}
+	c.setPanel(&temporaryPanel{
+		title:     redacted[start].title,
+		body:      redacted[start].body,
+		pages:     redacted,
+		pageIndex: start,
+		navigable: len(redacted) > 1,
+		styled:    true,
+		hints:     hints,
+	})
 	defer func() {
 		c.setPanel(nil)
 		host.RestoreViewportState(browsing, anchor)
@@ -140,17 +174,39 @@ func (c *InputController) panelKey(key rune, empty bool) rune {
 			p.follow = false
 			p.offset += step
 		}
-	case lineedit.KeyAltLeft, lineedit.KeyAltRight:
-		if p.navigable {
-			p.nav = 1
-			if key == lineedit.KeyAltLeft {
-				p.nav = -1
+	case lineedit.KeyLeft, lineedit.KeyRight, lineedit.KeyAltLeft, lineedit.KeyAltRight:
+		if p.mode == reportPanel && len(p.pages) > 1 {
+			step := 1
+			if key == lineedit.KeyLeft || key == lineedit.KeyAltLeft {
+				step = -1
 			}
-			return '\r'
+			next := max(0, min(len(p.pages)-1, p.pageIndex+step))
+			if next != p.pageIndex {
+				p.pageIndex = next
+				p.title = p.pages[next].title
+				p.body = p.pages[next].body
+				p.offset = 0
+				p.follow = false
+			}
+			return 0
+		}
+		if key == lineedit.KeyAltLeft || key == lineedit.KeyAltRight {
+			if p.navigable {
+				p.nav = 1
+				if key == lineedit.KeyAltLeft {
+					p.nav = -1
+				}
+				return '\r'
+			}
+			if p.mode != reportPanel {
+				return key
+			}
+			return 0
 		}
 		if p.mode != reportPanel {
 			return key
 		}
+		return 0
 	default:
 		if p.mode == reportPanel {
 			if key == 'q' {
@@ -261,6 +317,7 @@ func (c *InputController) panelRows(width, height int, unicode, color bool) (row
 	title := p.title
 	hints := p.hints
 	if p.mode == reportPanel && unicode {
+		hints = strings.Replace(hints, "Left/Right", "←→", 1)
 		hints = strings.Replace(hints, "Up/Down", "↑↓", 1)
 	}
 	if p.mode == choicePanel && p.editor == "" {
