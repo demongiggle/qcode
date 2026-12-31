@@ -101,7 +101,7 @@ func formatMemoList(items []memo.Memo, width int, color bool) string {
 	return out.String()
 }
 
-// showMemoView lists memos newest-first and supports view/edit/del/add/put.
+// showMemoView lists memos newest-first and supports add/edit/del/put.
 func (u *UI) showMemoView(ctx context.Context) {
 	store := u.memoStoreOrNil()
 	if store == nil {

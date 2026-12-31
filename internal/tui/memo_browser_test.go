@@ -51,8 +51,8 @@ func runMemoKeys(t *testing.T, u *UI, keys string) string {
 }
 
 func TestMemoRawEditorIsolatesCancellation(t *testing.T) {
-	for _, tc := range []struct{ keys, marker string }{{"aabcdef\x1b[D", "New memo"}, {"e", "Edit memo"}, {"d", "Delete selected memo?"}, {"p", "Replace current draft?"}} {
-		t.Run(tc.keys[:1], func(t *testing.T) {
+	for _, tc := range []struct{ name, keys, marker string }{{"add", "aabcdef\x1b[D", "New memo"}, {"edit", "e", "Edit memo"}, {"delete", "d", "Delete selected memo?"}, {"enter-put", "\r", "Replace current draft?"}} {
+		t.Run(tc.name, func(t *testing.T) {
 			u, s := memoFixture(t, "original")
 			c := u.inputCtrl()
 			c.SetDraft("main", "unfinished draft")
@@ -85,7 +85,7 @@ func TestMemoRedactionOnlyAffectsDisplay(t *testing.T) {
 	u, s := memoFixture(t, raw)
 	c := u.inputCtrl()
 	c.SetDraft("main", "/memo")
-	c.input.route([]byte("e\r" + "vp" + arrowDownSequence + "\r"))
+	c.input.route([]byte("e\r\r" + arrowDownSequence + "\r"))
 	u.handleSubmittedLine(context.Background(), "/memo")
 	if items := memoSnapshot(t, s); len(items) != 1 || items[0].Text != raw {
 		t.Fatalf("saved %v", items)
@@ -111,7 +111,7 @@ func TestMemoPutPreservesSlashDraft(t *testing.T) {
 		u, s := memoFixture(t, value)
 		c := u.inputCtrl()
 		c.SetDraft("main", "/memo")
-		c.input.route([]byte("p\r"))
+		c.input.route([]byte("\r\r"))
 		u.handleSubmittedLine(context.Background(), "/memo")
 		if len(memoSnapshot(t, s)) != 0 || c.Draft("main") != value || u.view.inputText != value || u.view.inputDisplay != value {
 			t.Fatalf("failed to put %q", value)
@@ -125,7 +125,7 @@ func TestMemoPutPreservesSlashDraft(t *testing.T) {
 	}
 }
 
-func TestMemoMultilinePasteSearchAndDetail(t *testing.T) {
+func TestMemoMultilinePasteSearchPreview(t *testing.T) {
 	u, s := memoFixture(t)
 	u.inputCtrl().input.route([]byte("q"))
 	u.handleSubmittedLine(context.Background(), "/memo")
@@ -133,13 +133,13 @@ func TestMemoMultilinePasteSearchAndDetail(t *testing.T) {
 		t.Fatal("empty view wrote to transcript")
 	}
 	payload := "登入\tstep\r\n" + strings.Repeat("x", 120) + "\nthree\nfour"
-	out := runMemoKeys(t, u, "a"+bracketedPasteStart+payload+bracketedPasteEnd+"\n完\r"+"aother\r/登錯\x7f入\rvqve!\rq")
+	out := runMemoKeys(t, u, "a"+bracketedPasteStart+payload+bracketedPasteEnd+"\n完\r"+"aother\r/登錯\x7f入\re!\rq")
 	items := memoSnapshot(t, s)
 	want := strings.ReplaceAll(payload, "\r\n", "\n") + "\n完!"
 	if len(items) != 2 || items[1].Text != want {
 		t.Fatalf("unexpected result %v", items)
 	}
-	for _, part := range []string{"╭─ PREVIEW ─", "╰──", "Filter: 登入", "Created", "Updated", "登入    step", "/ 4096 bytes"} {
+	for _, part := range []string{"╭─ PREVIEW ─", "╰──", "Filter: 登入", "登入    step", "/ 4096 bytes"} {
 		if !strings.Contains(out, part) {
 			t.Errorf("missing %q", part)
 		}
@@ -147,7 +147,7 @@ func TestMemoMultilinePasteSearchAndDetail(t *testing.T) {
 	if strings.Contains(out, "(hide ") {
 		t.Fatal("folded memo")
 	}
-	runMemoKeys(t, u, "\x1b[3~\r"+"vd"+arrowUpSequence+"\rq")
+	runMemoKeys(t, u, "\x1b[3~\r"+"d"+arrowUpSequence+"\rq")
 	if items := memoSnapshot(t, s); len(items) != 1 || items[0].Text != want {
 		t.Fatalf("wrong deletion %v", items)
 	}
@@ -192,7 +192,7 @@ func TestMemoInlineStoreFailures(t *testing.T) {
 	}
 	u.inputCtrl().SetDraft("main", "keep")
 	var screen strings.Builder
-	_, err := showMemoBrowser(ctx, u, s, strings.NewReader("p"+arrowUpSequence+"\r\r\x03"), &screen, stale, 40, 8, false, false)
+	_, err := showMemoBrowser(ctx, u, s, strings.NewReader("\r"+arrowUpSequence+"\r\r\x03"), &screen, stale, 40, 8, false, false)
 	if err != nil || !strings.Contains(screen.String(), "unknown memo ID") || u.inputCtrl().Draft("main") != "keep" {
 		t.Fatalf("stale put failed: %v %q", err, screen.String())
 	}

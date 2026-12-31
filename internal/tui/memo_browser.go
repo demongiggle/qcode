@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"strings"
 	"unicode/utf8"
@@ -16,7 +15,6 @@ type memoBrowserMode int
 const (
 	memoModeList memoBrowserMode = iota
 	memoModeSearch
-	memoModeDetail
 	memoModeEdit
 	memoModeDeleteConfirm
 	memoModeReplaceConfirm
@@ -25,13 +23,13 @@ const (
 
 type memoBrowser struct {
 	// Keep originals separate from the terminal-safe strings used by search and rendering.
-	memos                        []memo.Memo
-	display                      []string
-	matches                      []int
-	selected, start, choice, top int
-	mode, back                   memoBrowserMode
-	query, status                string
-	editor                       memoEditor
+	memos                   []memo.Memo
+	display                 []string
+	matches                 []int
+	selected, start, choice int
+	mode, back              memoBrowserMode
+	query, status           string
+	editor                  memoEditor
 }
 
 func (b *memoBrowser) load(items []memo.Memo, policy *redaction.Policy) {
@@ -51,7 +49,7 @@ func (b *memoBrowser) filter() {
 			b.matches = append(b.matches, i)
 		}
 	}
-	b.selected, b.start, b.top = 0, 0, 0
+	b.selected, b.start = 0, 0
 }
 
 func (b *memoBrowser) refresh(ctx context.Context, store memoStore, policy *redaction.Policy, id string) {
@@ -122,7 +120,7 @@ func showMemoBrowser(ctx context.Context, u *UI, store memoStore, in io.Reader, 
 				return msg, err
 			}
 		default:
-			if b.browseKey(ctx, u, store, item, key, width, visible) {
+			if b.browseKey(ctx, u, store, item, key, visible) {
 				return "", nil
 			}
 		}
@@ -214,13 +212,9 @@ func (b *memoBrowser) confirmKey(ctx context.Context, u *UI, store memoStore, it
 }
 
 // browseKey returns true when the user closes the browser.
-func (b *memoBrowser) browseKey(ctx context.Context, u *UI, store memoStore, item memo.Memo, key string, width, visible int) bool {
+func (b *memoBrowser) browseKey(ctx context.Context, u *UI, store memoStore, item memo.Memo, key string, visible int) bool {
 	switch key {
 	case "q", "Q", "\x1b", "\b", "\x7f":
-		if b.mode == memoModeDetail {
-			b.mode = memoModeList
-			return false
-		}
 		if key == "\x7f" || key == "\b" {
 			if item.ID != "" {
 				b.mode, b.back, b.choice = memoModeDeleteConfirm, memoModeList, 1
@@ -255,23 +249,15 @@ func (b *memoBrowser) browseKey(ctx context.Context, u *UI, store memoStore, ite
 		if item.ID != "" {
 			b.back, b.mode, b.choice = b.mode, memoModeDeleteConfirm, 1
 		}
-	case "p", "P":
+	case "\r", "\n":
 		if item.ID != "" {
 			b.back, b.mode, b.choice = b.mode, memoModePutChoice, 0
 			if currentDraftHasText(u) {
 				b.mode, b.choice = memoModeReplaceConfirm, 1
 			}
 		}
-	case "\r", "\n", "v", "V":
-		if item.ID != "" {
-			b.mode, b.top = memoModeDetail, 0
-		}
 	default:
-		if b.mode == memoModeDetail {
-			pager := planPager{lines: memoLines(b.display[b.matches[b.selected]], width), top: b.top}
-			pager.navigate(key, visible)
-			b.top = pager.top
-		} else if n := len(b.matches); n > 0 {
+		if n := len(b.matches); n > 0 {
 			switch key {
 			case arrowUpSequence:
 				b.selected = (b.selected + n - 1) % n
@@ -334,16 +320,14 @@ func (b *memoBrowser) render(out io.Writer, width, height int, color, unicodeEna
 	if b.mode == memoModeEdit {
 		return b.editor.render(out, lines, width, height, color, unicodeEnabled, policy)
 	}
-	var item memo.Memo
 	text := ""
 	if len(b.matches) > 0 {
-		idx := b.matches[b.selected]
-		item, text = b.memos[idx], b.display[idx]
+		text = b.display[b.matches[b.selected]]
 	}
 	visible := 1
 	switch b.mode {
 	case memoModeList, memoModeSearch:
-		actions := "/: search | a: add | Enter: view | e: edit | d: delete | p: put | r: reload"
+		actions := "/: search | a: add | Enter: put | e: edit | d: delete | r: reload"
 		lines[0] = viewHeading(matchSummary("Memos", len(b.matches), len(b.memos)), color)
 		first := 1
 		if b.mode == memoModeSearch || b.query != "" {
@@ -398,13 +382,6 @@ func (b *memoBrowser) render(out io.Writer, width, height int, color, unicodeEna
 			}
 			lines[height-1] = frame.bottom
 		}
-	case memoModeDetail:
-		setListFooter(out, "e: edit | d: delete | p: put | PgUp/PgDn: page | q: back", selectorLeaveHint)
-		lines[0] = viewHeading(fmt.Sprintf("Memo %d/%d  Created %s  Updated %s", b.selected+1, len(b.matches), item.CreatedAt.Local().Format("2006-01-02 15:04"), item.UpdatedAt.Local().Format("2006-01-02 15:04")), color)
-		body := memoLines(text, width)
-		visible = max(1, height-1)
-		b.top = min(b.top, max(0, len(body)-visible))
-		copy(lines[1:height], body[b.top:])
 	default:
 		setListFooter(out, "Enter: choose | Up/Down: move", selectorLeaveHint)
 		title, options := "Delete selected memo?", []string{"Delete", "Cancel"}

@@ -33,19 +33,18 @@ work, and is never injected into model context.
 ## Manage view
 
 Run `/memo` in the terminal to browse the newest memos first. The preview
-follows the selection. The browser uses the active theme and adjusts to
-terminal resizing.
+follows the selection and shows the full selected memo. The browser uses the
+active theme and adjusts to terminal resizing.
 
 | Key | Action |
 | --- | --- |
-| Up, Down, PgUp, PgDn, Home, End | Navigate the list or scroll the full memo |
+| Up, Down, PgUp, PgDn, Home, End | Navigate the list |
 | `/` | Filter the displayed text as you type. Enter applies the filter and Esc clears it |
-| Enter or `v` | Open the full memo with its creation and update times |
+| Enter | Put the selected memo to the prompt (see below) |
 | `a` | Add a memo from the list |
-| `e`, `d`, `p` | Edit, delete, or put the selected memo from the list or detail view |
-| Delete | Open the delete confirmation with Cancel selected |
+| `e`, `d` | Edit or delete the selected memo |
+| Delete, Backspace | Open the delete confirmation with Cancel selected |
 | `r` | Reload the list after changes in another session |
-| `q`, Esc, Backspace in detail | Return to the list |
 | Ctrl+C | Close the browser from any screen and discard unsaved edits. A running agent continues |
 
 Use Up/Down and Enter in confirmation screens. Esc goes back without
@@ -63,8 +62,8 @@ fails, the editor keeps your changes and shows the error inline.
 
 ## Put to prompt
 
-- Selecting put fills the current TUI input box without submitting, so you can
-  edit before pressing Enter.
+- Pressing Enter on a memo fills the current TUI input box without submitting,
+  so you can edit before pressing Enter again.
 - If the input box already has draft text, qcode asks for confirmation and
   only replaces on explicit approval (Cancel is the safe default).
 - After confirmation, choose put and remove (default: one-shot ideas are
