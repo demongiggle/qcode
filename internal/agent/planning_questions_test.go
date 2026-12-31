@@ -458,3 +458,60 @@ func TestPlanningMissingOptionsFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanModeQuestionsMarkFirstOptionRecommended(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       ExecutionMode
+		options    []string
+		want       []string
+		wantCustom bool
+	}{
+		{"plan untagged", ModePlan, []string{"SQLite", "Postgres"}, []string{"SQLite [recommend]", "Postgres"}, false},
+		{"plan tag on second", ModePlan, []string{"SQLite", "Postgres [recommend]"}, []string{"SQLite [recommend]", "Postgres"}, false},
+		{"plan tag case and duplicates", ModePlan, []string{"SQLite [Recommend]", "Postgres [recommend]"}, []string{"SQLite [recommend]", "Postgres"}, false},
+		{"skill plan untagged", ModeSkillPlan, []string{"SQLite", "Postgres"}, []string{"SQLite", "Postgres"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(&planningDialogueProvider{messages: []llm.Message{{Role: "assistant", Content: "done"}}}, "model", &modeTestToolset{}, trace.New(io.Discard, false), io.Discard, 3)
+			setPlanningMode(a, tc.mode)
+			var shown []Question
+			a.SetQuestioner(func(_ context.Context, questions []Question) ([]string, error) {
+				shown = questions
+				// Answer with the bare first label, as a typed reply would.
+				return []string{stripRecommendLabel(questions[0].Options[0])}, nil
+			})
+			arguments, err := json.Marshal(map[string]any{
+				"questions": []map[string]any{{"question": "Which store?", "options": tc.options}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := a.askQuestions(context.Background(), arguments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(shown) != 1 || strings.Join(shown[0].Options, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("options = %v, want %v", shown, tc.want)
+			}
+			if result.CustomUserAnswer != tc.wantCustom {
+				t.Fatalf("custom = %v, want %v (bare label should count as selecting the option)", result.CustomUserAnswer, tc.wantCustom)
+			}
+		})
+	}
+}
+
+func TestPlanPromptPutsRecommendedOptionFirst(t *testing.T) {
+	for name, text := range map[string]string{
+		"PlanModeSuffix":   prompt.PlanModeSuffix,
+		"AskQuestionsTool": prompt.AskQuestionsTool,
+	} {
+		lower := strings.ToLower(text)
+		if !strings.Contains(lower, "recommend") || !strings.Contains(lower, "[recommend]") || !strings.Contains(lower, "first") {
+			t.Fatalf("%s must instruct putting the recommended option first with [recommend]: %q", name, text)
+		}
+	}
+	if strings.Contains(prompt.SkillPlanModeSuffix, "[recommend]") || strings.Contains(prompt.InteractiveModeSuffix, "[recommend]") {
+		t.Fatal("[recommend] instruction leaked outside Plan mode")
+	}
+}

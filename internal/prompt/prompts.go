@@ -31,7 +31,9 @@ defaults for those and state your assumptions in the plan summary.
 
 Bundle related questions into 1-2 focused rounds (at most 3 rounds per request)
 with one decision per questions array entry. Ask again only if a blocking
-ambiguity remains.
+ambiguity remains. For every question, put the option you recommend first and
+append '[recommend]' to its label (exactly one option per question); qcode
+marks the first option '[recommend]' even if its label omits the tag.
 
 Once the core spec is clear—or when the 3-round question budget is reached—
 submit one complete, self-contained implementation plan with the propose_plan
@@ -404,7 +406,7 @@ const (
 	SkillTool                  = "Load an available workspace skill's name, absolute SKILL.md path, base directory, and complete instructions. Call this before performing work covered by that skill. If the complete skill text already appears in this conversation, calling skill returns a short note instead of another copy."
 	ProposePlanTool            = "Save a complete, self-contained implementation plan for the user to review. Implementation runs in a fresh conversation containing only this plan (without prior chat history), so include all necessary context, user decisions, file paths, and assumptions. Call once blocking decisions are resolved, using reasonable defaults (documented in summary) for minor details. This tool is available only in Plan mode and ends the current planning request."
 	ProposeSkillTool           = "Save a complete qcode SKILL.md draft for the user to review and refine before creation. This tool is available only in Skill Plan mode."
-	AskQuestionsTool           = "Ask the user a blocking questionnaire about unresolved design decisions. In Plan and Skill Plan modes, bundle blocking questions into 1-2 rounds (at most 3 rounds per request) and use sensible defaults for minor details; each call returns one answer per question and then work continues."
+	AskQuestionsTool           = "Ask the user a blocking questionnaire about unresolved design decisions. In Plan and Skill Plan modes, bundle blocking questions into 1-2 rounds (at most 3 rounds per request) and use sensible defaults for minor details; each call returns one answer per question and then work continues. In Plan mode, put the option you recommend first and append '[recommend]' to its label."
 	InteractiveQuestionsTool   = "Ask the user one focused blocking question when its answer will avoid several broad workspace searches or resolve an important ambiguity. The answer is returned so you can continue the current request."
 	TodoAddTool                = "Add one execution checklist item in status todo. Use it when multi-step work grows; keep titles short. The updated checklist is returned."
 	TodoUpdateTool             = "Rename an execution checklist item and/or flip its status. Call it only when the title or status actually changes; the updated checklist is returned."

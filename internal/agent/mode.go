@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -497,6 +496,9 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 		if len(questions[i].Options) == 1 || len(questions[i].Options) > 6 {
 			return llm.ToolResult{}, fmt.Errorf("question %d must have 2-6 options", i+1)
 		}
+		if a.PlanMode() {
+			markFirstOptionRecommended(questions[i].Options)
+		}
 	}
 
 	// Count rejected questionnaires, not individual questions. On the third
@@ -531,7 +533,7 @@ func (a *Agent) askQuestions(ctx context.Context, arguments json.RawMessage) (ll
 	}
 	customReply := false
 	for i, q := range questions {
-		if !slices.Contains(q.Options, answers[i]) {
+		if !selectedOption(q.Options, answers[i]) {
 			customReply = true
 			break
 		}
@@ -586,6 +588,45 @@ func formatQuestionAnswers(questions []Question, answers []string) string {
 		}
 	}
 	return strings.TrimSuffix(out.String(), "\n")
+}
+
+const recommendLabel = "[recommend]"
+
+// markFirstOptionRecommended normalizes option labels for Plan-mode
+// questions: any trailing [recommend] tag (case-insensitive) is stripped
+// from every option, then the first option gets the canonical tag. The
+// Plan prompt tells the model to put its recommended option first, so the
+// tag marks that choice in every renderer without changing option order
+// or the parallel descriptions.
+func markFirstOptionRecommended(options []string) {
+	for i, option := range options {
+		if stripped := stripRecommendLabel(option); stripped != "" {
+			options[i] = stripped
+		}
+	}
+	if len(options) > 0 && !strings.HasSuffix(options[0], recommendLabel) {
+		options[0] += " " + recommendLabel
+	}
+}
+
+func stripRecommendLabel(option string) string {
+	trimmed := strings.TrimSpace(option)
+	if len(trimmed) >= len(recommendLabel) && strings.EqualFold(trimmed[len(trimmed)-len(recommendLabel):], recommendLabel) {
+		return strings.TrimSpace(trimmed[:len(trimmed)-len(recommendLabel)])
+	}
+	return trimmed
+}
+
+// selectedOption reports whether answer picks one of options, ignoring a
+// trailing [recommend] tag on either side so typing the bare label of the
+// recommended option still counts as selecting it, not as a custom reply.
+func selectedOption(options []string, answer string) bool {
+	for _, option := range options {
+		if option == answer || stripRecommendLabel(option) == strings.TrimSpace(answer) {
+			return true
+		}
+	}
+	return false
 }
 
 // Some models return choice objects even when the schema requests strings.

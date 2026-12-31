@@ -39,7 +39,9 @@ Commands:
   a questionnaire in the same turn wait until your answers have been
   processed. Ctrl+C cancels the questionnaire.
 - A temporary panel replaces the composer and shows the question number and
-  answered count. The first option is highlighted. Use Up/Down or a number to
+  answered count. The first option is highlighted. In Plan mode the model puts
+  its recommended option first and labels it `[recommend]`; qcode ensures
+  exactly the first option carries that label. Use Up/Down or a number to
   select, then Enter to confirm. Select Other to type a custom answer.
   PgUp/PgDn scroll long descriptions and the review. In a round with several
   questions, answers stay in the panel until you submit the round to

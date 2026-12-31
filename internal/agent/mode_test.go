@@ -198,7 +198,11 @@ func TestQuestionsKeepOptionsAcrossModes(t *testing.T) {
 						t.Fatalf("question options or custom answer lost: %+v", questions)
 					}
 					for i, option := range test.options {
-						if questions[0].Options[i] != option || questions[0].OptionDescriptions[i] != test.descriptions[i] {
+						want := option
+						if mode == ModePlan && i == 0 {
+							want += " [recommend]"
+						}
+						if questions[0].Options[i] != want || questions[0].OptionDescriptions[i] != test.descriptions[i] {
 							t.Fatalf("choice %d changed: %+v", i+1, questions[0])
 						}
 					}
