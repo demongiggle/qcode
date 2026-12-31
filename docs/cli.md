@@ -131,6 +131,7 @@ inheritance and file lookup order.
 | `QCODE_THINKING` | Explicit thinking level. |
 | `QCODE_BASE_URL` | Provider endpoint. |
 | `QCODE_API_KEY` | Provider credential; takes priority over provider-specific keys. |
+| `QCODE_CHATGPT_TRANSPORT` | ChatGPT transport (`websocket` or `http`); overrides `[chatgpt] transport`. |
 | `OLLAMA_API_KEY` | Fallback credential for `ollama-cloud` (and its instances) when `QCODE_API_KEY` is empty. |
 | `OPENAI_API_KEY` | Fallback credential for `openai` (and its instances) when `QCODE_API_KEY` is empty. |
 | `GEMINI_API_KEY` | Preferred fallback credential for `gemini` (and its instances); takes priority over `GOOGLE_API_KEY`. |

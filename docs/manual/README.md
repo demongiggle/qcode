@@ -6,9 +6,10 @@ implementation and architecture details and shows how to use each feature.
 The **Use cases** pages after chapter 3 walk through repository onboarding,
 bug fixes with queued checks, planning with execution checklists, independent agent tabs, reusable skills,
 and resuming or sharing work. The guide also covers automatic code review with `/autoreview`, pinned latest prompts,
-steering and pending-work removal, the live Todo panel with Alt+T, pasted-block handling, /compact show inspection,
-model-operation progress and elapsed time, Gemini and named provider instances with
-change_directory and directory approvals, allowed-model roster for helper
+steering and pending-work removal, the live Todo panel with Alt+T, pasted-block and image-paste (`/paste`) handling, /compact show inspection,
+questions and local reports (including `/usage` and `/diff`) in a temporary panel, enriched tool-activity summaries,
+model-operation progress and elapsed time, Gemini (including Neon and Helium) and named provider instances with
+change_directory, multiple registered working directories with `/dirs`, and directory approvals, allowed-model roster for helper
 model choice with main-decided thinking levels, `qcode setup` wizard and MCP servers,
 tool approvals and prompt-injection
 warnings, cross-backend model-switch warnings and /provider switching, ChatGPT subscription login,
@@ -28,9 +29,9 @@ autoloading, always-load and companion files, official skills, and sandbox comma
 - **PDF:** [`qcode-user-manual.pdf`](qcode-user-manual.pdf)
 - **Screenshots:** [`assets/`](assets/) — illustrative terminal screens
   rendered for print clarity (TUI layout, `/help`, `/model` names only,
-  agents, Plan mode, Todo checklist, Skill Plan question, `/remote` QR, diff/export,
-  `/interactive` question, `/theme` live preview, and `/resume` with pins
-  and transcript preview).
+  agents, Plan mode, Todo checklist, Skill Plan question panel, `/remote` QR, diff/export,
+  `/interactive` question panel, `/theme` live PREVIEW box, and `/resume` with pins
+  and its PREVIEW-box transcript preview).
 
 ## Regenerate
 

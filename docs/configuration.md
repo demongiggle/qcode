@@ -296,7 +296,9 @@ Profiles merge **field by field** through the usual config layers. An omitted
 field inherits; an explicit empty string clears a lower-priority profile value
 and lets the provider use its built-in endpoint or no configured key. Higher
 priority flags/environment still win. ChatGPT uses `[chatgpt].oauth_path`, not
-an API key; `providers.chatgpt.api_key`, `providers.chatgpt.api_key_path`, or
+an API key; `[chatgpt] transport` selects `"websocket"` (the default on the
+official SIWC endpoint, with bounded HTTP/SSE fallback) or `"http"` (HTTP/SSE
+only), and `QCODE_CHATGPT_TRANSPORT` overrides it. `providers.chatgpt.api_key`, `providers.chatgpt.api_key_path`, or
 root `api_key` with `provider = "chatgpt"` is invalid and fails startup (use
 OAuth). Edit profiles in config and restart to load changes; `/provider` does
 not prompt for or edit keys.

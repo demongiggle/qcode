@@ -338,7 +338,7 @@ def make_screenshots() -> dict[str, Path]:
             ("-   login_once(context)", RED, None, False),
             ("+   login_with_retry(context, attempts=3)", GREEN, None, False),
             ("", FG, None, False),
-            ("/diff expands latest; /diff 3 expands saved diff 3", DIM, None, False),
+            ("/diff opens it in a panel; Left/Right steps between files", DIM, None, False),
             ("", FG, None, False),
             ("╭─ PROMPT ────────────────────────────── [INTERACTIVE] ─╮", CYAN, None, True),
             ("│ ❯ /export pretty", WHITE, None, True),
@@ -359,19 +359,15 @@ def make_screenshots() -> dict[str, Path]:
             ("[main ●]    Ctrl+PgUp/PgDn · Alt+,/.", CYAN, None, True),
             ("✦ migrate the database", MAGENTA, PROMPT_BG, True),
             ("│ migrate the database", MAGENTA, None, False),
-            ("Question 1/1:", YELLOW, None, True),
-            ("Which database should I use for this task?", YELLOW, None, True),
             ("", FG, None, False),
-            ("   1) SQLite - local file, zero setup", FG, None, False),
-            ("   2) Postgres - shared, needs connection", FG, None, False),
-            ("", FG, None, False),
-            ("Choose an option or type your own answer.", DIM, None, False),
-            ("Esc defers; Ctrl+C cancels active work.", DIM, None, False),
-            ("Answer 1/1> 1", WHITE, None, True),
-            ("╭─ STEER ──────────────────── [INTERACTIVE] ─╮", CYAN, None, True),
-            ("│ ❯ awaiting your answer", WHITE, None, True),
-            ("│          ↵: steer · ⇥: queue · ^C: cancel · Esc: review │", DIM, None, False),
-            ("╰────────────────────────────────────────────╯", CYAN, None, False),
+            ("╭─ Question 1/1 | 0/1 answered ───────────────────────────╮", CYAN, None, True),
+            ("│ Which database should I use for this task?              │", FG, None, False),
+            ("│ ❯ 1) SQLite - local file, zero setup                    │", CYAN, None, True),
+            ("│   2) Postgres - shared, needs connection                │", FG, None, False),
+            ("│   Other - type your own answer                          │", FG, None, False),
+            ("│                                                         │", FG, None, False),
+            ("│ ↑↓ Select   Enter Confirm   Esc Defer   Ctrl+C Cancel   │", DIM, None, False),
+            ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
             ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
@@ -391,12 +387,14 @@ def make_screenshots() -> dict[str, Path]:
             ("  Solarized Dark · Dark", FG, None, False),
             ("  Nord Dark · Dark", FG, None, False),
             ("", FG, None, False),
-            ("Preview Output", CYAN, None, True),
-            ("A response with **bold text** and a link.", (205, 214, 244), (30, 30, 46), False),
-            ("> A quoted passage from the answer.", (137, 180, 250), (30, 30, 46), False),
-            ("~ modified line", (249, 226, 175), (30, 30, 46), False),
-            ("+ added line", (166, 227, 161), (30, 30, 46), False),
-            ("╭─ PROMPT ── [INTERACTIVE] ─╮  ◆ ollama │ CTX ~73%", (203, 166, 247), (30, 30, 46), False),
+            ("╭─ PREVIEW ────────────────────────────────────────────────────╮", CYAN, None, True),
+            ("│ A response with **bold text** and a link.                    │", (205, 214, 244), None, False),
+            ("│ > A quoted passage from the answer.                          │", (137, 180, 250), None, False),
+            ("│ ~ modified line                                              │", (249, 226, 175), None, False),
+            ("│ + added line                                                 │", (166, 227, 161), None, False),
+            ("│ [MODE PLAN]  [CTX 73% left]                                  │", (203, 166, 247), None, False),
+            ("│ ✓ success  ! warning  × error                                │", (166, 227, 161), None, False),
+            ("╰──────────────────────────────────────────────────────────────╯", CYAN, None, False),
             ("Enter: apply | Up/Down: preview | PgUp/PgDn: page | Esc: back | Ctrl+C: close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73% │ STEP 0/32", DIM, STATUS_BG, False),
         ],
@@ -414,11 +412,11 @@ def make_screenshots() -> dict[str, Path]:
             ("  ●   Oct 09 10:20 | 1 agent | Explain this repository", FG, None, False),
             ("      Oct 08 16:30 | 1 agent | Migration review", FG, None, False),
             ("", FG, None, False),
-            ("── Preview ──────────────────────────────────────────────", DIM, None, False),
-            ("│ Run the login tests after the fix.", MAGENTA, None, False),
-            ("The login tests pass. The handler retries transient failures once.", FG, None, False),
-            ("Completed in 00:18 (10/09 10:15) · 2.1K tokens/s", GREEN, None, False),
-            ("─────────────────────────────────────────────────────────", DIM, None, False),
+            ("╭─ PREVIEW ────────────────────────────────────────────────────────────╮", CYAN, None, True),
+            ("│ Run the login tests after the fix.                                   │", MAGENTA, None, False),
+            ("│ The login tests pass. The handler retries transient failures once.   │", FG, None, False),
+            ("│ Completed in 00:18 (10/09 10:15) · 2.1K tokens/s                     │", GREEN, None, False),
+            ("╰──────────────────────────────────────────────────────────────────────╯", CYAN, None, False),
             ("", FG, None, False),
             ("Enter: resume | Tab: actions | Ctrl+D: delete all | Esc: back | Ctrl+C: close", DIM, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
@@ -433,19 +431,16 @@ def make_screenshots() -> dict[str, Path]:
             ("[main \u25cb]    Ctrl+PgUp/PgDn \u00b7 Alt+,/.", CYAN, None, True),
             ("\u2726 review database migrations before deployment", MAGENTA, PROMPT_BG, True),
             ("> review database migrations before deployment", DIM, None, False),
-            ("Question 1/2:", YELLOW, None, True),
-            ("When should this skill apply?", YELLOW, None, True),
             ("", FG, None, False),
-            ("   1) Before deploying migrations - review rollback and compatibility", FG, None, False),
-            ("   2) After a failed migration - diagnose and recover", FG, None, False),
-            ("", FG, None, False),
-            ("Choose an option or type your own answer.", DIM, None, False),
-            ("Esc defers; Ctrl+C cancels active work.", DIM, None, False),
-            ("Answer 1/2> 1", WHITE, None, True),
-            ("╭─ PROMPT ────────────────────── [SKILL PLAN] ─╮", CYAN, None, True),
-            ("│ ❯ awaiting your answer", WHITE, None, True),
-            ("│                                    ↵: send │", DIM, None, False),
-            ("╰──────────────────────────────────────────────╯", CYAN, None, False),
+            ("╭─ Question 1/2 | 0/2 answered ───────────────────────────╮", CYAN, None, True),
+            ("│ When should this skill apply?                           │", FG, None, False),
+            ("│ ❯ 1) Before deploying migrations - review rollback      │", CYAN, None, True),
+            ("│     and compatibility                                   │", FG, None, False),
+            ("│   2) After a failed migration - diagnose and recover    │", FG, None, False),
+            ("│   Other - type your own answer                          │", FG, None, False),
+            ("│                                                         │", FG, None, False),
+            ("│ ↑↓ Select   Enter Confirm   Esc Defer   Ctrl+C Cancel   │", DIM, None, False),
+            ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
             ("● Waiting for user input         qwen2.5-coder:7b · high", YELLOW, None, False),
             ("◆ ollama │ ~/demo │ CTX ▰▰▰▰▰▰▰▱▱▱ ~73%", DIM, STATUS_BG, False),
         ],
@@ -769,13 +764,13 @@ def build_pdf(images: dict[str, Path]):
         [
             "Tabs: `main` is always there. Extra agents appear as new tabs (up to 20 total).",
             "Latest prompt: a star marks up to three highlighted lines beneath the tabs. It changes when a task starts or steering is delivered. Pending input does not change it; completion keeps it, /clear and /new clear it, and /resume restores it. Small windows show fewer lines.",
-            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running then `Edited main.go`, with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Your submitted prompts also render inline Markdown here like answers (inline code, bold, italic, strikethrough, and links styled, markers consumed; the accent `│` bar (one blank line before and after, repeated on wrapped rows) and line breaks stay, heading/list/fence lines stay literal, and registered slash commands do not appear in the transcript at all (only their output does) — the pinned strip above stays literal). Parallel local read or write batches render under one `▸ Parallel (N calls)` row with indented tree-branch rows grouped by tool type across the batch, for example `└─ Read a.txt, b.txt` (up to four distinct targets, then an ellipsis); expanded details keep each call as its own indented tree-branch row under `✓ Parallel (N calls)`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
+            "Transcript: streamed answers with Markdown, tables, and compact tool activity like `Editing main.go (⠋)` while running, then a metadata-only completion summary such as `Edited a.go (+2 -1) · 2 edits` or `Shell · go test · 3.4s · 2 files` (counts, durations, and changed files, never file content; expanded details keep a running shell command's full text visible), with elapsed time like `▸ Thought for 3s`, and `▸ Shell · git status, git diff`. Your submitted prompts also render inline Markdown here like answers (inline code, bold, italic, strikethrough, and links styled, markers consumed; the accent `│` bar (one blank line before and after, repeated on wrapped rows) and line breaks stay, heading/list/fence lines stay literal, and registered slash commands do not appear in the transcript at all (only their output does) — the pinned strip above stays literal). Parallel local read or write batches render under one `▸ Parallel (N calls)` row with indented tree-branch rows grouped by tool type across the batch, for example `└─ Read a.txt, b.txt` (up to four distinct targets, then an ellipsis); expanded details keep each call as its own indented tree-branch row under `✓ Parallel (N calls)`. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs. One blank separator row sits between each pair of visible regions (pinned prompt, transcript, pending prompts, suggestions, Steer/Queued blocks, composer); very small terminals keep minimum output visible and omit separators that would hide content.",
             "Execution row: Ready idle, animated spinner plus Working, Thinking, Waiting for model, or Generating response with elapsed time and queue depth, Waiting for user input for approvals/questions, plus terminal states (Completed, Cancelled, Error). The model and thinking level sit on the right and hide independently; scrolling history replaces the row with a paused hint until Page Down resumes live output.",
             "Pending area: shows the current steer separately from FIFO tasks.",
             "Todo panel: a live `Todo done/total` checklist sits above the steer/queue area while multi-step work is incomplete (`[ ]` todo, half-circle doing, `[x]` done). Alt+T expands it; Esc collapses; /todo show reviews it any time. On very short terminals the panel can shrink to its header row until more room is available.",
             "Composer: rounded border with the mode (PROMPT, STEER, QUEUE) top-left, capability and mode tags top-right ([AR], [REMOTE]/[RMT], [INTERACTIVE]/[INT], [PLAN]/[SKILL PLAN]), prompt symbol, and right-aligned hints. In Plan and Skill Plan modes the idle title stays PROMPT and the [PLAN]/[SKILL PLAN] badge is the sole mode indicator (hideable via /statusline hide mode; while busy the title is STEER/QUEUE). Placeholders read Ask anything..., Guide the current task..., or Add another task.... You can keep typing while work runs.",
             "Metrics bar: single line with provider, workspace, CTX meter and percent, STEP n/max, and input/output/total token counts. Thinking shows the effective level, including the provider default when you omit it; capabilities ([AR], [REMOTE], [INTERACTIVE]) live in the composer border, not the metrics bar. Once the full row would exceed 80% of the width, the workspace shortens to its last two folders with the root/home prefix preserved (for example ~/.../projects/qcode); further narrowing reduces CTX to a percentage and collapses tokens to their total before hiding fields. Hide parts with /statusline.",
-            "Pastes: long pastes into a non-empty draft stay together as one `[head ... (hide N characters) ... tail]` block (100+ characters or more than 3 lines; one trailing newline does not count as a line). A paste into an empty prompt stays inline. Short pastes stay inline and editable. Pasting never submits: press Enter to submit the full draft. Type before or after a collapsed block; Left/Right moves across it as a whole, Backspace/Delete removes the whole block.",
+            "Pastes: long pastes into a non-empty draft stay together as one `[head ... (hide N characters) ... tail]` block (100+ characters or more than 3 lines; one trailing newline does not count as a line). A paste into an empty prompt stays inline. Short pastes stay inline and editable. Pasting never submits: press Enter to submit the full draft. Type before or after a collapsed block; Left/Right moves across it as a whole, Backspace/Delete removes the whole block. To attach an image instead, press Ctrl+V or type `/paste` (or `/paste path/to/image.png`), repeat for more images, and press Backspace at the start of the draft to remove the last one; a vision-capable model can then inspect it.",
         ],
     )
     if pdf.will_page_break(85):
@@ -831,11 +826,11 @@ def build_pdf(images: dict[str, Path]):
         "`/interactive off`, or check the setting with `/interactive`. It is off by default. "
         "Add `interactive = true` to config.toml to enable it for new terminal sessions.",
     )
-    figure(pdf, images["interactive"], "Figure 2: A clarifying question. Type an option number or your own answer. At most 3 questions per prompt.")
+    figure(pdf, images["interactive"], "Figure 2: A clarifying question in a temporary panel. Up/Down or a number selects, Enter confirms, Other opens free text. At most 3 questions per prompt.")
     bullets(
         pdf,
         [
-            "One question at a time with 2-6 suggested choices. You can always type a custom answer. If choices are missing, qcode requests up to two retries before accepting free text. At most 3 distinct questions per submitted prompt.",
+            "The question replaces the composer in a temporary panel while the transcript stays visible and the half-typed draft is kept for when it closes. One question at a time with 2-6 suggested choices: Up/Down or a number selects, Enter confirms, and Other opens free-text editing. You can always type a custom answer. If choices are missing, qcode requests up to two retries before accepting free text. At most 3 distinct questions per submitted prompt. Question text and answer summaries stay out of the transcript.",
             "Your answer becomes context for that agent and is included in saved sessions.",
             "The composer border shows [INTERACTIVE] while enabled ([INT] when narrow). Your half-typed draft is saved and restored around the question.",
             "/interactive on|off saves the default for future terminal sessions from any agent tab. Each existing or resumed tab keeps its own setting; demo changes stay session-only.",
@@ -923,7 +918,7 @@ def build_pdf(images: dict[str, Path]):
             ("/bash <cmd>", "Run a shell command in the active agent's environment."),
             ("/model [id] [thinking]", "Switch model by name only (+ thinking)."),
             ("/tool [name on|off]", "Choose file, shell, image, skill, web, directory tools."),
-            ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
+            ("/usage", "Styled token-usage report (context, tokens, cache, recent requests) for the active agent."),
             ("/new", "Start a fresh conversation for the active agent."),
             ("/resume [session-id]", "Preview, rename, pin, delete, or continue saved sessions in this workspace."),
             ("/sessions", "Manage saved sessions in any workspace (terminal-only)."),
@@ -931,7 +926,9 @@ def build_pdf(images: dict[str, Path]):
             ("/coffee", "Thank-you note with donation links: Ko-fi (outside Taiwan) and Portaly (Taiwan only); takes no arguments."),
             ("/history", "Browse completed prompts and responses."),
             ("/memo [text]", "Save a scratchpad memo or manage memos; put-to-prompt fills input."),
-            ("/diff [N]", "View more lines of saved diff N; omit N for latest."),
+            ("/diff [N]", "Open saved diff N in a panel; omit N for latest. Left/Right steps between files."),
+            ("/dirs ...", "List or manage this agent's working directories (add/remove/clear)."),
+            ("/paste [image path]", "Attach a clipboard or named image for a vision model."),
             ("/verbose", "Show or hide detailed action traces."),
             ("/parallel [count]", "Show or save concurrent calls per local batch (default 4)."),
             ("/maxsteps [N]", "Show or change the model-turn limit."),
@@ -945,7 +942,7 @@ def build_pdf(images: dict[str, Path]):
             ("/agent ...", "Create, list, switch, rename, cancel, or close agent tabs."),
             ("/skill [...]", "Pick reusable skills; Space cycles off/lazy/always-load."),
             ("/plan ...", "Enter read-only planning with an optional request."),
-            ("/interactive ...", "Toggle inline clarifying questions for normal work."),
+            ("/interactive ...", "Toggle clarifying questions (temporary panel) for normal work."),
             ("/skillplan ...", "Guided review-first skill creation."),
             ("/remote", "Control the live session from a browser."),
             ("/quit, /exit", "Save the session and exit qcode."),
@@ -954,8 +951,8 @@ def build_pdf(images: dict[str, Path]):
     h2(pdf, "Compacted context inspector")
     body(pdf, "After a manual or automatic compaction, the terminal hints `Type /compact show to inspect the compacted context.` Use `/compact show` to open a history-style debug view with the compacted conversation (system prompt + summary + recent tail). It is read-only and helps you check what was kept before continuing.")
     h2(pdf, "Diff previews")
-    body(pdf, "When qcode writes or edits a file you see a short numbered 10-line preview with added and removed lines. Use `/diff` to expand the latest saved diff or `/diff N` to expand saved diff N in full. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs in place. The model still receives plain text.")
-    figure(pdf, images["diff"], "Figure 4: Numbered change preview plus /export pretty saving a readable HTML copy.")
+    body(pdf, "When qcode writes or edits a file you see a short numbered 10-line preview with added and removed lines. Use `/diff` to open the latest saved diff or `/diff N` to open saved diff N in a temporary report panel; Left/Right (or Alt+Left/Alt+Right) steps between saved diffs, and Esc, Enter, q, or Ctrl+C closes it without interrupting running work. Successive edits to the same file merge into that file's single diff, so stepping moves between files rather than individual edits. In the browser remote and other non-fixed views, `/diff` instead expands the diff in the transcript. Press Ctrl+O to expand retained thinking, actions, output previews, and diffs in place. The model still receives plain text.")
+    figure(pdf, images["diff"], "Figure 4: Numbered change preview (open it with /diff in a panel) plus /export pretty saving a readable HTML copy.")
     h2(pdf, "Exports")
     bullets(
         pdf,
@@ -989,7 +986,7 @@ def build_pdf(images: dict[str, Path]):
             "Ollama (local default): pull a model first, then `qcode --model qwen2.5-coder:7b`. Thinking-capable models show a second picker from Ollama `/api/show` metadata (for example off/on for toggle models, or low/medium/high where advertised; a `thinking` capability without values offers off/on as think:false/true).",
             "Ollama Cloud (hosted, no local daemon): `export OLLAMA_API_KEY=...` then `qcode --provider ollama-cloud --model <model>`. A model is required — there is no default.",
             "OpenAI-compatible: `export OPENAI_API_KEY=...` then `qcode --provider openai --model gpt-5`. Thinking uses reasoning effort where the model offers it.",
-            "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the execution row shows the effective level.",
+            "Gemini (Google's native Gemini API by default; an OpenAI-compatible proxy uses the chat-completions wire): `export GEMINI_API_KEY=...` then `qcode --provider gemini --model gemini-3-flash-preview`. `GOOGLE_API_KEY` also works as a fallback. Thinking levels are exact-model specific (for example low/medium/high); the execution row shows the effective level. Newer Gemini 4 models include `gemini-4-neon` (low/medium/high/xhigh, default high) and `gemini-helium` (minimal/low/medium/high/xhigh, default high).",
             "Named instances for extra endpoints: add `[providers.ollama-lab]` with `type = \"ollama\"` plus its own `base_url` (and credentials when it is a different service), then select it with `qcode --provider ollama-lab` or `/provider ollama-lab`. Omitted fields inherit the built-in profile; `qcode --list-providers` shows instance names, kinds, and setup status.",
             "OpenCode Go: `export QCODE_API_KEY=...` then `qcode --provider opencode-go --model kimi-k3`. qcode reads each model's advertised wire protocol (Responses, Chat Completions, or Messages) from the endpoint's own model catalog, so no per-model protocol setting is needed. Options vary per model. Known models may offer off, on, none, minimal, low, medium, high, xhigh, or max; the set is model-specific. With no setting, qcode preserves the provider default and omits optional thinking fields.",
 
@@ -1006,7 +1003,7 @@ def build_pdf(images: dict[str, Path]):
             "New agent tabs label the effective thinking level as [THINK level]: your explicit choice wins, otherwise the provider default (for example high) is shown instead of hiding the segment.",
             "OpenAI, Gemini, and OpenCode Go read thinking choices and context limits from the public Models.dev catalog, cached under your cache directory (openai-model-meta-v1.json, gemini-model-meta-v1.json, opencode-go-model-meta-v1.json). Snapshots older than a day refresh automatically on the next load; refresh sooner with qcode --provider openai --update-model-meta, qcode --provider gemini --update-model-meta, or qcode --provider opencode-go --update-model-meta (a named instance refreshes its kind). A failed first fetch runs without selectable thinking; a failed refresh keeps the last valid cache. Custom --base-url endpoints do not load Models.dev metadata; qcode instead reads the wire protocol, thinking options, and context limit from the gateway's own model catalog.",
             "Ollama discovers thinking support at runtime from local model metadata and sends it through its native think field. Unknown model IDs stay usable but omit optional thinking fields.",
-            "Vision-capable models can inspect PNG, JPEG, WEBP, and GIF files inside the workspace (20 MiB each) when you name the image; the agent loads it with view_image through the active provider. The model and endpoint must support image input.",
+            "Vision-capable models can inspect PNG, JPEG, WEBP, and GIF files inside the workspace (20 MiB each) when you name the image; the agent loads it with view_image through the active provider. The model and endpoint must support image input. You can also attach images directly with Ctrl+V or `/paste [path]` (see Pastes in chapter 2).",
         ],
     )
     tip(pdf, "On `main`, /model and /maxsteps remember your choice. Other tabs, demo, one-shot, and piped runs keep changes for that session only.")
@@ -1040,7 +1037,7 @@ def build_pdf(images: dict[str, Path]):
             "Ask the main agent to split work and it can coordinate helpers; you can also create tabs yourself with /agent.",
             "/agent and /agent new open the current provider's model picker. /agent new <model> takes a model ID, then /agent rename <id> <name> sets its display name.",
             "Queues are per agent (up to 16 waiting each). A slow helper never blocks `main`.",
-            "Each agent has its own working directory, starting at the launch workspace (--cwd). Use the change_directory tool (ask for packages/server) to select another existing directory; relative paths resolve against that agent\u2019s current directory and symlinks resolve to their canonical destination. The metrics-bar workspace updates during the task; other agents and qcode keep their own directories. Helpers created by main inherit its provider/endpoint, tools, skills, directory grants, working directory, and step limit; an omitted model inherits main\u2019s model and an omitted thinking_level uses the provider default (never main\u2019s level).",
+            "Each agent has its own working directory, starting at the launch workspace (--cwd), and can register several more with /dirs (see chapter 9). Use the change_directory tool (ask for packages/server) to select another existing directory; relative paths resolve against that agent\u2019s current directory and symlinks resolve to their canonical destination. The metrics-bar workspace updates during the task; other agents and qcode keep their own directories. Helpers created by main inherit its provider/endpoint, tools, skills, directory grants, working directory, and step limit; an omitted model inherits main\u2019s model and an omitted thinking_level uses the provider default (never main\u2019s level).",
             "Ask main to wait for helpers with a consultation deadline: --agent-timeout 90s (default 5m) is shared by the batch including queue time. Completed replies are kept; failed or expired consultations are reported and skipped. This applies to main\u2019s consult_agents coordination, not ordinary prompts or background delegate_task work.",
             "Curate helper models with /agent allow-models: choose a provider, filter models, cycle roles with Space, and Enter to save that provider and return. Esc cancels the current edit. list shows all providers; clear defaults to the current provider; clear --all clears everything. Main-tab saves persist; worker edits stay session-only. A nonempty roster restricts main to its provider/model pairs. An empty roster uses main's current provider/model. Unavailable curated backends report errors without fallback.",
             "When a roster exists, main picks by hardness before creating a helper: hard uses smart with the high end of its thinking_levels, routine uses balanced with the default, trivial uses cheap with a low level or omitted. Main decides thinking_level at creation time from live capability data; an unsupported level fails creation with no child.",
@@ -1120,6 +1117,7 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Use /tool to filter and toggle the active tab's tools: read, write, edit, list, search, shell, change_directory, view_image, skill, web_fetch, and web_search, plus request_directory_access where offered. The header shows Matches with a Filter row; Space toggles, Enter applies, Esc clears the filter first and then leaves, and Ctrl+C cancels immediately. Or use /tool <name> on|off, for example /tool shell off. New conversations restore tool defaults. Plan and Skill Plan show only their allowed tools; /interactive controls questions, not /tool.")
     h2(pdf, "Working directories")
     body(pdf, "Every agent starts in the launch workspace (--cwd) and keeps its own current directory. Ask for another directory (for example packages/server) and the agent can call change_directory; absolute paths and parent-relative paths such as ../notes.txt are accepted, relative paths resolve against that agent\u2019s directory, and symlinks resolve to their canonical destination. The terminal and browser metrics-bar workspace follows the selected tab. Other agents and the qcode process keep their own directories.")
+    body(pdf, "An agent can also keep several registered working directories at once. While an agent is idle, `/dirs` lists them numbered with the active one marked, `/dirs add <path or pattern>` registers more folders without changing the active directory, `/dirs remove <number> [number...]` unregisters entries (an invalid or active number leaves the list unchanged), and `/dirs clear` keeps only the active directory. Adding a bare path or a wildcard pattern first opens a preview: Enter adds the matches, Esc cancels. The workspace field shows the active folder plus a count of the others (for example `~/app +2`). With more than one registered directory, a search or listing with no path covers all of them in registration order; with a single registration it behaves as before.")
     bullets(
         pdf,
         [
@@ -1160,7 +1158,7 @@ def build_pdf(images: dict[str, Path]):
 
     # 10 Sessions
     h1(pdf, "10. Sessions: autosave, resume, and export")
-    figure(pdf, images["resume"], "Figure 9: /resume with Matches/Filter headers and preview. Pinned sessions sort first; Tab opens Rename, Pin/Unpin, and Delete, while Ctrl+D opens Delete all. Esc clears the filter first; Ctrl+C closes immediately.")
+    figure(pdf, images["resume"], "Figure 9: /resume with Matches/Filter headers and a PREVIEW box. Pinned sessions sort first; Tab opens Rename, Pin/Unpin, and Delete, while Ctrl+D opens Delete all. Esc clears the filter first; Ctrl+C closes immediately.")
     bullets(
         pdf,
         [
@@ -1169,7 +1167,7 @@ def build_pdf(images: dict[str, Path]):
             "Ctrl+D opens Delete all with Cancel selected by default. Cancel or Esc returns to the list with its filter and selection intact. It deletes every saved session in this workspace, including sessions hidden by the filter, along with names and pins. Other workspaces are unaffected. If the current session is saved, it starts fresh after the other removals succeed; an unsaved current conversation stays open. Failures refresh the list and retain the current conversation.",
             "Type /sessions in the terminal to manage saved sessions in any workspace (terminal-only; the browser rejects bare /sessions, so use /resume there). Each row shows its workspace folder, filtering also matches workspace paths, and the highlighted row shows the full Workspace path. Enter restores a same-workspace session in place; Enter on another workspace's session saves the current session, restarts qcode in that workspace with your original launch flags, and resumes there (browser connections do not survive the switch). Ctrl+X marks sessions across filters and Delete removes the marked set across workspaces; Ctrl+D deletes every saved session in all workspaces. Global deletions that include the current session remove the others first, so a partial failure keeps the current session and its file; finish or cancel busy agents before switching workspaces or deleting the current session.",
             "Delete requires confirmation with Cancel selected by default. Enter applies the choice; Cancel or Esc returns to actions; Ctrl+C closes the picker. Deleting another session keeps the filter and selects the next match, or the previous match if it was last. Deleting the current session clears all tabs, drafts, history, plans, usage, work history, and added directory grants, then starts fresh with the main agent's current provider, model, thinking, runtime settings, skills, and tool selections. Deletion removes the saved snapshot, custom name, and pin; another process's later autosave may recreate it.",
-            "Resume restores tabs, models, the pinned latest prompt, conversation and styled output (including blank lines in the preview), diffs and expandable diff data, drafts, reading positions, tool and skill settings, context accounting, and token totals. Provider credentials come from current configuration. Existing directory grants are restored when paths remain valid; discarded grants produce a notice.",
+            "Resume restores tabs, models, the pinned latest prompt, conversation and styled output (including blank lines in the preview), diffs and expandable diff data, drafts, reading positions, tool and skill settings, context accounting (including the saved context-used count, so the CTX meter is right without waiting for the next provider turn), and token totals. Provider credentials come from current configuration. Existing directory grants are restored when paths remain valid; discarded grants produce a notice.",
             "Sessions containing only slash commands, unsent drafts, settings, or idle agent tabs are not saved; saving starts with user conversation or recorded agent work, including queued prompts. Previously saved empty sessions stay available for manual deletion. Demo and one-shot runs are never saved. `/new` resets only the current tab inside its session.",
             "After a crash, start qcode in the same folder and use /resume. The last good checkpoint marks unfinished work interrupted; pending tasks and steering are never resubmitted automatically. Inspect current files before continuing, since completed tool changes are not rolled back.",
             "Sessions live outside your project: ~/.local/state/qcode/sessions on Linux (or $XDG_STATE_HOME), ~/Library/Application Support on macOS, %AppData% on Windows. They keep private file permissions. From the shell, `qcode sessions` opens a manager for saved sessions across all workspaces; picking one starts qcode in that workspace with the session selected. Inside the terminal, `/sessions` is the same cross-workspace manager; `/resume` stays limited to the current workspace.",
@@ -1214,9 +1212,9 @@ def build_pdf(images: dict[str, Path]):
     body(pdf, "Most daily choices live in the terminal (`/model`, `/maxsteps`, `/statusline`, `/theme`, `/tool`). Use a config file only for defaults you always want.")
     h2(pdf, "Terminal colors and workspace visibility")
     body(pdf, "Use /theme to preview terminal palettes with Up/Down and PgUp/PgDn. The header shows Position; Enter applies and saves the choice; Esc or Ctrl+C cancels. Default (Auto) follows your terminal. The 29 dark and light choices include Catppuccin, Dracula/Alucard, Gruvbox, Solarized, Nord, Tokyo Night, One, Rosé Pine, Everforest, Kanagawa, Ayu, Flexoki, Night Owl/Light Owl, Monokai, and GitHub. The setting is terminal-wide and saves from any agent tab. The browser's pinned prompt follows the theme's accent color and background.")
-    figure(pdf, images["theme"], "Figure 11: /theme with a Position header and live preview. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
+    figure(pdf, images["theme"], "Figure 11: /theme with a Position header and a live PREVIEW box. Enter applies and saves; Esc or Ctrl+C leaves the current choice.")
     body(pdf, "Once the full metrics row would exceed 80% of the terminal width, the workspace shortens to its last two folders with the root/home prefix preserved to keep a right-side margin, for example ~/.../work/foo. Home-relative paths retain ~/; omitted parents appear as an ellipsis folder. If the tail must be clipped further, its ending gets an ellipsis: ~/workspace/this-folder-is... (the final dots shorten the name).")
-    body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed read-only view (input/output/total, cache-read/write sums with reported-request coverage, missing completions, legacy uncertainty, and cached input share). It also lists the last five requests (`Recent requests (last N):`) with per-request input, cached, and cache-write counts, cache diagnostics when available, and `[failed]` markers; unreported counts stay `unknown`, never `0`. The rolling window is per agent in memory and clears on /new. /new resets the active agent's totals; changing models keeps them.")
+    body(pdf, "Token totals show provider-reported session input/output counts with arrows plus sigma, collapsing to the total alone on narrow terminals before the field hides. If usage is missing, unknown or a question mark indicates incomplete counts. Unknown means unreported, not zero; partial subtotals are not bills; cached tokens occupy context and count inside input totals; mixed-provider totals are token sums only. Use /usage for the detailed, styled read-only report: a Context section (remaining-context bar with percent left and used, plus used, total, and left token counts), Tokens (input/output/total with reported-request coverage), Cache (cached share with its coverage line, the latest request's cache counts, and cache-read/write sums), Recent requests, Status (missing completions, failed requests without usage, legacy uncertainty), and Notes. It lists the last five requests (`Recent requests (last N)`) with per-request input, cached, and cache-write counts, cache diagnostics when available (including a Comparison row and cache tip for Responses diagnostics), and `[failed]` markers; unreported counts stay `unknown`, never `0`. The rolling window is per agent in memory and clears on /new. /new resets the active agent's totals; changing models keeps them.")
     body(pdf, "Open /statusline to review Matches/Filter headers, move with Up/Down, toggle with Space, and apply with Enter. Esc clears the filter first and then leaves; Ctrl+C cancels immediately. Remote and mode hide composer-border tags; model and think hide execution-row fields (model also hides the provider name); ws, ctx, step, and tok hide metrics-bar fields. Or type /statusline tok off, /statusline show, or /statusline reset. Changes on main save statusline_hidden in your user config while preserving comments and unrelated tables, including redaction and skills settings.")
     code(
         pdf,
@@ -1294,12 +1292,14 @@ def build_pdf(images: dict[str, Path]):
             ("/interactive", "Let normal work ask up to 3 questions per prompt."),
             ("/memo [text]", "Save or manage global scratchpad memos."),
             ("/tool", "Choose file, shell, image, skill, web, directory tools."),
-            ("/usage", "Detailed token usage plus a last-five-requests breakdown for the active agent."),
+            ("/usage", "Styled token-usage report (context, tokens, cache, recent requests) for the active agent."),
             ("/resume, /new", "Reopen session (this workspace) / reset tab."),
             ("/sessions", "Manage sessions in any workspace (terminal-only)."),
             ("/coffee", "Thank-you note with donation links: Ko-fi (outside Taiwan) and Portaly (Taiwan only)."),
             ("/history", "Find and re-read answers."),
-            ("/diff [N]", "Expand saved diff N (full diff)."),
+            ("/diff [N]", "Open saved diff N in a panel; Left/Right steps between files."),
+            ("/dirs ...", "Manage this agent's working directories."),
+            ("/paste [path]", "Attach a clipboard or named image."),
             ("/compact [show]", "Summarize context; show inspects it."),
             ("/verbose", "Show/hide detailed traces."),
             ("/export", "Save pretty or raw HTML."),

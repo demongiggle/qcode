@@ -391,7 +391,7 @@ Common to both:
   `prompt_tokens_details.cached_tokens` when present.
 - **Cache read/write reporting (verified gateway):**
   native `cachedContentTokenCount` feeds `CacheReadReported` and the
-  `/usage` `Cached input share (reported subset)` ratio. When the route
+  `/usage` `Cached share (reported subset)` ratio. When the route
   omits cache details, `/usage` correctly shows `unavailable`, never `0`.
   No write field exists on this route; writes are never inferred.
 - **Available controls (verified gateway):** `generationConfig.thinkingConfig`
