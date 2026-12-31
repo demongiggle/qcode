@@ -1454,8 +1454,6 @@ func (u *UI) handlePlanCommand(ctx context.Context, request string) {
 	u.setInputModePrompt(true)
 	u.termView().DrawStatusBar()
 	u.view.ShowToast("Plan mode enabled.")
-	u.view.PrintSystemMessage(dim + "Workspace mutation tools are unavailable." + reset)
-
 	if request != "" {
 		u.submitPlanningRequest(ctx, target, request)
 	}

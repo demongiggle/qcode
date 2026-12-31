@@ -188,6 +188,9 @@ func TestPlanActClearsHistoryDiscardsTodoAndKeepsScrollbackAndPlan(t *testing.T)
 	if !strings.Contains(out, "previous context cleared") {
 		t.Fatalf("missing context-cleared notice: %q", out)
 	}
+	if strings.Contains(out, "Workspace mutation tools are unavailable.") {
+		t.Fatalf("plan entry showed obsolete mutation-tools notice: %q", out)
+	}
 }
 
 func TestPlanActWithModelSelectionClearsHistoryWithoutHistoryKeptWarning(t *testing.T) {
