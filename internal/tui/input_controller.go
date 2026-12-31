@@ -48,6 +48,7 @@ type inputHost interface {
 	ShowHistoryBoundary(beginning bool) bool
 	ToggleQueuePanel()
 	ToggleTodoPanel()
+	RequestPlanView() bool
 	ExecuteModeDecision(ctx context.Context, kind session.InteractionKind, decision string)
 	SwitchRelative(direction int)
 	RemoveAgentView(id string)
@@ -94,6 +95,9 @@ type InputController struct {
 
 	modeDecisionMu sync.Mutex
 	modeDecisions  []*modeDecisionRequest
+
+	planViewMu sync.Mutex
+	planViews  []string
 
 	tabMu           sync.Mutex
 	pendingTab      int
@@ -321,6 +325,7 @@ func (c *InputController) InstallHooks() {
 		c.input.setHistoryBoundaryHandler(host.ShowHistoryBoundary)
 		c.input.setQueueHandler(host.ToggleQueuePanel)
 		c.input.setTodoHandler(host.ToggleTodoPanel)
+		c.input.setPlanHandler(host.RequestPlanView)
 		c.input.setTabHandler(c.RequestTabSwitch)
 	}
 }
@@ -1128,6 +1133,7 @@ func (h uiInputHost) ShowScroll(d int) bool           { return h.ui.termView().S
 func (h uiInputHost) ShowHistoryBoundary(b bool) bool { return h.ui.termView().ShowHistoryBoundary(b) }
 func (h uiInputHost) ToggleQueuePanel()               { h.ui.termView().ToggleQueuePanel() }
 func (h uiInputHost) ToggleTodoPanel()                { h.ui.termView().ToggleTodoPanel() }
+func (h uiInputHost) RequestPlanView() bool           { return h.ui.inputCtrl().RequestPlanView() }
 func (h uiInputHost) SwitchRelative(d int)            { h.ui.switchRelative(d) }
 func (h uiInputHost) RemoveAgentView(id string)       { h.ui.RemoveAgentView(id) }
 func (h uiInputHost) SwitchAgent(id string) error     { return h.ui.switchAgent(id) }
@@ -1145,14 +1151,14 @@ func (h uiInputHost) ExecuteModeDecision(ctx context.Context, kind session.Inter
 		case planDecisionImplementWithModel, planDecisionOptions[1]:
 			h.ui.handlePlanActWithModelSelection(ctx)
 		case planDecisionStay, planDecisionOptions[2]:
-			h.ui.view.PrintSystemMessage(green + "Plan saved; staying in Plan mode." + reset)
+			h.ui.view.PrintSystemMessage(green + "Plan saved; staying in Plan mode. Press Alt+P to review it." + reset)
 		}
 	case session.InteractionSkillPlanDecision:
 		switch decision {
 		case "create", skillPlanDecisionOptions[0]:
 			h.ui.createApprovedSkill()
 		case "stay", skillPlanDecisionOptions[1]:
-			h.ui.view.PrintSystemMessage(green + "Skill draft saved; staying in Skill Plan mode." + reset)
+			h.ui.view.PrintSystemMessage(green + "Skill draft saved; staying in Skill Plan mode. Press Alt+P to review it." + reset)
 		}
 	}
 }

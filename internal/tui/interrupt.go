@@ -27,6 +27,8 @@ const (
 	altQueuePanelUpper   = "\x1bQ"
 	altTodoPanel         = "\x1bt"
 	altTodoPanelUpper    = "\x1bT"
+	altPlanPanel         = "\x1bp"
+	altPlanPanelUpper    = "\x1bP"
 	bracketedPasteStart  = "\x1b[200~"
 	bracketedPasteEnd    = "\x1b[201~"
 )
@@ -82,6 +84,7 @@ type interruptReader struct {
 	tab         func(int)
 	queue       func()
 	todo        func()
+	plan        func() bool
 	err         error
 	escapeTimer *time.Timer
 	pending     []byte
@@ -155,6 +158,14 @@ func (r *interruptReader) setQueueHandler(toggle func()) {
 func (r *interruptReader) setTodoHandler(toggle func()) {
 	r.mu.Lock()
 	r.todo = toggle
+	r.mu.Unlock()
+}
+
+// The handler returns true when it consumes Alt+P (an eligible plan/skill
+// draft view was queued). Otherwise the sequence is forwarded unchanged.
+func (r *interruptReader) setPlanHandler(plan func() bool) {
+	r.mu.Lock()
+	r.plan = plan
 	r.mu.Unlock()
 }
 
@@ -440,12 +451,14 @@ func (r *interruptReader) route(input []byte) {
 	tab := r.tab
 	queue := r.queue
 	todo := r.todo
+	plan := r.plan
 	panel := r.panelWake != nil
 	if panel {
 		scroll = nil
 		boundary = nil
 		queue = nil
 		todo = nil
+		plan = nil
 		if r.report {
 			tab = nil
 		}
@@ -526,6 +539,10 @@ func (r *interruptReader) route(input []byte) {
 				todo()
 			}
 			input = input[len(altTodoPanel):]
+			continue
+		}
+		if plan != nil && len(input) >= len(altPlanPanel) && (string(input[:len(altPlanPanel)]) == altPlanPanel || string(input[:len(altPlanPanelUpper)]) == altPlanPanelUpper) && plan() {
+			input = input[len(altPlanPanel):]
 			continue
 		}
 		if direction, length, ok := matchTabKeySequence(input); ok {
@@ -652,6 +669,9 @@ func matchHistoryBoundarySequence(input []byte) (beginning bool, length int, ok 
 func isKnownSequencePrefix(input []byte) bool {
 	prefix := string(input)
 	if len(prefix) < len(altQueuePanel) && altQueuePanel[:len(prefix)] == prefix {
+		return true
+	}
+	if len(prefix) < len(altPlanPanel) && altPlanPanel[:len(prefix)] == prefix {
 		return true
 	}
 	for _, sequence := range []string{pageUpSequence, pageDownSequence, arrowUpSequence, arrowDownSequence, bracketedPasteStart} {

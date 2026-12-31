@@ -232,7 +232,13 @@ func (v *TerminalView) PaintFixedLocked(direction int) {
 	}
 	v.panel = v.panelFields()
 	color := v.ColorEnabled()
-	frame := composerMode(v.inputLabel, v.inputText, summary, v.unicode)
+	hasArtifact := false
+	if manager != nil && (v.inputLabel == planInputPrompt || v.inputLabel == skillPlanInputPrompt) {
+		if value, ok := manager.Runner(activeAgent); ok {
+			_, hasArtifact = decisionArtifactForRunner(value)
+		}
+	}
+	frame := composerMode(v.inputLabel, v.inputText, summary, v.unicode, hasArtifact)
 	standard := v.inputLabel == inputPrompt || v.inputLabel == planInputPrompt || v.inputLabel == skillPlanInputPrompt
 	boxed := v.height >= 10 && v.width >= 10
 	inputWidth := v.width

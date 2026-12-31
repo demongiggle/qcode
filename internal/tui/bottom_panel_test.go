@@ -106,13 +106,46 @@ func TestPanelModesAndExecution(t *testing.T) {
 		{skillPlanInputPrompt, session.StatusRunning, "task", "STEER", "↵: steer · ⇥: queue", "Working"},
 	} {
 		s := session.Summary{Status: tc.status, CurrentTask: tc.task}
-		f := composerMode(tc.prompt, "", s, true)
+		f := composerMode(tc.prompt, "", s, true, false)
 		if f.title != tc.title || !strings.Contains(f.hints, tc.hint) || f.placeholder == "" {
 			t.Errorf("%s: %+v", tc.title, f)
 		}
 		if got := executionMessage(s, time.Unix(0, 0), true, false, false, "Working"); !strings.HasSuffix(got, tc.state) {
 			t.Errorf("%s: %q", tc.status, got)
 		}
+	}
+}
+
+func TestComposerModePlanArtifactHint(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		prompt     string
+		draft      string
+		summary    session.Summary
+		hasArt     bool
+		wantHint   string
+		wantAbsent bool
+	}{
+		{"plan idle with artifact", planInputPrompt, "", session.Summary{Status: session.StatusIdle}, true, "Alt+P: plan", false},
+		{"plan idle without artifact", planInputPrompt, "", session.Summary{Status: session.StatusIdle}, false, "Alt+P", true},
+		{"skill idle with artifact", skillPlanInputPrompt, "", session.Summary{Status: session.StatusIdle}, true, "Alt+P: draft", false},
+		{"skill busy with artifact", skillPlanInputPrompt, "", session.Summary{Status: session.StatusRunning, CurrentTask: "task"}, true, "Alt+P: draft", false},
+		{"plan busy with artifact", planInputPrompt, "", session.Summary{Status: session.StatusRunning, CurrentTask: "task"}, true, "Alt+P: plan", false},
+		{"plan waiting with artifact", planInputPrompt, "", session.Summary{Status: session.StatusWaitingForApproval, CurrentTask: "task"}, true, "Alt+P: plan", false},
+		{"plan compact busy", planInputPrompt, "", session.Summary{Status: session.StatusRunning, CurrentTask: "/compact"}, true, "Alt+P", true},
+		{"normal prompt", inputPrompt, "", session.Summary{Status: session.StatusIdle}, true, "Alt+P", true},
+		{"slash draft keeps hint", planInputPrompt, "/help", session.Summary{Status: session.StatusIdle}, true, "Alt+P", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := composerMode(tc.prompt, tc.draft, tc.summary, true, tc.hasArt)
+			if tc.wantAbsent {
+				if strings.Contains(f.hints, tc.wantHint) {
+					t.Fatalf("hints = %q, must not contain %q", f.hints, tc.wantHint)
+				}
+			} else if !strings.Contains(f.hints, tc.wantHint) {
+				t.Fatalf("hints = %q, want %q", f.hints, tc.wantHint)
+			}
+		})
 	}
 }
 

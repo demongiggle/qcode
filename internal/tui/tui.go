@@ -817,6 +817,7 @@ func (u *UI) processPendingInteractions(ctx context.Context) bool {
 	if u.inputCtrl().HandlePendingQuestions(ctx) {
 		return true
 	}
+	u.inputCtrl().HandlePendingPlanView()
 	u.inputCtrl().HandlePendingModeDecision(ctx)
 	return false
 }

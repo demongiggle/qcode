@@ -1056,7 +1056,7 @@ def build_pdf(images: dict[str, Path]):
             "Type `/plan` to enter. The composer border shows the `[PLAN]` badge (hideable via `/statusline hide mode`).",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. qcode requests 2-6 choices per question and allows two retries before falling back to free text. You can always type a custom answer. You can expect follow-ups when an answer leaves an important ambiguity.",
             "Use `/plan <request>` to enter and send your request together. All text after the command is part of the request.",
-            "When the plan is ready, choose Start implementation, select a provider and model first, or stay in Plan mode to request revisions. Enter defaults to staying. Implementation clears the previous conversation and todo list while keeping the saved plan, workspace, tool settings, usage totals, and terminal scrollback.",
+            "When the plan is ready, choose Start implementation, select a provider and model first, or stay in Plan mode to request revisions. Enter defaults to staying. Press v in the decision panel to review the plan in the bottom panel and return to the menu; in Plan mode, Alt+P reopens a saved plan. There is no new command for this. Implementation clears the previous conversation and todo list while keeping the saved plan, workspace, tool settings, usage totals, and terminal scrollback.",
         ],
     )
     bullets(
@@ -1106,7 +1106,7 @@ def build_pdf(images: dict[str, Path]):
         [
             "All text after `/skillplan` describes your request. The command itself never approves a draft.",
             "Creation targets are only ~/.qcode/skills, .agents/skills, and .qcode/skills; the draft name must be 1-64 lowercase letters, digits, hyphens, or underscores and the content must be non-empty valid UTF-8 within 64 KiB. qcode writes only the reviewed SKILL.md (companions must already exist or be created separately) and never overwrites an existing SKILL.md; a name or location conflict stays in Skill Plan mode so you can pick another.",
-            "Choose Create skill to write the reviewed draft or stay in Skill Plan mode to request refinements. After creation, use `/skill` to enable the new skill.",
+            "Choose Create skill to write the reviewed draft or stay in Skill Plan mode to request refinements. Press v in the decision panel to review the draft in the bottom panel and return to the menu; in Skill Plan mode, Alt+P reopens a saved draft. After creation, use `/skill` to enable the new skill.",
             "Skill Plan mode advertises only inspection tools (read, list, search, view_image, web_fetch, web_search, skill, plus agent-history helpers) with ask_questions and propose_skill. Shell, write, edit, directory changes or grants, and sub-agent delegation are rejected at the tool boundary. `/new` clears the saved draft and returns the agent to normal mode.",
         ],
     )

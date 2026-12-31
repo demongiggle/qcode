@@ -375,10 +375,10 @@ func nextQuestionIndex(answers []string, from int) int {
 // being shown, or len(questions) for the review step. Both are returned on
 // Esc/tab deferral so the same state can be restored later.
 func (c *InputController) RunQuestionnaireProgress(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool) ([]string, int, error) {
-	return c.runQuestions(ctx, questions, start, previous, footer, allowTabSwitch, false)
+	return c.runQuestions(ctx, questions, start, previous, footer, allowTabSwitch, false, nil)
 }
 
-func (c *InputController) runQuestions(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch, decision bool) ([]string, int, error) {
+func (c *InputController) runQuestions(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch, decision bool, artifact *decisionArtifact) ([]string, int, error) {
 	if len(questions) == 0 {
 		return nil, start, fmt.Errorf("questionnaire has no questions")
 	}
@@ -453,6 +453,9 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 	if navigable {
 		questionFooter += " " + formatQuestionNavHint(total)
 	}
+	if artifact != nil {
+		questionFooter += " Type v to view."
+	}
 	feedback := ""
 	printMsg := func(msg string) {
 		if fixed {
@@ -492,7 +495,7 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 			if index < total {
 				previousChoice = slices.Index(questions[index].Options, answers[index])
 			}
-			p := newQuestionPanel(displayed, c.displayQuestionAnswers(answers), index, previousChoice, plainHistoryText(prompt), feedback, allowTabSwitch, decision)
+			p := newQuestionPanel(displayed, c.displayQuestionAnswers(answers), index, previousChoice, plainHistoryText(prompt), feedback, allowTabSwitch, decision, artifact.viewHint())
 			p.done = questionCtx.Done()
 			feedback = ""
 			c.setPanel(p)
@@ -526,11 +529,19 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 		direction := 0
 		if fixed {
 			c.stateMu.RLock()
-			direction = c.panel.nav
-			cancelled := c.panel.cancelled
+			viewArtifact := false
+			if c.panel != nil {
+				direction = c.panel.nav
+				viewArtifact = c.panel.viewArtifact
+			}
+			cancelled := c.panel != nil && c.panel.cancelled
 			c.stateMu.RUnlock()
 			if cancelled {
 				return nil, index, context.Canceled
+			}
+			if viewArtifact && artifact != nil {
+				c.showReport(artifact.title, artifact.text)
+				continue
 			}
 		}
 		if direction != 0 && navigable {
@@ -547,6 +558,11 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 			continue
 		}
 		answer = strings.TrimSpace(answer)
+		if !fixed && decision && artifact != nil && index < total && (answer == "v" || answer == "V") {
+			printMsg(artifact.text)
+			printedIndex = -1
+			continue
+		}
 		if fixed && index < total && answer == "" {
 			c.stateMu.Lock()
 			p := c.panel

@@ -97,6 +97,7 @@ var tipTexts = []string{
 	"Plan and skill-design questions accept a listed choice or a custom answer; Ctrl+C cancels the request.",
 	"Run `/interactive on` for up to three questions per prompt; it saves the startup default from any tab. `/interactive` shows it.",
 	"When a plan is ready, choose whether to start implementation or stay in Plan mode for revisions.",
+	"When a plan or skill draft is ready, press v in the decision panel to review it before choosing; in Plan mode, Alt+P reopens it.",
 	"Ask qcode to track a todo checklist for multi-step work; it sits above pending work and Alt+T expands it.",
 	"In Plan mode, Enter defaults to staying in the mode. Choose an implementation option to start work.",
 	"Run `/autoreview on` from main to review file-changing work automatically; an `AR` badge shows first on the status bar.",

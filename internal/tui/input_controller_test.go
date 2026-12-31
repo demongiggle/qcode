@@ -92,6 +92,7 @@ func (h *fakeInputHost) ShowScroll(int) bool             { return false }
 func (h *fakeInputHost) ShowHistoryBoundary(bool) bool   { return false }
 func (h *fakeInputHost) ToggleQueuePanel()               {}
 func (h *fakeInputHost) ToggleTodoPanel()                {}
+func (h *fakeInputHost) RequestPlanView() bool           { return false }
 func (h *fakeInputHost) ExecuteModeDecision(_ context.Context, kind session.InteractionKind, decision string) {
 	h.mu.Lock()
 	h.executedDecisions = append(h.executedDecisions, string(kind)+":"+decision)

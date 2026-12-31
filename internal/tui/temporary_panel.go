@@ -34,6 +34,8 @@ type temporaryPanel struct {
 	choices, descriptions        []string
 	selected, offset, page, last int
 	custom, follow, navigable    bool
+	canViewArtifact              bool
+	viewArtifact                 bool
 	prompt, editor               string
 	cursor                       int
 	done                         <-chan struct{}
@@ -213,6 +215,10 @@ func (c *InputController) panelKey(key rune, empty bool) rune {
 				return '\r'
 			}
 			return 0
+		}
+		if p.mode == choicePanel && empty && p.canViewArtifact && (key == 'v' || key == 'V') {
+			p.viewArtifact = true
+			return '\r'
 		}
 		if key == 4 || key == '\t' {
 			return 0

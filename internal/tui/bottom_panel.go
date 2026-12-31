@@ -190,12 +190,22 @@ type promptFrame struct {
 	side                             string
 }
 
-func composerMode(prompt, draft string, s session.Summary, unicode bool) promptFrame {
+func composerMode(prompt, draft string, s session.Summary, unicode bool, hasArtifact bool) promptFrame {
 	enter, tab := interfaceGlyph(unicode, "↵", "Enter"), interfaceGlyph(unicode, "⇥", "Tab")
 	sep := interfaceGlyph(unicode, " · ", " | ")
 	f := promptFrame{title: "PROMPT", placeholder: "Ask anything...", style: cyan, hints: enter + ": send"}
 	if prompt != inputPrompt && prompt != planInputPrompt && prompt != skillPlanInputPrompt {
 		return promptFrame{title: "INPUT", style: cyan}
+	}
+	artifactHint := ""
+	switch {
+	case hasArtifact && prompt == planInputPrompt:
+		artifactHint = "Alt+P: plan"
+	case hasArtifact && prompt == skillPlanInputPrompt:
+		artifactHint = "Alt+P: draft"
+	}
+	if artifactHint != "" && !(s.Status == session.StatusRunning || s.Status == session.StatusWaitingForApproval) {
+		f.hints += sep + artifactHint
 	}
 	busy := s.Status == session.StatusRunning || s.Status == session.StatusWaitingForApproval
 	switch {
@@ -203,6 +213,9 @@ func composerMode(prompt, draft string, s session.Summary, unicode bool) promptF
 		f = promptFrame{title: "QUEUE", placeholder: "Add another task...", style: magenta, hints: tab + ": queue" + sep + "^C: cancel"}
 	case busy:
 		f = promptFrame{title: "STEER", placeholder: "Guide the current task...", style: yellow, hints: enter + ": steer" + sep + tab + ": queue" + sep + "^C: cancel"}
+		if artifactHint != "" {
+			f.hints += sep + artifactHint
+		}
 		if s.Status == session.StatusWaitingForApproval {
 			f.hints += sep + "Esc: review"
 		}

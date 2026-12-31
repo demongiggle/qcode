@@ -31,7 +31,9 @@ Once the design is coherent, qcode saves a complete `SKILL.md` draft and asks
 whether to create it or stay in Skill Plan mode. Enter defaults to staying.
 Choose Create skill explicitly to proceed. Staying lets you review the
 draft or request refinements; each complete revision replaces the previous
-draft.
+draft. Press `v` in the decision panel to view the draft in the bottom
+report panel and return to the menu; while in Skill Plan mode, Alt+P in the
+composer reopens a saved draft. There is no new command for this.
 
 Commands:
 

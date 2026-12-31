@@ -37,7 +37,7 @@ func (c *InputController) displayQuestionAnswer(answer string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-func newQuestionPanel(items []question.Question, answers []string, index, previousChoice int, prompt, feedback string, deferable, decision bool) *temporaryPanel {
+func newQuestionPanel(items []question.Question, answers []string, index, previousChoice int, prompt, feedback string, deferable, decision bool, viewHint string) *temporaryPanel {
 	total := len(items)
 	answered := 0
 	for _, a := range answers {
@@ -92,6 +92,10 @@ func newQuestionPanel(items []question.Question, answers []string, index, previo
 				}
 			}
 		}
+	}
+	if viewHint != "" {
+		p.canViewArtifact = true
+		p.hints += "   v " + viewHint
 	}
 	if deferable {
 		p.hints += "   Esc Defer"

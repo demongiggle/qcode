@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"qcode/internal/question"
 	"qcode/internal/session"
@@ -16,6 +17,54 @@ type modeDecisionRequest struct {
 	artifact  string
 	kind      session.InteractionKind
 	waiter    session.InteractionWaiter
+}
+
+// decisionArtifact is a saved plan or skill draft that can be reviewed in
+// the bottom report panel before (or after) a mode decision.
+type decisionArtifact struct {
+	title, text string
+}
+
+// decisionArtifactForRunner returns the saved plan/skill draft for a runner
+// that is still in the corresponding mode. The title is the report-panel
+// title ("Plan" or "Skill draft").
+func decisionArtifactForRunner(value any) (*decisionArtifact, bool) {
+	if controller, ok := value.(planController); ok && controller.PlanMode() {
+		if text, exists := controller.LatestPlanText(); exists && text != "" {
+			return &decisionArtifact{title: "Plan", text: text}, true
+		}
+	}
+	if controller, ok := value.(skillPlanController); ok && controller.SkillPlanMode() {
+		if text, exists := controller.LatestSkillDraftText(); exists && text != "" {
+			return &decisionArtifact{title: "Skill draft", text: text}, true
+		}
+	}
+	return nil, false
+}
+
+// artifactHeading extracts the display heading from rendered artifact text:
+// the first line with a leading "# " stripped, whitespace-collapsed and
+// sanitized for one-line display.
+func artifactHeading(text string) string {
+	first, _, _ := strings.Cut(text, "\n")
+	first = strings.TrimSpace(first)
+	first = strings.TrimPrefix(first, "# ")
+	first = sanitizeDiffLine(first, "<ESC>")
+	return strings.Join(strings.Fields(first), " ")
+}
+
+func (a *decisionArtifact) viewHint() string {
+	if a == nil {
+		return ""
+	}
+	switch a.title {
+	case "Plan":
+		return "View plan"
+	case "Skill draft":
+		return "View draft"
+	default:
+		return "View"
+	}
 }
 
 var planDecisionOptions = []string{
@@ -171,17 +220,22 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 	}
 	var options []string
 	var promptText, cancelMessage, action string
+	var artifact *decisionArtifact
 	switch request.kind {
 	case session.InteractionPlanDecision:
 		controller, ok := value.(planController)
 		if !ok || !controller.PlanMode() {
 			return
 		}
-		if artifact, exists := controller.LatestPlanText(); !exists || artifact != request.artifact {
+		if text, exists := controller.LatestPlanText(); !exists || text != request.artifact {
 			return
 		}
+		artifact = &decisionArtifact{title: "Plan", text: request.artifact}
 		options = planDecisionOptions
 		promptText = "The plan is ready. What would you like to do?"
+		if heading := artifactHeading(request.artifact); heading != "" {
+			promptText = "Plan ready — " + heading + ". What would you like to do?"
+		}
 		cancelMessage = "Plan decision cancelled; staying in Plan mode."
 		action = "implement"
 	case session.InteractionSkillPlanDecision:
@@ -189,11 +243,15 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 		if !ok || !controller.SkillPlanMode() {
 			return
 		}
-		if artifact, exists := controller.LatestSkillDraftText(); !exists || artifact != request.artifact {
+		if text, exists := controller.LatestSkillDraftText(); !exists || text != request.artifact {
 			return
 		}
+		artifact = &decisionArtifact{title: "Skill draft", text: request.artifact}
 		options = skillPlanDecisionOptions
 		promptText = "The skill draft is ready. Create it now, or stay in Skill Plan mode to request refinements?"
+		if heading := artifactHeading(request.artifact); heading != "" {
+			promptText = "Skill draft ready — " + heading + ". Create it now, or stay in Skill Plan mode to request refinements?"
+		}
 		cancelMessage = "Skill draft decision cancelled; staying in Skill Plan mode."
 		action = "create"
 	default:
@@ -205,7 +263,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 	var err error
 	if request.waiter == nil {
 		var answers []string
-		answers, _, err = c.runQuestions(ctx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true)
+		answers, _, err = c.runQuestions(ctx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true, artifact)
 		if len(answers) > 0 {
 			if request.kind == session.InteractionPlanDecision {
 				decision = planDecisionFromAnswer(answers[0], options)
@@ -227,7 +285,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 		}
 		localResult := make(chan localAnswer, 1)
 		go func() {
-			answers, _, err := c.runQuestions(localCtx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true)
+			answers, _, err := c.runQuestions(localCtx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true, artifact)
 			localResult <- localAnswer{answers, err}
 		}()
 		type remoteAnswer struct {
@@ -284,6 +342,79 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 		return
 	}
 	host.ExecuteModeDecision(ctx, request.kind, decision)
+}
+
+// RequestPlanView queues a review of the active agent's saved plan or skill
+// draft for the UI goroutine. It returns false (a silent no-op, bytes
+// forwarded by the interrupt reader) when the active agent is not in
+// Plan/Skill Plan mode with a saved artifact, or when input is not fixed.
+func (c *InputController) RequestPlanView() bool {
+	host := c.currentHost()
+	if host == nil || !host.FixedInput() {
+		return false
+	}
+	manager := host.Manager()
+	if manager == nil {
+		return false
+	}
+	activeID := host.ActiveAgentID()
+	value, ok := manager.Runner(activeID)
+	if !ok {
+		return false
+	}
+	if _, ok := decisionArtifactForRunner(value); !ok {
+		return false
+	}
+	c.planViewMu.Lock()
+	queued := false
+	for _, id := range c.planViews {
+		if id == activeID {
+			queued = true
+			break
+		}
+	}
+	if !queued {
+		c.planViews = append(c.planViews, activeID)
+	}
+	c.planViewMu.Unlock()
+	host.SignalUIEvent()
+	c.interruptForQuestion()
+	return true
+}
+
+// HandlePendingPlanView is called only by the UI goroutine. It pops one
+// queued plan-view request, dropping it silently if that agent is no longer
+// the active tab or no longer eligible, and otherwise shows its current
+// artifact in the bottom report panel.
+func (c *InputController) HandlePendingPlanView() {
+	host := c.currentHost()
+	if host == nil {
+		return
+	}
+	c.planViewMu.Lock()
+	if len(c.planViews) == 0 {
+		c.planViewMu.Unlock()
+		return
+	}
+	id := c.planViews[0]
+	c.planViews = c.planViews[1:]
+	c.planViewMu.Unlock()
+	if id != host.ActiveAgentID() || !host.FixedInput() {
+		return
+	}
+	manager := host.Manager()
+	if manager == nil {
+		return
+	}
+	value, ok := manager.Runner(id)
+	if !ok {
+		return
+	}
+	artifact, ok := decisionArtifactForRunner(value)
+	if !ok {
+		return
+	}
+	c.showReport(artifact.title, artifact.text)
 }
 
 type modeDecisionVersionReader interface {

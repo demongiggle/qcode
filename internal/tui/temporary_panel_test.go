@@ -95,7 +95,7 @@ func TestChoiceKeysAndDecisionDefaults(t *testing.T) {
 		u, _ := panelFixture(t)
 		c := u.inputCtrl()
 		c.input.route([]byte(test.keys))
-		answers, _, err := c.runQuestions(context.Background(), []question.Question{{Text: "Pick", Options: test.options, AllowCustom: !test.decision}}, 0, nil, "", false, test.decision)
+		answers, _, err := c.runQuestions(context.Background(), []question.Question{{Text: "Pick", Options: test.options, AllowCustom: !test.decision}}, 0, nil, "", false, test.decision, nil)
 		if err != nil || len(answers) != 1 || answers[0] != test.want {
 			t.Fatalf("%q returned %v, %v", test.keys, answers, err)
 		}

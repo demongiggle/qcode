@@ -298,6 +298,95 @@ func TestInterruptReaderTogglesTodoPanelWithoutEatingTyping(t *testing.T) {
 	}
 }
 
+func TestInterruptReaderPlanPanelConsumesAltP(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		split bool
+	}{
+		{"legacy-lower", altPlanPanel, false},
+		{"legacy-upper", altPlanPanelUpper, false},
+		{"legacy-lower-split", altPlanPanel, true},
+		{"kitty-alt-p", "\x1b[112;3u", false},
+		{"kitty-alt-shift-p", "\x1b[112;4u", false},
+		{"kitty-alt-p-split", "\x1b[112;3u", true},
+		{"xterm-alt-p", "\x1b[27;3;112~", false},
+		{"xterm-alt-shift-p", "\x1b[27;4;80~", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := newInterruptReader(nil)
+			called := 0
+			reader.setPlanHandler(func() bool { called++; return true })
+			input := tc.input + "draft"
+			if tc.split {
+				for _, key := range []byte(input) {
+					reader.route([]byte{key})
+				}
+			} else {
+				reader.route([]byte(input))
+			}
+			if called != 1 {
+				t.Fatalf("plan handler called %d times, want 1", called)
+			}
+			buffer := make([]byte, len("draft"))
+			if _, err := io.ReadFull(reader, buffer); err != nil || string(buffer) != "draft" {
+				t.Fatalf("editor input = %q, %v; want draft only", buffer, err)
+			}
+			select {
+			case key := <-reader.data:
+				t.Fatalf("Alt+P leaked to editor as %q", key)
+			default:
+			}
+		})
+	}
+}
+
+func TestInterruptReaderPlanPanelForwardsWhenHandlerDeclines(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler func() bool
+	}{
+		{"handler-false", func() bool { return false }},
+		{"handler-nil", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := newInterruptReader(nil)
+			if tc.handler != nil {
+				reader.setPlanHandler(tc.handler)
+			}
+			reader.route([]byte(altPlanPanel + altPlanPanelUpper + "draft"))
+			want := altPlanPanel + altPlanPanelUpper + "draft"
+			buffer := make([]byte, len(want))
+			if _, err := io.ReadFull(reader, buffer); err != nil || string(buffer) != want {
+				t.Fatalf("forwarded input = %q, want %q, err = %v", buffer, want, err)
+			}
+		})
+	}
+}
+
+func TestInterruptReaderPlanPanelSkippedWhilePanelActive(t *testing.T) {
+	reader := newInterruptReader(nil)
+	called := 0
+	reader.setPlanHandler(func() bool { called++; return true })
+	reader.panelWake = make(chan struct{}, 1)
+	reader.route([]byte(altPlanPanel + "x"))
+	if called != 0 {
+		t.Fatalf("plan handler called %d times while panel active, want 0", called)
+	}
+	want := altPlanPanel + "x"
+	buffer := make([]byte, len(want))
+	if _, err := io.ReadFull(reader, buffer); err != nil || string(buffer) != want {
+		t.Fatalf("panel input = %q, want %q, err = %v", buffer, want, err)
+	}
+	reader.panelWake = nil
+	reader.setRaw(true)
+	reader.route([]byte(altPlanPanel))
+	buffer = make([]byte, len(altPlanPanel))
+	if _, err := io.ReadFull(reader, buffer); err != nil || string(buffer) != altPlanPanel || called != 0 {
+		t.Fatalf("raw input = %q, calls = %d, err = %v", buffer, called, err)
+	}
+}
+
 func TestInterruptReaderRoutesTabKeysAndTypingDuringTask(t *testing.T) {
 	reader := newInterruptReader(nil)
 	var directions []int
@@ -548,29 +637,29 @@ func TestInterruptReaderHandlesEnhancedShortcutsAndEscape(t *testing.T) {
 			reader.setHistoryBoundaryHandler(func(b bool) bool { boundaryArgs = append(boundaryArgs, b); return true })
 
 			stream := strings.Join([]string{
-				"\x1b[113;3u",     // Kitty Alt+q
-				"\x1b[113;4u",     // Kitty Alt+Shift+Q
-				"\x1b[27;3;113~",  // xterm Alt+q
-				"\x1b[116;3u",     // Kitty Alt+t
-				"\x1b[27;4;84~",   // xterm Alt+T
-				"\x1b[44;3u",      // Kitty Alt+,
-				"\x1b[46;3u",      // Kitty Alt+.
-				"\x1b[27;3;44~",   // xterm Alt+,
-				"\x1b[27;3;46~",   // xterm Alt+.
-				"\x1b[5;133~",     // Kitty Ctrl+PgUp with NumLock
-				"\x1b[6;133~",     // Kitty Ctrl+PgDn with NumLock
-				"\x1b[5;129~",     // Kitty PgUp with NumLock
-				"\x1b[6;129~",     // Kitty PgDn with NumLock
-				"\x1b[1;129A",     // Kitty Up with NumLock
-				"\x1b[1;129B",     // Kitty Down with NumLock
-				"\x1b[1;129H",     // Kitty Home with NumLock
-				"\x1b[1;129F",     // Kitty End with NumLock
-				"\x1b[27u",        // Kitty Esc -> 29 immediately
-				"\x1b[111;5u",     // Kitty Ctrl+O -> \x0f
-				"\x1b[27;5;111~",  // xterm Ctrl+O -> \x0f
-				"\x1b[13;2u",      // Kitty Shift+Enter -> \n
-				"\x1b[27;5;13~",   // xterm Ctrl+Enter -> \n
-				"\x1b[13;129u",    // Kitty plain Enter with NumLock -> \r
+				"\x1b[113;3u",    // Kitty Alt+q
+				"\x1b[113;4u",    // Kitty Alt+Shift+Q
+				"\x1b[27;3;113~", // xterm Alt+q
+				"\x1b[116;3u",    // Kitty Alt+t
+				"\x1b[27;4;84~",  // xterm Alt+T
+				"\x1b[44;3u",     // Kitty Alt+,
+				"\x1b[46;3u",     // Kitty Alt+.
+				"\x1b[27;3;44~",  // xterm Alt+,
+				"\x1b[27;3;46~",  // xterm Alt+.
+				"\x1b[5;133~",    // Kitty Ctrl+PgUp with NumLock
+				"\x1b[6;133~",    // Kitty Ctrl+PgDn with NumLock
+				"\x1b[5;129~",    // Kitty PgUp with NumLock
+				"\x1b[6;129~",    // Kitty PgDn with NumLock
+				"\x1b[1;129A",    // Kitty Up with NumLock
+				"\x1b[1;129B",    // Kitty Down with NumLock
+				"\x1b[1;129H",    // Kitty Home with NumLock
+				"\x1b[1;129F",    // Kitty End with NumLock
+				"\x1b[27u",       // Kitty Esc -> 29 immediately
+				"\x1b[111;5u",    // Kitty Ctrl+O -> \x0f
+				"\x1b[27;5;111~", // xterm Ctrl+O -> \x0f
+				"\x1b[13;2u",     // Kitty Shift+Enter -> \n
+				"\x1b[27;5;13~",  // xterm Ctrl+Enter -> \n
+				"\x1b[13;129u",   // Kitty plain Enter with NumLock -> \r
 			}, "")
 			if split {
 				for _, b := range []byte(stream) {
