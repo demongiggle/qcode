@@ -994,12 +994,42 @@ func renderInline(line string, baseStyle ...string) string {
 	return out.String()
 }
 
-// renderPromptInline renders inline Markdown in a submitted prompt the same
-// way LLM responses are styled, without applying block structure: heading and
-// list markers, line breaks, and fenced-code lines stay verbatim. When
-// rendering is disabled the prompt is returned verbatim. An optional base
-// style restores the prompt's own styling after each inline span instead of
-// the terminal default, so the whole prompt reads as one message.
+// renderInlineCode styles single-backtick `code` spans on a single line while
+// leaving every other character (including _, *, ~, links, unmatched backticks,
+// and multi-backtick runs like `` or ```) verbatim.
+func renderInlineCode(line, restore string) string {
+	var out strings.Builder
+	for len(line) > 0 {
+		if line[0] == '`' {
+			ticks := 1
+			for ticks < len(line) && line[ticks] == '`' {
+				ticks++
+			}
+			if ticks > 1 {
+				out.WriteString(line[:ticks])
+				line = line[ticks:]
+				continue
+			}
+			if end := strings.IndexByte(line[1:], '`'); end > 0 {
+				end++
+				out.WriteString(cyan + line[1:end] + reset + restore)
+				line = line[end+1:]
+				continue
+			}
+		}
+		out.WriteByte(line[0])
+		line = line[1:]
+	}
+	return out.String()
+}
+
+// renderPromptInline styles inline `code` spans in a submitted prompt the same
+// way LLM responses style inline code, while leaving all other text verbatim
+// (including underscores, asterisks, strikethrough, links, images, heading and
+// list markers, line breaks, and fenced-code blocks). When rendering is
+// disabled the prompt is returned verbatim. An optional base style restores
+// the prompt's own styling after each code span instead of the terminal
+// default, so the whole prompt reads as one message.
 func renderPromptInline(text string, enabled, unicodeEnabled bool, baseStyle ...string) string {
 	if !enabled {
 		return text
@@ -1028,7 +1058,7 @@ func renderPromptInline(text string, enabled, unicodeEnabled bool, baseStyle ...
 			lines[i] = line
 			continue
 		}
-		lines[i] = renderInline(line, restore)
+		lines[i] = renderInlineCode(line, restore)
 	}
 	return strings.Join(lines, "\n")
 }

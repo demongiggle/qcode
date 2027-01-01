@@ -1076,8 +1076,8 @@ func (u *UI) addEchoLine(agentID, text string) {
 // echoPrompt records a prompt when the agent engages with it. Recognized
 // slash commands are never echoed, and slash-prefixed literal prompts are
 // echoed by the composer when submitted, so neither is repeated here.
-// When color is enabled the prompt renders inline Markdown like a response;
-// otherwise it stays verbatim.
+// When color is enabled inline `code` spans are styled like a response while
+// all other text stays verbatim; otherwise the whole prompt stays verbatim.
 func (u *UI) echoPrompt(agentID, prompt string) {
 	if prompt == "" || strings.HasPrefix(prompt, "/") {
 		return

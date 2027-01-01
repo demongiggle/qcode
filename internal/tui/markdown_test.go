@@ -474,10 +474,11 @@ func TestDiffPreviewStaysWithinRowsOnNarrowTerminal(t *testing.T) {
 
 func TestRenderPromptInline(t *testing.T) {
 	tests := []struct {
-		name   string
-		input  string
-		want   string
-		styled []string
+		name     string
+		input    string
+		want     string
+		styled   []string
+		unstyled bool
 	}{
 		{
 			name:   "inline code",
@@ -486,45 +487,52 @@ func TestRenderPromptInline(t *testing.T) {
 			styled: []string{cyan + "go test" + reset},
 		},
 		{
-			name:   "bold",
-			input:  "a **bold** word",
-			want:   "a bold word",
-			styled: []string{bold + "bold" + reset},
+			name:   "underscores inside code span stay literal and styled",
+			input:  "check `_xx_` and `foo_bar_baz`",
+			want:   "check _xx_ and foo_bar_baz",
+			styled: []string{cyan + "_xx_" + reset, cyan + "foo_bar_baz" + reset},
 		},
 		{
-			name:   "italic",
-			input:  "a *italic* word",
-			want:   "a italic word",
-			styled: []string{italic + "italic" + reset},
+			name:     "underscores stay literal",
+			input:    "fix _xx_, foo_bar_baz, and __init__",
+			want:     "fix _xx_, foo_bar_baz, and __init__",
+			unstyled: true,
 		},
 		{
-			name:   "strikethrough",
-			input:  "a ~~old~~ word",
-			want:   "a old word",
-			styled: []string{strikethrough + "old" + reset},
+			name:     "asterisks stay literal",
+			input:    "a **bold** and *italic* word",
+			want:     "a **bold** and *italic* word",
+			unstyled: true,
 		},
 		{
-			name:  "link",
-			input: "[site](https://example.com)",
-			want:  "site (https://example.com)",
-			styled: []string{
-				underline + cyan + "site" + reset,
-				gray + " (https://example.com)" + reset,
-			},
+			name:     "strikethrough stays literal",
+			input:    "a ~~old~~ word",
+			want:     "a ~~old~~ word",
+			unstyled: true,
 		},
 		{
-			name:  "image",
-			input: "![alt](https://example.com/img.png)",
-			want:  "[image: alt] (https://example.com/img.png)",
-			styled: []string{
-				magenta + "[image: alt]" + reset,
-				gray + " (https://example.com/img.png)" + reset,
-			},
+			name:     "link stays literal",
+			input:    "[site](https://example.com)",
+			want:     "[site](https://example.com)",
+			unstyled: true,
 		},
 		{
-			name:  "unmatched delimiters stay literal",
-			input: "`code and *star",
-			want:  "`code and *star",
+			name:     "image stays literal",
+			input:    "![alt](https://example.com/img.png)",
+			want:     "![alt](https://example.com/img.png)",
+			unstyled: true,
+		},
+		{
+			name:     "unmatched delimiters stay literal",
+			input:    "`code and *star",
+			want:     "`code and *star",
+			unstyled: true,
+		},
+		{
+			name:     "empty and multi-backtick runs stay literal",
+			input:    "use `` or ```foo``` here",
+			want:     "use `` or ```foo``` here",
+			unstyled: true,
 		},
 		{
 			name:   "heading marker stays literal",
@@ -533,10 +541,10 @@ func TestRenderPromptInline(t *testing.T) {
 			styled: []string{cyan + "x" + reset},
 		},
 		{
-			name:   "list marker stays literal",
-			input:  "- item **b**",
-			want:   "- item b",
-			styled: []string{bold + "b" + reset},
+			name:     "list marker and emphasis stay literal",
+			input:    "- item **b**",
+			want:     "- item **b**",
+			unstyled: true,
 		},
 		{
 			name:   "fenced block stays verbatim",
@@ -546,20 +554,21 @@ func TestRenderPromptInline(t *testing.T) {
 		},
 		{
 			name:   "multiline keeps line breaks without prefixes",
-			input:  "first `a`\nsecond **b**\nthird *c*",
-			want:   "first a\nsecond b\nthird c",
-			styled: []string{cyan + "a" + reset, bold + "b" + reset, italic + "c" + reset},
+			input:  "first `a`\nsecond **b**\nthird _c_",
+			want:   "first a\nsecond **b**\nthird _c_",
+			styled: []string{cyan + "a" + reset},
 		},
 		{
 			name:   "crlf and cr normalize to line breaks",
 			input:  "a `x`\r\nb **y**\rc",
-			want:   "a x\nb y\nc",
-			styled: []string{cyan + "x" + reset, bold + "y" + reset},
+			want:   "a x\nb **y**\nc",
+			styled: []string{cyan + "x" + reset},
 		},
 		{
-			name:  "escape byte sanitized with unicode",
-			input: "safe \x1b[2J text",
-			want:  "safe ␛[2J text",
+			name:     "escape byte sanitized with unicode",
+			input:    "safe \x1b[2J text",
+			want:     "safe ␛[2J text",
+			unstyled: true,
 		},
 	}
 	for _, tc := range tests {
@@ -567,6 +576,9 @@ func TestRenderPromptInline(t *testing.T) {
 			got := renderPromptInline(tc.input, true, true)
 			if plain := ansiPattern.ReplaceAllString(got, ""); plain != tc.want {
 				t.Fatalf("plain = %q, want %q", plain, tc.want)
+			}
+			if tc.unstyled && got != tc.want {
+				t.Errorf("rendered %q added unexpected styling, want %q", got, tc.want)
 			}
 			for _, sequence := range tc.styled {
 				if !strings.Contains(got, sequence) {
