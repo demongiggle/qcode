@@ -11,6 +11,7 @@ import (
 	"qcode/internal/llm"
 	"qcode/internal/question"
 	"qcode/internal/redaction"
+	"qcode/internal/session"
 	"qcode/internal/tools"
 )
 
@@ -82,20 +83,21 @@ func TestChoiceKeysAndDecisionDefaults(t *testing.T) {
 	for _, test := range []struct {
 		options    []string
 		keys, want string
-		decision   bool
+		kind       session.InteractionKind
 	}{
-		{[]string{"one", "two"}, "\r", "one", false},
-		{[]string{"one", "two"}, arrowDownSequence + "\r", "two", false},
-		{[]string{"one", "two"}, "3custom\r", "custom", false},
-		{[]string{"one", "two"}, arrowDownSequence + arrowDownSequence + "\rtyped\r", "typed", false},
-		{planDecisionOptions, "\r", planDecisionOptions[2], true},
-		{skillPlanDecisionOptions, "\r", skillPlanDecisionOptions[1], true},
-		{skillPlanDecisionOptions, "1\r", skillPlanDecisionOptions[0], true},
+		{[]string{"one", "two"}, "\r", "one", ""},
+		{[]string{"one", "two"}, arrowDownSequence + "\r", "two", ""},
+		{[]string{"one", "two"}, "3custom\r", "custom", ""},
+		{[]string{"one", "two"}, arrowDownSequence + arrowDownSequence + "\rtyped\r", "typed", ""},
+		{planDecisionOptions, "\r", planDecisionOptions[0], session.InteractionPlanDecision},
+		{planDecisionOptions, "3\r", planDecisionOptions[2], session.InteractionPlanDecision},
+		{skillPlanDecisionOptions, "\r", skillPlanDecisionOptions[1], session.InteractionSkillPlanDecision},
+		{skillPlanDecisionOptions, "1\r", skillPlanDecisionOptions[0], session.InteractionSkillPlanDecision},
 	} {
 		u, _ := panelFixture(t)
 		c := u.inputCtrl()
 		c.input.route([]byte(test.keys))
-		answers, _, err := c.runQuestions(context.Background(), []question.Question{{Text: "Pick", Options: test.options, AllowCustom: !test.decision}}, 0, nil, "", false, test.decision, nil)
+		answers, _, err := c.runQuestions(context.Background(), []question.Question{{Text: "Pick", Options: test.options, AllowCustom: test.kind == ""}}, 0, nil, "", false, test.kind, nil)
 		if err != nil || len(answers) != 1 || answers[0] != test.want {
 			t.Fatalf("%q returned %v, %v", test.keys, answers, err)
 		}

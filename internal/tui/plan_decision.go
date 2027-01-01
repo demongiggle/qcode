@@ -263,7 +263,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 	var err error
 	if request.waiter == nil {
 		var answers []string
-		answers, _, err = c.runQuestions(ctx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true, artifact)
+		answers, _, err = c.runQuestions(ctx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, request.kind, artifact)
 		if len(answers) > 0 {
 			if request.kind == session.InteractionPlanDecision {
 				decision = planDecisionFromAnswer(answers[0], options)
@@ -285,7 +285,7 @@ func (c *InputController) HandlePendingModeDecision(ctx context.Context) {
 		}
 		localResult := make(chan localAnswer, 1)
 		go func() {
-			answers, _, err := c.runQuestions(localCtx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, true, artifact)
+			answers, _, err := c.runQuestions(localCtx, questions, 0, nil, "Ctrl+C keeps the current mode active.", false, request.kind, artifact)
 			localResult <- localAnswer{answers, err}
 		}()
 		type remoteAnswer struct {

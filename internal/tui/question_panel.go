@@ -6,6 +6,7 @@ import (
 
 	"qcode/internal/question"
 	"qcode/internal/redaction"
+	"qcode/internal/session"
 )
 
 // QuestionnaireActive reports whether an inline questionnaire currently owns
@@ -37,7 +38,7 @@ func (c *InputController) displayQuestionAnswer(answer string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-func newQuestionPanel(items []question.Question, answers []string, index, previousChoice int, prompt, feedback string, deferable, decision bool, viewHint string) *temporaryPanel {
+func newQuestionPanel(items []question.Question, answers []string, index, previousChoice int, prompt, feedback string, deferable bool, decisionKind session.InteractionKind, viewHint string) *temporaryPanel {
 	total := len(items)
 	answered := 0
 	for _, a := range answers {
@@ -78,7 +79,11 @@ func newQuestionPanel(items []question.Question, answers []string, index, previo
 			if p.custom {
 				p.choices = append(append([]string(nil), item.Options...), "Other - type your own answer")
 			}
-			if decision {
+			// The plan decision defaults to its first option, Start
+			// implementation, so Enter starts work. The skill draft
+			// decision keeps the safe Stay default instead. Generic
+			// questions also start at the first option.
+			if decisionKind == session.InteractionSkillPlanDecision {
 				p.selected = len(item.Options) - 1
 			}
 			if answers[index] != "" {

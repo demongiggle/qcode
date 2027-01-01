@@ -99,7 +99,7 @@ var tipTexts = []string{
 	"When a plan is ready, choose whether to start implementation or stay in Plan mode for revisions.",
 	"When a plan or skill draft is ready, press v in the decision panel to review it before choosing; in Plan mode, Alt+P reopens it.",
 	"Ask qcode to track a todo checklist for multi-step work; it sits above pending work and Alt+T expands it.",
-	"In Plan mode, Enter defaults to staying in the mode. Choose an implementation option to start work.",
+	"In Plan mode, Enter defaults to starting implementation. Choose Stay in Plan mode to request revisions instead.",
 	"Run `/autoreview on` from main to review file-changing work automatically; an `AR` badge shows first on the status bar.",
 	"Run `/autoreview` to pick any provider/model as reviewer; it bypasses `/agent allow-models`. `/autoreview off` disables it.",
 	"Start the final response with `[skip review]` to skip automatic review for read-only answers.",

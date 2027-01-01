@@ -66,11 +66,12 @@ Commands:
 - After a complete plan is submitted, qcode asks whether to start
   implementation, select a
   provider/model/thinking level first and then start implementation, or stay
-  in Plan mode. Enter defaults to staying in Plan mode. Select an implementation
-  option explicitly to start work. Press `v` in this decision panel to view
-  the plan in the bottom report panel and return to the menu, or press Alt+P
-  in the composer while in Plan mode to reopen a saved plan. There is no new
-  command for this: `/plan show` remains request text, not a subcommand.
+  in Plan mode. Enter defaults to starting implementation. Select Stay in
+  Plan mode explicitly to request revisions instead. Press `v` in this
+  decision panel to view the plan in the bottom report panel and return to
+  the menu, or press Alt+P in the composer while in Plan mode to reopen a
+  saved plan. There is no new command for this: `/plan show` remains request
+  text, not a subcommand.
 - Starting implementation switches to normal mode and clears prior conversation
   history and any pre-plan todo list. The latest submitted plan becomes the
   starting point for a fresh context. The saved plan and

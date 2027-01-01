@@ -274,9 +274,9 @@ def make_screenshots() -> dict[str, Path]:
             ("", FG, None, False),
             ("╭─ Question 1/1 ─────────────────────────── 0/1 answered ─╮", CYAN, None, True),
             ("│ The plan is ready. What would you like to do?           │", FG, None, False),
-            ("│   1) Start implementation                               │", FG, None, False),
+            ("│ ❯ 1) Start implementation                               │", CYAN, None, True),
             ("│   2) Select provider/model/thinking and start           │", FG, None, False),
-            ("│ ❯ 3) Stay in Plan mode                                  │", CYAN, None, True),
+            ("│   3) Stay in Plan mode                                  │", FG, None, False),
             ("│                                                         │", FG, None, False),
             ("│ ↑↓ Select   Enter Confirm   Ctrl+C Cancel               │", DIM, None, False),
             ("╰─────────────────────────────────────────────────────────╯", CYAN, None, False),
@@ -1056,7 +1056,7 @@ def build_pdf(images: dict[str, Path]):
             "Type `/plan` to enter. The composer border shows the `[PLAN]` badge (hideable via `/statusline hide mode`).",
             "Describe the task. Expect question rounds until the spec is clear: goals and scope, what is out of scope, affected files, visible behavior or API changes, data and compatibility, edge cases, validation, and rollout. qcode requests 2-6 choices per question and allows two retries before falling back to free text. You can always type a custom answer. You can expect follow-ups when an answer leaves an important ambiguity.",
             "Use `/plan <request>` to enter and send your request together. All text after the command is part of the request.",
-            "When the plan is ready, choose Start implementation, select a provider and model first, or stay in Plan mode to request revisions. Enter defaults to staying. Press v in the decision panel to review the plan in the bottom panel and return to the menu; in Plan mode, Alt+P reopens a saved plan. There is no new command for this. Implementation clears the previous conversation and todo list while keeping the saved plan, workspace, tool settings, usage totals, and terminal scrollback.",
+            "When the plan is ready, choose Start implementation, select a provider and model first, or stay in Plan mode to request revisions. Enter defaults to starting implementation. Press v in the decision panel to review the plan in the bottom panel and return to the menu; in Plan mode, Alt+P reopens a saved plan. There is no new command for this. Implementation clears the previous conversation and todo list while keeping the saved plan, workspace, tool settings, usage totals, and terminal scrollback.",
         ],
     )
     bullets(

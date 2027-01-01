@@ -375,10 +375,10 @@ func nextQuestionIndex(answers []string, from int) int {
 // being shown, or len(questions) for the review step. Both are returned on
 // Esc/tab deferral so the same state can be restored later.
 func (c *InputController) RunQuestionnaireProgress(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool) ([]string, int, error) {
-	return c.runQuestions(ctx, questions, start, previous, footer, allowTabSwitch, false, nil)
+	return c.runQuestions(ctx, questions, start, previous, footer, allowTabSwitch, "", nil)
 }
 
-func (c *InputController) runQuestions(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch, decision bool, artifact *decisionArtifact) ([]string, int, error) {
+func (c *InputController) runQuestions(ctx context.Context, questions []question.Question, start int, previous []string, footer string, allowTabSwitch bool, decisionKind session.InteractionKind, artifact *decisionArtifact) ([]string, int, error) {
 	if len(questions) == 0 {
 		return nil, start, fmt.Errorf("questionnaire has no questions")
 	}
@@ -495,7 +495,7 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 			if index < total {
 				previousChoice = slices.Index(questions[index].Options, answers[index])
 			}
-			p := newQuestionPanel(displayed, c.displayQuestionAnswers(answers), index, previousChoice, plainHistoryText(prompt), feedback, allowTabSwitch, decision, artifact.viewHint())
+			p := newQuestionPanel(displayed, c.displayQuestionAnswers(answers), index, previousChoice, plainHistoryText(prompt), feedback, allowTabSwitch, decisionKind, artifact.viewHint())
 			p.done = questionCtx.Done()
 			feedback = ""
 			c.setPanel(p)
@@ -514,7 +514,7 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 		if ctxErr := questionCtx.Err(); ctxErr != nil {
 			return nil, index, ctxErr
 		}
-		if fixed && decision && (c.SubmissionKey() == 27 || err == errComposerPaused) {
+		if fixed && decisionKind != "" && (c.SubmissionKey() == 27 || err == errComposerPaused) {
 			return []string{questions[0].Options[len(questions[0].Options)-1]}, total, nil
 		}
 		if (c.SubmissionKey() == 27 || c.HasPendingTab()) && allowTabSwitch {
@@ -558,7 +558,7 @@ func (c *InputController) runQuestions(ctx context.Context, questions []question
 			continue
 		}
 		answer = strings.TrimSpace(answer)
-		if !fixed && decision && artifact != nil && index < total && (answer == "v" || answer == "V") {
+		if !fixed && decisionKind != "" && artifact != nil && index < total && (answer == "v" || answer == "V") {
 			printMsg(artifact.text)
 			printedIndex = -1
 			continue

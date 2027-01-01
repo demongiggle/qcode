@@ -90,6 +90,7 @@ func TestDecisionPanelViewArtifactBeforeChoosing(t *testing.T) {
 		prompt      string
 		hint        string
 		body        string
+		stayKeys    string
 		stayMessage string
 	}{
 		{
@@ -99,6 +100,7 @@ func TestDecisionPanelViewArtifactBeforeChoosing(t *testing.T) {
 			prompt:      "Plan ready — My Plan. What would you like to do?",
 			hint:        "v View plan",
 			body:        "unique plan body",
+			stayKeys:    "3",
 			stayMessage: "Plan saved; staying in Plan mode. Press Alt+P to review it.",
 		},
 		{
@@ -108,6 +110,7 @@ func TestDecisionPanelViewArtifactBeforeChoosing(t *testing.T) {
 			prompt:      "Skill draft ready — Skill draft: review-migrations. Create it now, or stay in Skill Plan mode to request refinements?",
 			hint:        "v View draft",
 			body:        "unique draft body",
+			stayKeys:    "2",
 			stayMessage: "Skill draft saved; staying in Skill Plan mode. Press Alt+P to review it.",
 		},
 	} {
@@ -133,8 +136,6 @@ func TestDecisionPanelViewArtifactBeforeChoosing(t *testing.T) {
 			if !strings.Contains(frame, tc.hint) {
 				t.Fatalf("decision panel missing %q:\n%s", tc.hint, frame)
 			}
-			// Move selection away from the safe Stay default, then view.
-			c.input.route([]byte(arrowUpSequence))
 			c.input.route([]byte("v"))
 			frame = waitQuestionnaireFrame(t, frames, tc.body)
 			if strings.Contains(frame, "Question 1/1") {
@@ -147,7 +148,9 @@ func TestDecisionPanelViewArtifactBeforeChoosing(t *testing.T) {
 			}
 			c.input.route([]byte("\x1b"))
 			waitQuestionnaireFrame(t, frames, tc.prompt[:min(35, len(tc.prompt))])
-			c.input.route([]byte("\r"))
+			// Returning from the artifact reselects the default, so
+			// pick Stay explicitly before confirming.
+			c.input.route([]byte(tc.stayKeys + "\r"))
 			select {
 			case <-done:
 			case <-time.After(time.Second):
@@ -223,7 +226,7 @@ func TestDecisionPanelNonFixedTypedVPrintsArtifactAndReasks(t *testing.T) {
 	answers, _, err := c.runQuestions(context.Background(), []question.Question{{
 		Text:    "Plan ready — My Plan. What would you like to do?",
 		Options: planDecisionOptions,
-	}}, 0, nil, "Ctrl+C keeps the current mode active.", false, true, artifact)
+	}}, 0, nil, "Ctrl+C keeps the current mode active.", false, session.InteractionPlanDecision, artifact)
 	if err != nil || len(answers) != 1 || answers[0] != planDecisionOptions[2] {
 		t.Fatalf("answers = %v, err = %v", answers, err)
 	}
@@ -242,7 +245,7 @@ func TestTypingVInCustomPanelStillEntersText(t *testing.T) {
 	c.input.route([]byte("v\r"))
 	answers, _, err := c.runQuestions(context.Background(), []question.Question{{
 		Text: "Pick", Options: []string{"one", "two"}, AllowCustom: true,
-	}}, 0, nil, "", false, false, nil)
+	}}, 0, nil, "", false, "", nil)
 	if err != nil || len(answers) != 1 || answers[0] != "v" {
 		t.Fatalf("answers = %v, err = %v; want custom answer v", answers, err)
 	}
