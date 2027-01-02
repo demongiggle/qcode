@@ -611,3 +611,63 @@ func TestParseX11DisplayAndAuthority(t *testing.T) {
 		t.Fatalf("unexpected auth match: %q / %q", name, data)
 	}
 }
+
+func TestClipboardErrorClassificationWSLAndWaylandHelpers(t *testing.T) {
+	// isClipboardBackendError classification
+	for _, positive := range []string{
+		"Failed to connect to a Wayland display",
+		"Error: Can't open display: :0",
+		"cannot open display",
+		"compositor doesn't support wlr-data-control",
+		"WAYLAND_DISPLAY not set",
+		"connect: connection refused",
+	} {
+		if !isClipboardBackendError(positive) {
+			t.Fatalf("isClipboardBackendError(%q) = false, want true", positive)
+		}
+	}
+	for _, negative := range []string{"", "   ", "No selection", "target image/png not available"} {
+		if isClipboardBackendError(negative) {
+			t.Fatalf("isClipboardBackendError(%q) = true, want false", negative)
+		}
+	}
+
+	// isWSL respects WSL environment markers
+	t.Run("isWSL env", func(t *testing.T) {
+		t.Setenv("WSL_DISTRO_NAME", "Ubuntu")
+		if !isWSL() {
+			t.Fatal("isWSL() = false with WSL_DISTRO_NAME set")
+		}
+	})
+
+	// closeReceivedFDs closes unix SCM_RIGHTS file descriptors safely
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	rFD := int(r.Fd())
+	dupFD, err := unix.Dup(rFD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	oob := unix.UnixRights(dupFD)
+	closeReceivedFDs(oob)
+	if err := unix.Close(dupFD); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("expected dupFD to already be closed by closeReceivedFDs, got err = %v", err)
+	}
+
+	// checkWlDisplayError decodes wl_display.error events and ignores other opcodes
+	if err := checkWlDisplayError(wlMsg{objID: 2, opcode: wlDisplayErrorEv}); err != nil {
+		t.Fatalf("non-display object returned error: %v", err)
+	}
+	if err := checkWlDisplayError(wlMsg{objID: wlDisplayID, opcode: wlDisplayErrorEv, payload: []byte{1, 2, 3}}); err == nil {
+		t.Fatal("short wl_display.error payload returned nil")
+	}
+	payload := append(append(wlUint32(7), wlUint32(2)...), encodeWlString("invalid object")...)
+	err = checkWlDisplayError(wlMsg{objID: wlDisplayID, opcode: wlDisplayErrorEv, payload: payload})
+	if err == nil || err.Error() != "Wayland error on object 7 (code 2): invalid object" {
+		t.Fatalf("checkWlDisplayError = %v", err)
+	}
+}

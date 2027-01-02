@@ -312,63 +312,78 @@ func TestParallelActivityWidth(t *testing.T) {
 }
 
 func TestCompactGroupsAcrossDiffsAndRestore(t *testing.T) {
-	u, _ := persistenceUI(t)
-	u.view.fixedInput = true
-	d := u.views["main"].display
-	w := u.views["main"].response
-	logger := trace.NewAnimated(d, false)
-	logger.SetVerbose(true)
-	for _, path := range []string{"a.go", "b.go"} {
-		edit := logger.StartActivity(trace.Activity{Action: "edit", Start: "Editing " + path, Completed: "Edited " + path})
-		span := logger.Start("tool", "edit", map[string]any{"path": path})
-		if got := activityText(u); got != "  ▸ Editing "+path {
-			t.Fatalf("live edit %q: %q", path, got)
-		}
-		span.End(nil)
-		edit.EndWithOutput(nil, "edit result")
-		w.WriteDiff("--- a/" + path + "\n+++ b/" + path + "\n-old\n+new")
-	}
-	read := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading c.go", Completed: "Read c.go"})
-	if got := activityText(u); got != "  ▸ Edited b.go\n  ▸ Reading c.go" {
-		t.Fatalf("clean view: %q", got)
-	}
-	// Keyboard shortcut works mid-task and remains local to this tab.
-	if !u.inputController.terminal.KeyHandler('\x0f') {
-		t.Fatal("Ctrl+O was not handled")
-	}
-	if u.views["agent-1"].display.details {
-		t.Fatal("other tab expanded")
-	}
-	if got := activityText(u); !strings.Contains(got, "Edited a.go") || !strings.Contains(got, "edit result") || !strings.Contains(got, "+new") {
-		t.Fatalf("expanded view: %q", got)
-	}
-	if remote := u.RemotePresentation(); remote.Views[0].CompactRows == nil && remote.Views[1].CompactRows == nil {
-		t.Fatal("terminal toggle disabled remote clean view")
-	}
-	u.inputController.terminal.KeyHandler('\x0f')
-	read.End(errors.New("file missing"))
-	fmt.Fprintln(transcript.NewGroup(d), "assistant answer")
-	if got := activityText(u); !strings.Contains(got, "file missing") || !strings.Contains(got, "assistant answer") {
-		t.Fatalf("missing failure or answer: %q", got)
-	}
-	data, err := json.Marshal(u.snapshotPresentation())
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored, _ := persistenceUI(t)
-	if err := restored.RestorePresentation(data); err != nil {
-		t.Fatal(err)
-	}
-	restored.view.fixedInput = true
-	if got, want := activityText(restored), activityText(u); got != want {
-		t.Fatalf("restored %q, want %q", got, want)
-	}
-	if _, _, ok := w.WriteStoredDiff(1); !ok || !strings.Contains(activityText(u), "+new") {
-		t.Fatal("explicit /diff hidden in clean mode")
-	}
-	raw := renderExportTranscript(d.ExportSnapshot())
-	if !strings.Contains(raw, "Edited a.go") || !strings.Contains(raw, "edit result") || strings.Contains(raw, "Ctrl+O") {
-		t.Fatal("raw export lost details or included interface controls")
+	for _, tc := range []struct {
+		name    string
+		unicode bool
+		bullet  string
+	}{
+		{name: "unicode", unicode: true, bullet: "  ▸ "},
+		{name: "ascii", unicode: false, bullet: "  > "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, _ := persistenceUI(t)
+			u.view.fixedInput = true
+			u.view.unicode = tc.unicode
+			d := u.views["main"].display
+			w := u.views["main"].response
+			w.SetUnicode(tc.unicode)
+			logger := trace.NewAnimated(d, false)
+			logger.SetUnicode(tc.unicode)
+			logger.SetVerbose(true)
+			for _, path := range []string{"a.go", "b.go"} {
+				edit := logger.StartActivity(trace.Activity{Action: "edit", Start: "Editing " + path, Completed: "Edited " + path})
+				span := logger.Start("tool", "edit", map[string]any{"path": path})
+				if got := activityText(u); got != tc.bullet+"Editing "+path {
+					t.Fatalf("live edit %q: %q", path, got)
+				}
+				span.End(nil)
+				edit.EndWithOutput(nil, "edit result")
+				w.WriteDiff("--- a/" + path + "\n+++ b/" + path + "\n-old\n+new")
+			}
+			read := logger.StartActivity(trace.Activity{Action: "read", Start: "Reading c.go", Completed: "Read c.go"})
+			if got := activityText(u); got != tc.bullet+"Edited b.go\n"+tc.bullet+"Reading c.go" {
+				t.Fatalf("clean view: %q", got)
+			}
+			// Keyboard shortcut works mid-task and remains local to this tab.
+			if !u.inputController.terminal.KeyHandler('\x0f') {
+				t.Fatal("Ctrl+O was not handled")
+			}
+			if u.views["agent-1"].display.details {
+				t.Fatal("other tab expanded")
+			}
+			if got := activityText(u); !strings.Contains(got, "Edited a.go") || !strings.Contains(got, "edit result") || !strings.Contains(got, "+new") {
+				t.Fatalf("expanded view: %q", got)
+			}
+			if remote := u.RemotePresentation(); remote.Views[0].CompactRows == nil && remote.Views[1].CompactRows == nil {
+				t.Fatal("terminal toggle disabled remote clean view")
+			}
+			u.inputController.terminal.KeyHandler('\x0f')
+			read.End(errors.New("file missing"))
+			fmt.Fprintln(transcript.NewGroup(d), "assistant answer")
+			if got := activityText(u); !strings.Contains(got, "file missing") || !strings.Contains(got, "assistant answer") {
+				t.Fatalf("missing failure or answer: %q", got)
+			}
+			data, err := json.Marshal(u.snapshotPresentation())
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, _ := persistenceUI(t)
+			restored.view.unicode = tc.unicode
+			if err := restored.RestorePresentation(data); err != nil {
+				t.Fatal(err)
+			}
+			restored.view.fixedInput = true
+			if got, want := activityText(restored), activityText(u); got != want {
+				t.Fatalf("restored %q, want %q", got, want)
+			}
+			if _, _, ok := w.WriteStoredDiff(1); !ok || !strings.Contains(activityText(u), "+new") {
+				t.Fatal("explicit /diff hidden in clean mode")
+			}
+			raw := renderExportTranscript(d.ExportSnapshot())
+			if !strings.Contains(raw, "Edited a.go") || !strings.Contains(raw, "edit result") || strings.Contains(raw, "Ctrl+O") {
+				t.Fatal("raw export lost details or included interface controls")
+			}
+		})
 	}
 }
 
