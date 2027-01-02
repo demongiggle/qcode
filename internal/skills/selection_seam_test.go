@@ -21,6 +21,7 @@ func writeTestSkill(t *testing.T, root, relDir, name, desc, body string) {
 }
 
 func TestSelectionAndLazySelectionMethods(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	workspace := t.TempDir()
 	customDir := filepath.Join(t.TempDir(), "custom-skills")
 	writeTestSkill(t, workspace, ".qcode/skills", "local-skill", "Workspace skill", "Local body text")

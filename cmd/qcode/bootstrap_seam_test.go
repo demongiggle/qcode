@@ -27,17 +27,21 @@ func TestWithWorkspaceArgPreservesAllValueFlags(t *testing.T) {
 		"--sandbox",
 	}
 	got := withWorkspaceArg(in, "/new/workspace")
-	if slices.Contains(got, "/old/workspace") {
-		t.Fatalf("old --cwd value leaked into rewritten args: %v", got)
+	want := []string{
+		"--provider", "openai",
+		"--model", "gpt-5.6-luna",
+		"--thinking", "high",
+		"--base-url", "https://example.test/v1",
+		"--api-key", "sk-test",
+		"--context-window", "128000",
+		"--max-steps", "40",
+		"--agent-timeout", "30s",
+		"--sandbox-command-path", "/usr/local/bin",
+		"--sandbox",
+		"--cwd", "/new/workspace",
 	}
-	idx := slices.Index(got, "--cwd")
-	if idx < 0 || idx+1 >= len(got) || got[idx+1] != "/new/workspace" {
-		t.Fatalf("rewritten args missing --cwd /new/workspace: %v", got)
-	}
-	for _, flagName := range []string{"--provider", "--model", "--thinking", "--base-url", "--api-key", "--context-window", "--max-steps", "--agent-timeout", "--sandbox-command-path", "--sandbox"} {
-		if !slices.Contains(got, flagName) {
-			t.Fatalf("rewritten args dropped %s: %v", flagName, got)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("withWorkspaceArg = %q, want %q", got, want)
 	}
 
 	// Also verify --cwd=old form and positional arguments after "--".
@@ -49,6 +53,7 @@ func TestWithWorkspaceArgPreservesAllValueFlags(t *testing.T) {
 }
 
 func TestStartupSkillCatalogBodiesAndAutoloadWarnings(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	workspace := t.TempDir()
 	autoloadDir := filepath.Join(t.TempDir(), "autoload")
 	alwaysDir := filepath.Join(t.TempDir(), "always")

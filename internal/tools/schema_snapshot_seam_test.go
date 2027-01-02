@@ -2,8 +2,10 @@ package tools
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -50,6 +52,12 @@ func TestRegistrySchemasByteExactAndEdgeMethods(t *testing.T) {
 	}
 	if !bytes.Equal(b1, b2) {
 		t.Fatal("EnabledSchemas JSON is not deterministic across independent Registry instances")
+	}
+
+	// Update only after reviewing intentional changes to the default tool schemas.
+	const wantSchemaHash = "1028e96698f1d0a4ef475d070e8545c57560675625374e66d01ac28d442f89c1"
+	if got := fmt.Sprintf("%x", sha256.Sum256(b1)); got != wantSchemaHash {
+		t.Fatalf("EnabledSchemas SHA-256 = %s, want %s", got, wantSchemaHash)
 	}
 
 	// Exact default tool ordering and omission of unused skill schema when Selected() is empty.

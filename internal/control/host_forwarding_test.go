@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -185,13 +186,28 @@ func TestHostControlPlaneForwardingEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPlanImplementation error = %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if r, err := host.GetResult(sub.RequestID); err == nil && r.Response == "reply" {
-			break
+	checkResult := func(requestID, want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			result, err := host.GetResult(requestID)
+			if errors.Is(err, agent.ErrRequestPending) {
+				if time.Now().After(deadline) {
+					t.Fatalf("request %q still pending after 2s", requestID)
+				}
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+			if err != nil {
+				t.Fatalf("GetResult(%q): %v", requestID, err)
+			}
+			if result.RequestID != requestID || result.Response != want {
+				t.Fatalf("GetResult(%q) = %+v, want response %q", requestID, result, want)
+			}
+			return
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	checkResult(sub.RequestID, "reply")
 	if mainAgent.PlanMode() {
 		t.Fatal("expected StartPlanImplementation to exit PlanMode")
 	}
@@ -201,12 +217,7 @@ func TestHostControlPlaneForwardingEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SubmitCompact error = %v", err)
 	}
-	for time.Now().Before(deadline) {
-		if _, err := host.GetResult(compactSub.RequestID); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	checkResult(compactSub.RequestID, "Conversation compacted.")
 
 	// Drain host.Events() asynchronously so FlushEvents() barrier can complete.
 	go func() {
